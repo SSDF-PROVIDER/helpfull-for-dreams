@@ -21,7 +21,9 @@ Money comes in and goes out through the trust's own bank account. Sponsors pay a
 It is a design document; no code exists yet.
 
 **Decisions made**
-- Approvers decide every claim that isn't auto-approved. The sponsor handles money and settings only.
+- Approvers decide every claim that isn't auto-approved. The sponsor handles money and settings, and also **approves course claims** (section 3).
+- **Courses are paid in two parts:** 60% [default] first, the rest after the student proves completion. Courses are never auto-approved.
+- **Graduates can claim for 3 years** after their passing year. After that, claims stop but the student's record and ID are **kept**, not deleted (section 2).
 - The sponsor creates approvers and sets their limits. The **Owner** role creates sponsors.
 - Sign-up is **automatic** (no admin approval): a roll-list match activates the account. The passing year comes from the roll list. There is no program and no year of study.
 - **Bill rule:** advance claims need a bill within 14 days (configurable). After that, new claims are blocked until the bill is uploaded. The block is checked in real time.
@@ -58,6 +60,7 @@ Status key used in this plan:
 | Submit claim, upload bill, appeal, view own timeline, raise ticket | ✔ | | | | |
 | Approve / reject / request info (within own limit) | | ✔ | fallback (+ 2nd person) | | |
 | Verify bills | | ✔ | ✔ | | |
+| Approve / reject course claims, verify completion proof | | | ✔ (2nd sponsor if > ₹10,000) | | |
 | See student name, ID, passing year | own | ✔ | ✔ | ✔ | |
 | See student mobile, email, full bank number | own | ✖ (last 4 digits) | ✔ | ✖ | |
 | Edit student records (ID, passing year, status) | | | | ✔ | |
@@ -123,7 +126,8 @@ Status key used in this plan:
 - **Every June:** allowances reset.
 - **Before each June rollover:** admin gets a bulk review list of students due to graduate, so students with backlogs aren't wrongly marked GRADUATED.
 - **Year-back, detention or lateral entry:** admin updates the passing year (or the next roll-list import does) and gives a reason. The change is audited.
-- **After the passing year's academic year ends:** status becomes **GRADUATED**. The student can't make new claims but must still close open bills.
+- **After the passing year's academic year ends:** status becomes **GRADUATED**. A graduate can still make claims for **3 years** after the passing year [default, editable in settings]. Open bills must still be closed.
+- **After the 3-year window:** status becomes **EXPIRED**. The student can't make new claims, but the **record and student ID are kept, not deleted**, because the fund needs the data (history, reports, audit trail). Open bills and open course proofs must still be closed.
 
 **Impersonation risk (someone signing up with a classmate's ID)**
 - If the roll list has mobile numbers, the OTP number must match it. Otherwise a college-email OTP is used. 🟡 college
@@ -143,7 +147,8 @@ Status key used in this plan:
 |---|---|
 | ACTIVE | Can claim |
 | SUSPENDED / HIDDEN | Set by admin. Can't log in or claim. Payments already recorded still finish, and bills are still due. |
-| GRADUATED | Set after the passing year ends, after admin review. No new claims; open bills still due. |
+| GRADUATED | Set after the passing year ends, after admin review. Can still claim for 3 years [default]. |
+| EXPIRED | The 3-year window after graduation has ended. No new claims; open bills and course proofs still due. The record and ID are kept. |
 | DROPPED OUT | Set by admin. No new claims; open bills still due. |
 
 ---
@@ -184,6 +189,23 @@ Each category has:
   4. Recurring claims stop on any status change or when the category is retired.
 - **Emergency** is defined in the Fund Rules (medical, accident, death in family, disaster). Proof can be submitted within 7 days. 🟡 sponsors
 
+**Courses (paid in two parts)**
+- Course categories (certificate courses, coaching, training, online courses) use a special claim type: **Staged**.
+- **Never auto-approved.** A **sponsor** approves every course claim. Over ₹10,000 a second, different sponsor must also approve.
+- **Two payments:**
+  1. **First part: 60% [default]** of the approved amount, paid after approval. Sponsors can set it to 40% in settings.
+  2. **Remaining part: 40%**, paid only after the student submits **proof of completion** (certificate, result or completion letter) and a sponsor verifies it.
+- The student gives the **course end date** when claiming. The proof is due **30 days after the course end date** [default]. Reminders go out 7 days before and on the due date.
+- **If the proof is late:** status becomes PROOF OVERDUE, new claims are blocked (not Emergency), and the remaining part is not paid. The recovery steps for unaccounted money (section 7: day 30 and day 45 tasks, return, deduct, write-off) apply to the part already paid.
+- **If the proof is rejected:** the student can resubmit before the due date.
+- **One unfinished staged course per student at a time** [default].
+- A student can instead pay the course fee themselves and file a **reimbursement** (below). That is a single payment.
+
+**Reimbursement (needed for every category)**
+- Reimbursement stays available in all categories, including courses.
+- For a course, the student attaches the fee receipt and the completion certificate. After approval the whole approved amount is paid in **one** payment.
+- Course reimbursements are also never auto-approved and are decided by a sponsor.
+
 **Caps and allowance**
 - Each category's **Max applies per its support period** (month, semester, year or incident).
 - A student may make **more than one claim per category per period**, up to the period Max.
@@ -210,7 +232,7 @@ Each category has:
  ┌────────────────────────────────────────────────────────────┐
  │ SERVER CHECK — runs live on open AND again inside the      │
  │ submit transaction                                         │
- │  ✖ Status not ACTIVE                                       │
+ │  ✖ Status not ACTIVE, or GRADUATED beyond the 3-year window │
  │  ✖ Any advance PAID with bill overdue (> 14 days)          │
  │  ✖ Any bill MISMATCH not yet fixed (blocks immediately)    │
  │  ✖ An unbilled advance already open (for a new advance)    │
@@ -257,8 +279,8 @@ Each category has:
                  FLAGGED (red     ┌─────────────────────────────────┐
                  banner, reason)  │ AUTO-APPROVE only if ALL true:  │
                         │         │ • reimbursement or institution  │
-                        │         │   (never advance, never         │
-                        │         │   Emergency)                    │
+                        │         │   (never advance, Emergency     │
+                        │         │   or course)                    │
                         │         │ • amount ≤ Typical              │
                         │         │ • amount ≤ ₹10,000              │
                         │         │ • documents present             │
@@ -302,6 +324,7 @@ Each category has:
 
 - The ₹10,000 second-approval threshold is checked on the **approved amount**.
 - **Emergency is never auto-approved.** The approver sees the student's overdue bills.
+- **Course claims (staged or reimbursement) are never auto-approved.** They go to a **sponsor**, not an approver. Over ₹10,000 a second sponsor approves.
 - **Sponsor fallback:** when a sponsor approves because no approver is available, a second sponsor or approver must also approve.
 - **5% post-check failure:** the claim gets a FLAGGED note, the student is flagged for manual approval, and the sponsor decides on recovery.
 - **Health claims:** documents are visible only to approvers marked "health-cleared" (1–2 people).
@@ -383,7 +406,7 @@ In v0 the app **does not move money**. People move money in the bank; the app te
 **Money rules**
 - The pool balance is always the sum of the **confirmed** ledger entries. It is never typed in.
 - All amounts are stored as **whole paise (integers)**, never decimals.
-- **One payment per claim**, enforced by the database (`UNIQUE(claim_id)`). The same **UTR can't be used twice**.
+- **One payment per claim part**, enforced by the database (`UNIQUE(claim_id, tranche_no)`). A staged course has two parts (1 and 2); every other claim has only part 1. The same **UTR can't be used twice**.
 - Recording a payment changes the status from READY TO PAY → PAID in one locked step, so a double-click or two sponsors at once can't record it twice.
 - Bank charges are recorded in the ledger as fund expenses.
 - Refunds and reversals are sponsor-only, with a reason, a step-up check and (above ₹5,000 [default]) a second person.
@@ -488,6 +511,12 @@ Every movement has two sides, and the total is always zero.
                                                BILL VERIFIED ─┘
                                                      ▼
                                      SETTLED ✔ │ RETURNED ✔ │ ADJUSTED ✔ │ WRITTEN OFF ✖
+ STAGED COURSE (sponsor approves; never auto):
+   APPROVED ─► READY TO PAY (part 1, 60%) ─► PAID ✔ (part 1)
+        ─► AWAITING COMPLETION PROOF (due course end + 30 d)
+             ├─► PROOF SUBMITTED ─► sponsor verifies ─► READY TO PAY (part 2, 40%) ─► PAID ✔ ─► SETTLED ✔
+             │                         └─► proof rejected ─► student resubmits
+             └─► PROOF OVERDUE (blocks new claims) ─► recovery (return │ deduct │ write-off)
  Student can CANCEL any time before a payment is recorded.
  The server rejects any move not shown here.
 ```
@@ -586,6 +615,7 @@ Channel order: **in-app → email → SMS**. SMS is used only for OTPs, payments
 | Data | Kept for |
 |---|---|
 | Bank details and passbook/cheque photo | Graduation + 1 year, or until open claims are closed, whichever is later |
+| Student record (student ID, name, passing year) | **Kept** after graduation and after the 3-year claim window ends. Removed only on a data-erasure request (DPDP) once all claims are closed and the periods below have passed. |
 | Claim documents and bills | 8 years |
 | Payment proofs and bank statements | 8 years |
 | Ledger and audit log | 8 years, then personal links anonymised |
@@ -750,12 +780,12 @@ Sections 2–8 describe the system logic. This section describes what each perso
 | sponsors | user_id |
 | institution_payees | name, bank (encrypted), verified_by (2) |
 | categories / category_versions | group, support_type, min, typical, max, payee_type, claim_types, health |
-| claims | ref, student, category_version, type, amount_requested, amount_approved, status, academic_year, assigned_approver, second_approver, bill_due_at, rule_version, flags, linked_claim |
+| claims | ref, student, category_version, type, amount_requested, amount_approved, status, academic_year, assigned_approver, second_approver, bill_due_at, first_part_pct, course_end_date, proof_due_at, rule_version, flags, linked_claim |
 | claim_items | claim, description, amount |
-| documents / document_versions | claim, kind (proof/bill), file_key, sha256, bill_no, vendor, bill_date, uploaded_by, scan_status |
+| documents / document_versions | claim, kind (proof/bill/completion proof), file_key, sha256, bill_no, vendor, bill_date, uploaded_by, scan_status |
 | claim_events | claim, from_status, to_status, actor, reason, time |
 | allowances | student, category, period, reserved, used |
-| **payments** | ref, claim (UNIQUE), payee_type, payee_bank_snapshot, amount_paise, mode (NEFT/IMPS/RTGS/UPI/cheque), **utr (UNIQUE)**, paid_on, from_account, paid_by, proof_file, batch, confirmed_by, confirmed_at, statement_line, status |
+| **payments** | ref, claim + tranche_no (UNIQUE together), payee_type, payee_bank_snapshot, amount_paise, mode (NEFT/IMPS/RTGS/UPI/cheque), **utr (UNIQUE)**, paid_on, from_account, paid_by, proof_file, batch, confirmed_by, confirmed_at, statement_line, status |
 | **donations (topups)** | ref, sponsor/donor, amount_paise, mode, **bank_ref (UNIQUE)**, received_on, recorded_by, confirmed_by, statement_line, receipt |
 | **bank_statement_imports** | file, period_from, period_to, closing_balance, uploaded_by |
 | **bank_statement_lines** | import, date, amount_paise, direction, reference/UTR, matched_type, matched_id |
@@ -850,6 +880,8 @@ Notifications are built as part of every phase, not left to the end.
    - Approver daily cap ₹50,000
    - Bill grace period 14 days
    - One unbilled advance per student
+   - Course first payment 60% (or 40%), completion proof due 30 days after course end, one unfinished course per student
+   - Claim window after graduation: 3 years
    - Two auto-approvals per student per month
    - Refund two-person threshold ₹5,000
    - Low-pool alert ₹25,000
@@ -869,6 +901,8 @@ Notifications are built as part of every phase, not left to the end.
 | Account recovery | Forgot password; lost phone → admin check → 48 h cooling-off → old contacts alerted |
 | Real-time block | Clock to day 13 / 14 / 15 → allowed / blocked / blocked; upload → unblocked instantly; mismatch → re-blocked immediately; Emergency always allowed; second advance blocked until first bill verified |
 | Claim types | Reimbursement and institution skip the bill clock; institution payment goes to the payee account |
+| Courses | Never auto-approved; sponsor approves, 2nd sponsor over ₹10k; part 1 = 60% only; part 2 blocked until proof verified; proof overdue blocks new claims; second part-1 payment rejected, part 2 allowed once; rejected proof can be resubmitted; course reimbursement paid once |
+| Graduates | Claims allowed up to 3 years after the passing year; after that EXPIRED: new claims refused, record and ID still present; erasure only on a DPDP request |
 | Routing | ≤ Typical and ≤ ₹10k reimbursement → auto; advance and Emergency never auto; 3rd auto-claim in a month → approver; flagged never auto; Emergency 8 working-hour SLA; health claim only to health-cleared |
 | Approval controls | Over-limit approval refused by the server; approved amount > ₹10k needs a different second approver; daily cap respected; appeal goes to a different approver; sponsor fallback needs a second person |
 | Timers | Partly approved no reply 7 d → CANCELLED; INFO REQUESTED 14 d, DRAFT 30 d, WAITING FOR FUNDS 60 d expiry |
@@ -902,7 +936,7 @@ Severity:
 
 | # | What can happen | Fix |
 |---|---|---|
-| 1 | **Paid twice.** Two sponsors pay the same claim, or one pays twice in net banking. | Ready to pay shows "being paid by Sponsor A" once someone opens it. One payment per claim (`UNIQUE(claim_id)`), UTR unique. The bank statement shows any second debit as **unmatched** → alert → recovery from the student. |
+| 1 | **Paid twice.** Two sponsors pay the same claim, or one pays twice in net banking. | Ready to pay shows "being paid by Sponsor A" once someone opens it. One payment per claim part (`UNIQUE(claim_id, tranche_no)`), UTR unique. The bank statement shows any second debit as **unmatched** → alert → recovery from the student. |
 | 2 | **Paid the wrong account.** The payer types the account number by hand. | Payee details come only from the verified **snapshot**, with a [Copy] button. Add the student as a saved beneficiary once; the bank's name check is ticked in the app. |
 | 3 | **Typo in the UTR or amount.** | The statement match fails → shown as unmatched → the payer corrects it (audited). |
 | 4 | **"Paid" recorded but money never sent.** | The confirmer checks the bank; the statement match is final; the student has the "Not received" button. |

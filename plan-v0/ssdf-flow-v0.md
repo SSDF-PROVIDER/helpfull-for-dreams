@@ -13,20 +13,20 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
  ID + name + passing year on the college roll list?
    │ Yes ─► ACTIVE immediately
    │ No  ─► "Not found on the college list" ─► cannot sign up
-   After the passing year's academic year ends ─► GRADUATED
-   (no new claims, must still close open bills)
+   After the passing year ends ─► GRADUATED (can still claim for 3 years)
+   After 3 more years ─► EXPIRED (no new claims; record and ID are KEPT, not deleted)
 
 ══════════════ 2. MAKING A CLAIM ══════════════════════════════════════════════
  Student taps "Claim fund"
    ▼
  SERVER CHECK (on open AND again inside the submit transaction)
-   ✖ not ACTIVE            ✖ advance bill overdue > 14 days
+   ✖ not ACTIVE / past the 3-year window   ✖ advance bill overdue > 14 days
    ✖ bill MISMATCH open    ✖ unbilled advance open (for a new advance)
    ✖ bank details unverified (student-paid claims only)
    │ blocked ─► clear message + [Upload bill]      (Emergency is never blocked)
    │ allowed
    ▼
- 1 Category ─► 2 Type (advance / reimbursement / institution)
+ 1 Category ─► 2 Type (advance / reimbursement / institution / course)
  ─► 3 Purpose, period, amount (≤ category Max; no yearly cap)
  ─► 4 Documents + bill no., vendor, bill date ─► 5 Declaration ─► Submit
  ─► Ref SSDF-2026-000123
@@ -38,9 +38,10 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
    │ clear                                       │
    ▼                                             │
  AUTO-APPROVE? all true:                         │
-   reimbursement or institution (never advance / Emergency),
+   reimbursement or institution (never advance / Emergency / course),
    ≤ Typical, ≤ ₹10,000, documents present, < 2 auto-approvals this month
-   │ yes ─► AUTO-APPROVED (5% post-checked)      │ no
+   │ yes ─► AUTO-APPROVED (5% post-checked)      │ no (courses go to a SPONSOR,
+   │                                             │  2nd sponsor over ₹10,000)
    │                                             ▼
    │                     ASSIGN approver: round-robin, limit ≥ amount,
    │                     daily cap ₹50,000, no conflict (none ─► sponsor)
@@ -71,6 +72,13 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
    Bank returns it ─► RETURNED ─► student fixes bank ─► READY TO PAY
    Student presses "Not received" after 3 days ─► ticket to sponsors
    Controls: pause switch, daily payment limit, same account > 3 times in 7 d ─► hold
+
+══════════════ 4b. COURSES (two payments) ═════════════════════════════════════
+ Sponsor approves (never auto) ─► pay 60% [default] ─► student finishes the course
+ ─► submits completion proof (due course end + 30 d) ─► sponsor verifies
+ ─► pay remaining 40% ─► SETTLED ✔
+ Proof late ─► PROOF OVERDUE (blocks new claims) ─► return │ deduct │ write-off
+ Course reimbursement: student pays, attaches receipt + certificate, paid once.
 
 ══════════════ 5. BILLS AND CLOSURE ═══════════════════════════════════════════
  Reimbursement / institution ─► bill already attached or institution receipt ─┐
