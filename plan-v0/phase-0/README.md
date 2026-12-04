@@ -21,6 +21,7 @@ Fill in **Owner**, **Status** and **Date** as work happens. Statuses: Not starte
 
 ## Suggested order
 
+0. **First week:** find a CA and a lawyer ([advisers.md](advisers.md)). Several items below need them.
 1. **This week:** name the people (#6), pick the college contact (#9), and start the survey (#12). None of these wait on anything.
 2. **In parallel:** start the legal entity (#4). Everything marked "after #4" needs it.
 3. **After the entity exists:** bank account (#5), DLT (#8), tax registrations (#7).
@@ -30,6 +31,7 @@ Fill in **Owner**, **Status** and **Date** as work happens. Statuses: Not starte
 
 | File | For issue | What it is |
 |---|---|---|
+| [advisers.md](advisers.md) | new issue | How to find and check a CA and a lawyer (nobody on the team yet) |
 | [entity-registration.md](entity-registration.md) | #4 | Trust vs society vs Section 8 company, what the app needs, the steps and papers |
 | [college-and-bank-checklists.md](college-and-bank-checklists.md) | #5, #9 | What to ask the bank and the college; notes for #7 and #8 point to the files below |
 | [people.md](people.md) | #6 | Sheet to name owners, sponsors, grievance officer and tech volunteers |
