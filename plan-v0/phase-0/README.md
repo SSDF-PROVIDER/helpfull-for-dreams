@@ -30,9 +30,14 @@ Fill in **Owner**, **Status** and **Date** as work happens. Statuses: Not starte
 
 | File | For issue | What it is |
 |---|---|---|
-| [decisions-register.md](decisions-register.md) | #6, #13 | Every open decision and every default value, with a proposed answer and who decides |
-| [cost-survey.md](cost-survey.md) | #12 | Student, alumni and sponsor questions, and how to turn answers into Min / Typical / Max |
+| [entity-registration.md](entity-registration.md) | #4 | Trust vs society vs Section 8 company, what the app needs, the steps and papers |
+| [college-and-bank-checklists.md](college-and-bank-checklists.md) | #5, #9 | What to ask the bank and the college; notes for #7 and #8 point to the files below |
+| [people.md](people.md) | #6 | Sheet to name owners, sponsors, grievance officer and tech volunteers |
+| [tax-and-fcra.md](tax-and-fcra.md) | #7 | Questions for the CA and the suggested decision on 12A / 80G / FCRA |
+| [sms-dlt-templates.md](sms-dlt-templates.md) | #8 | DLT steps and 10 ready-to-register SMS templates |
 | [fund-rules-policy-draft.md](fund-rules-policy-draft.md) | #10 | A first draft of the policy for the sponsors to edit |
-| [college-and-bank-checklists.md](college-and-bank-checklists.md) | #5, #9 | What to ask the college and the bank |
+| [privacy-notice-and-terms-draft.md](privacy-notice-and-terms-draft.md) | #11 | Privacy notice, terms outline and data processing agreement checklist |
+| [cost-survey.md](cost-survey.md) | #12 | Questions and the method for Min / Typical / Max |
+| [decisions-register.md](decisions-register.md) | #13 | Every open decision and default value, with status |
 
 These are drafts for your team. Anything legal or tax-related needs a lawyer or CA to review before use.

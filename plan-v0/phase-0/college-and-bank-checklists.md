@@ -30,7 +30,5 @@
 
 **Keep from the bank:** sample statement CSV and sample bulk file. The developers need them for the statement-matching and batch-export work in Phase 4.
 
-## C. Other registrations (issues #7, #8)
-- **12A / 80G:** ask the CA whether donors need tax receipts. Receipts come from the app in Phase 4.
-- **FCRA:** needed only if any donor gives foreign money. If unsure, accept domestic donations only at first.
-- **TRAI DLT:** register the entity, a sender ID, and each SMS template (OTP, payment sent, bill reminder, blocked, Emergency). Allow 2-4 weeks. The developers will supply the template text from the notification list.
+## C. Other registrations
+See [tax-and-fcra.md](tax-and-fcra.md) (#7) and [sms-dlt-templates.md](sms-dlt-templates.md) (#8). The legal entity comes first: [entity-registration.md](entity-registration.md) (#4).
