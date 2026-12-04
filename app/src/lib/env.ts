@@ -10,6 +10,10 @@ const schema = z.object({
   DATABASE_URL: z.string().url(),
   SMS_PROVIDER: z.enum(["fake", "real"]),
   PUBLIC_BASE_URL: z.string().url(),
+  // 32-byte keys, base64. MASTER_KEY wraps each person's data key; INDEX_KEY
+  // builds the blind lookup hashes. Generate with: openssl rand -base64 32
+  MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64"),
+  INDEX_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64"),
 });
 
 export type Env = z.infer<typeof schema>;

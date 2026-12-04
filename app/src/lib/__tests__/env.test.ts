@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "../env";
-import { assertDatabaseMatchesEnv, assertEnvironment, environmentProblems } from "../startup-check";
+import {
+  DEV_INDEX_KEY,
+  DEV_MASTER_KEY,
+  assertDatabaseMatchesEnv,
+  assertEnvironment,
+  environmentProblems,
+} from "../startup-check";
 
 const base = {
   APP_ENV: "development",
   DATABASE_URL: "postgres://u:p@localhost:5432/ssdf",
   SMS_PROVIDER: "fake",
   PUBLIC_BASE_URL: "http://localhost:3000",
+  MASTER_KEY: DEV_MASTER_KEY,
+  INDEX_KEY: DEV_INDEX_KEY,
 };
 
 describe("parseEnv", () => {
@@ -17,6 +25,10 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ ...base, APP_ENV: "prod" })).toThrow(/Invalid environment/);
     expect(() => parseEnv({ ...base, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/);
   });
+  it("rejects encryption keys that are not 32 bytes", () => {
+    expect(() => parseEnv({ ...base, MASTER_KEY: "c2hvcnQ=" })).toThrow(/MASTER_KEY/);
+    expect(() => parseEnv({ ...base, INDEX_KEY: "" })).toThrow(/INDEX_KEY/);
+  });
 });
 
 describe("environment rules", () => {
@@ -26,12 +38,14 @@ describe("environment rules", () => {
   });
   it("requires real SMS, a remote database and https in production", () => {
     const problems = environmentProblems(parseEnv({ ...base, APP_ENV: "production" }));
-    expect(problems).toHaveLength(3);
+    expect(problems).toHaveLength(4);
     const ok = parseEnv({
       APP_ENV: "production",
       DATABASE_URL: "postgres://u:p@db.internal:5432/ssdf",
       SMS_PROVIDER: "real",
       PUBLIC_BASE_URL: "https://ssdf.example.org",
+      MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
+      INDEX_KEY: Buffer.alloc(32, 9).toString("base64"),
     });
     expect(() => assertEnvironment(ok)).not.toThrow();
   });

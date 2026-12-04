@@ -20,12 +20,14 @@ jobs:
       DATABASE_URL: postgres://ssdf:ssdf@localhost:5432/ssdf
       SMS_PROVIDER: fake
       PUBLIC_BASE_URL: http://localhost:3000
+      MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+      INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
       - run: npm run migrate
+      - run: npm test
       - run: npm run build

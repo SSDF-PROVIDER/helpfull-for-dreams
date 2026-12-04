@@ -1,5 +1,9 @@
 import type { Env } from "./env";
 
+/** The well-known keys used in tests and local development. Never allowed in production. */
+export const DEV_MASTER_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+export const DEV_INDEX_KEY = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
+
 /**
  * Rules that tie the environment name to its settings so that a staging
  * config can never run against production (and the reverse).
@@ -18,6 +22,9 @@ export function environmentProblems(env: Env): string[] {
     const host = new URL(env.DATABASE_URL).hostname;
     if (host === "localhost" || host === "127.0.0.1") {
       problems.push("APP_ENV=production must not use a localhost database");
+    }
+    if (env.MASTER_KEY === DEV_MASTER_KEY || env.INDEX_KEY === DEV_INDEX_KEY) {
+      problems.push("APP_ENV=production must not use the development encryption keys");
     }
     if (!env.PUBLIC_BASE_URL.startsWith("https://")) {
       problems.push("APP_ENV=production requires an https PUBLIC_BASE_URL");

@@ -23,6 +23,8 @@ services:
       DATABASE_URL: postgres://ssdf:ssdf@db:5432/ssdf
       SMS_PROVIDER: fake
       PUBLIC_BASE_URL: http://localhost:3000
+      MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=   # development key only
+      INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=    # development key only
     ports: ["3000:3000"]
 volumes:
   dbdata:
