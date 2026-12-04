@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSDF – User flow diagrams (v0)</title>
+<style>
+:root{--ink:#0F2A33;--dark:#0B3C49;--teal:#028090;--mint:#02C39A;--amber:#F2A541;--red:#C2403B;--mute:#5B7480;--line:#CFE0E2;--tint:#EEF6F6;--bg:#F6FAFA}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Inter,Calibri,Carlito,system-ui,sans-serif}
+header{background:linear-gradient(135deg,var(--dark),#0a2f3a);color:#fff;padding:28px 40px 0}
+header h1{margin:0 0 4px;font:700 30px Cambria,Georgia,serif}header p{margin:0 0 18px;color:#a9cdd4;font-size:15px}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav button{border:0;background:#ffffff18;color:#cfe6ea;padding:11px 20px;border-radius:10px 10px 0 0;font:600 15px inherit;font-family:inherit;cursor:pointer;transition:.2s}
+nav button:hover{background:#ffffff2c}nav button.on{background:var(--bg);color:var(--dark)}
+main{max-width:1280px;margin:0 auto;padding:26px 40px 60px}
+.role{display:none}.role.on{display:block;animation:fi .35s}@keyframes fi{from{opacity:0;transform:translateY(8px)}}
+.intro{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:22px;font-size:16px;color:#2d4650}
+.flow{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px 22px 24px;margin-bottom:22px;box-shadow:0 3px 12px #0b3c4910}
+.flow h2{margin:0 0 4px;font-size:20px;color:var(--dark)}.flow .sub{margin:0 0 16px;color:var(--mute);font-size:14px}
+.chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px 0}
+.nd{display:flex;align-items:center}
+.box{background:var(--tint);border:2px solid #b9d6d9;border-radius:12px;padding:10px 14px;font-size:14.5px;font-weight:600;line-height:1.3;max-width:200px;min-width:110px;text-align:center}
+.box small{display:block;font-weight:500;color:var(--mute);font-size:12.5px;margin-top:3px}
+.box.start{background:var(--dark);border-color:var(--dark);color:#fff}.box.start small{color:#a9cdd4}
+.box.end{background:#d9f6ee;border-color:var(--mint);color:#06543f}
+.box.stop{background:#fbe3e2;border-color:#e3a19e;color:#8c2420}
+.box.d{background:#fff6e3;border-color:var(--amber);color:#6b4300;border-radius:4px 22px 4px 22px}
+.ar{color:var(--teal);font-size:20px;padding:0 7px;font-weight:700}
+.br{width:100%;margin:2px 0 8px 0;display:flex;gap:10px;flex-wrap:wrap}
+.opt{flex:1 1 220px;border-radius:10px;padding:9px 12px;font-size:13.5px;background:#fff;border:1.5px dashed var(--amber);color:#4a3300}
+.opt b{display:block;color:#a96a0c;font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}
+.opt.g{border-color:var(--mint);color:#06543f}.opt.g b{color:#067a5f}.opt.r{border-color:#e3a19e;color:#8c2420}.opt.r b{color:#b02a26}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin:0 0 20px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:6px;border:2px solid}
+@media print{header nav{display:none}.role{display:block!important;page-break-before:always}.flow{break-inside:avoid}}
+</style></head><body>
+<header><h1>SSDF user flows</h1><p>Plan v0 · one diagram per person and task. Click a role.</p><nav id="nav"></nav></header>
+<main>
+<div class="legend"><span><i style="background:#0B3C49;border-color:#0B3C49"></i>Start</span><span><i style="background:#EEF6F6;border-color:#b9d6d9"></i>Step</span><span><i style="background:#fff6e3;border-color:#F2A541"></i>Decision</span><span><i style="background:#d9f6ee;border-color:#02C39A"></i>Good end</span><span><i style="background:#fbe3e2;border-color:#e3a19e"></i>Blocked / stop</span></div>
+<div id="out"></div></main>
+<script>
+// node kinds: s start, n step, d decision(with options), e end, x stop
+const N=(t,s,k)=>({t,s,k:k||'n'}),S=(t,s)=>N(t,s,'s'),E=(t,s)=>N(t,s,'e'),X=(t,s)=>N(t,s,'x');
+const D=(t,o)=>({t,k:'d',o});   // o: [[label,text,cls]]
+const ROLES={
+'Student':{intro:'Students sign up once, claim when they need money, and follow the claim to the end. All payments go to the student’s own verified bank account.',flows:[
+ {h:'1. Sign up',s:'Automatic. No admin approval.',n:[S('Open app','Sign up'),N('Enter details','student ID, name, passing year, mobile, password'),N('Confirm OTP','sent to mobile'),D('On the college roll list?',[['Yes','Account is ACTIVE at once. Goes to Home.','g'],['No','“Not found on the college list.” Contact the college or the fund. No admin queue.','r'],['ID already used','“Account exists, log in.”','r']]),E('ACTIVE','Home screen')]},
+ {h:'2. Make a claim',s:'Takes under 3 minutes on a phone.',n:[S('Tap “Claim fund”'),D('Allowed right now?',[['Blocked if','Not active · advance bill overdue (14+ days) · bill mismatch not fixed · unbilled advance open · bank details missing. Message + action button shown. Emergency is never blocked.','r'],['Allowed','Continue to the form.','g']]),N('1 Category','all categories open'),N('2 Type','reimbursement / advance / course'),N('3 Amount','and purpose'),N('4 Documents','file, bill no., vendor, bill date'),N('5 Declaration','+ review'),E('Submit','Ref SSDF-2026-000123')]},
+ {h:'3. What happens after submit',s:'The student just watches the timeline and gets SMS updates.',n:[S('Submitted'),N('Fraud checks','same file? same bill? flagged student?'),D('Who decides?',[['Automatic','Reimbursement ≤ usual amount and ≤ ₹10,000, or advance ≤ category minimum. 5% checked later.','g'],['Approver','Everything else. 3 days (Emergency 8 working hours). Over ₹10,000: second approver.',''],['Sponsor','All course claims. Over ₹10,000: second sponsor.',''],['Flagged','Duplicate file or bill, or flagged student: never automatic.','r']]),N('APPROVED','amount reserved'),N('Sponsor pays','records bank reference'),N('SMS to student','amount + UTR'),E('PAID','confirmed by 2nd person or bank statement')]},
+ {h:'4. If the decision is not a plain yes',s:'Student actions by status.',n:[S('Decision received'),D('Which status?',[['Info requested','Edit and resubmit within 14 days, or it expires.',''],['Partly approved','Accept the lower amount or cancel within 7 days. No reply = cancelled.',''],['Rejected','Appeal once within 7 days. A different approver (or sponsor) decides. That decision is final.',''],['Before payment','Student can cancel any time.','']]),E('Back on track or closed')]},
+ {h:'5. Advance: the bill',s:'An advance is paid before spending, so the bill clock runs.',n:[S('Advance PAID','clock starts'),N('Day 7','reminder'),N('Day 12','2 days left warning'),X('Day 14','overdue: new claims blocked'),N('Upload bill','block lifts for now'),D('Approver checks bill',[['Match','Verified. SETTLED ✔','g'],['Spent less','Return the difference (enter UTR) or have it deducted from the next claim.',''],['Spent more','File a linked reimbursement for the difference.',''],['Mismatch','Back to student. Blocked again at once until fixed.','r']]),E('SETTLED','Day 30 approver message, day 45 sponsor alert if no bill')]},
+ {h:'6. Course claim: two payments',s:'Never automatic. A sponsor approves.',n:[S('Course claim','sponsor decides'),N('Pay 60%','first part'),N('Course ends','student finishes'),N('Upload proof','certificate, within 30 days'),D('Sponsor verifies',[['Accepted','Remaining 40% is paid. SETTLED ✔','g'],['Rejected','Student resubmits before the due date.',''],['Late','PROOF OVERDUE: new claims blocked, recovery steps start.','r']]),E('SETTLED','Or pay in full as a reimbursement with receipt + certificate')]},
+ {h:'7. Change bank details',s:'Needed before the first claim, and when they change.',n:[S('Profile','Bank details'),N('OTP','confirm it is you'),N('Upload photo','passbook page or cancelled cheque'),N('Sponsor checks','name matches in net banking'),X('48-hour wait','old mobile and email are alerted'),E('Active','used for payments')]}
+]},
+'Approver':{intro:'Approvers are volunteers who review claims assigned to them, within their own limit. They never see phone, email or the full bank number.',flows:[
+ {h:'1. Getting started',s:'One-time setup.',n:[S('Invite email'),N('Set password'),N('Authenticator app'),N('Sign confidentiality agreement','“I agree”'),N('Training guide','sample cases'),E('Dashboard')]},
+ {h:'2. Review a claim',s:'The main loop. The server refuses approvals above the approver’s limit or daily cap (₹50,000).',n:[S('Dashboard','Emergency · my queue · 2nd approvals'),N('Open claim','documents in watermarked viewer'),N('Check','flags, allowance, past claims, open bills'),D('Decide',[['Approve','Within own limit. If over ₹10,000 it waits for a different second approver.','g'],['Approve part','Student accepts or cancels within 7 days.',''],['Reject','With a reason from the list + text. Student may appeal.','r'],['Ask for info','Student has 14 days to reply.',''],['Conflict','“I know this student.” Claim is reassigned.','']]),N('Step-up check'),E('Next claim','back to queue')]},
+ {h:'3. Verify a bill',s:'For advances, once the student uploads the bill.',n:[S('Bills to verify'),N('Bill beside amount paid'),D('Compare',[['Match','Verified.','g'],['Spent less','Enter the amount left; student returns or it is deducted.',''],['Mismatch','Reason given; student is blocked again.','r'],['Extension','Give one 7-day extension, with a reason.','']]),E('Done')]},
+ {h:'4. Appeals and second approvals',s:'Different person every time.',n:[S('Appeal or 2nd approval in queue'),D('Rule',[['Appeal','Never the same approver as the first decision.',''],['2nd approval','Approved amount over ₹10,000 needs a different second approver.','']]),N('Decide'),E('Final')]}
+]},
+'Sponsor':{intro:'Sponsors control the money and the rules. They record donations, pay claims, approve course claims and confirm each other’s work. At least two are needed.',flows:[
+ {h:'1. Pay an approved claim',s:'The core money flow. Manual in v0.',n:[S('Ready to pay list','Emergency on top'),N('Open claim','payee name, bank, IFSC, amount'),N('Pay in net banking','outside the app; copy details'),N('Record payment','UTR, mode, date + step-up'),N('PAID (unconfirmed)','student gets SMS'),D('Confirmed by',[['Different sponsor','Presses Confirm.','g'],['Bank statement','Uploaded CSV matched by UTR + amount.','g'],['Not matched in 3 days','Alert. Student may press “Not received”.','r']]),E('PAID ✔')]},
+ {h:'2. Record a donation',s:'Money in.',n:[S('Donor pays trust bank account'),N('Record donation','amount, mode, bank ref, donor'),N('UNCONFIRMED'),N('Second person or statement confirms'),E('In the pool','receipt PDF generated')]},
+ {h:'3. Upload the bank statement',s:'Weekly by default.',n:[S('Upload CSV'),N('App matches lines','UTR + amount + date ±2 days'),D('Result',[['Matched','Payment or donation becomes CONFIRMED.','g'],['Unmatched debit','Money left the bank but nothing is recorded: all sponsors alerted.','r'],['Unmatched credit','Money arrived: “record this donation”.',''],['Balance mismatch','Payments pause until 2 sponsors sign off.','r']]),E('Reconciled')]},
+ {h:'4. Approve a course claim',s:'Sponsors decide courses; approvers do not.',n:[S('Course claim'),N('Review'),D('Decide',[['Approve','Over ₹10,000: a second sponsor must also approve.','g'],['Reject / ask info','Same rights as an approver.','r']]),N('Pay 60%'),N('Proof of completion'),N('Verify proof'),E('Pay remaining 40%')]},
+ {h:'5. Check a student’s bank details',s:'Before any payment to a new or changed account.',n:[S('Bank checks list'),N('Photo vs typed details'),N('Add beneficiary in net banking','bank shows holder name'),D('Name matches?',[['Yes','Tick “name matches”. After the 48-hour wait it is used.','g'],['No','Manual review; not an automatic failure.','r']]),E('Verified')]},
+ {h:'6. Unaccounted money',s:'An advance with no bill by day 45.',n:[S('Unaccounted list'),D('Choose',[['Reminder','Send a message.',''],['Deduct','Take from the next allowance.',''],['Request return','Student pays back and enters UTR.',''],['Write off','Reason + a second person. Student flagged: every future claim needs a person.','r']]),E('Closed')]},
+ {h:'7. Safety switches',s:'For anything that looks wrong.',n:[S('Problem spotted'),N('Pause all payments','1 sponsor is enough'),N('Investigate'),N('Resume','needs 2 different people'),E('Payments flow again')]},
+ {h:'8. Manage rules and approvers',s:'Always needs a second person.',n:[S('Settings'),N('Change category, amount, threshold or approver limit'),N('Second person approves'),E('New version saved','old claims keep their rule version')]}
+]},
+'Admin':{intro:'The admin looks after student records and the roll list only. There are no menu items for claims, money or reports.',flows:[
+ {h:'1. Import the roll list',s:'The college sends a CSV. This is the gate for sign-up.',n:[S('Upload CSV'),N('Preview'),N('Matched / mismatched report'),E('Confirm import','students on the list can now sign up')]},
+ {h:'2. Edit a student record',s:'Corrections only, with a reason.',n:[S('Search student'),N('Edit ID, passing year or status'),N('Give a reason'),N('Step-up check'),E('Saved and audited','name changes need a 2nd admin or sponsor')]},
+ {h:'3. Graduation review',s:'Before every June rollover.',n:[S('List of students due to graduate'),D('For each student',[['Graduate','Status becomes GRADUATED. Can claim for 3 years more.','g'],['Keep active','With a reason (for example, backlogs).','']]),E('After 3 years','EXPIRED: no claims, record kept')]},
+ {h:'4. Lost phone',s:'Account recovery.',n:[S('Student reports lost phone'),N('Admin checks identity'),X('48-hour cooling-off','old contacts alerted'),E('New phone linked')]}
+]},
+'Owner':{intro:'Owners are the founders. They create sponsors and admins and set global settings. At least two are required, and some actions need both.',flows:[
+ {h:'1. Create a sponsor or admin',s:'Two owners needed for sponsors.',n:[S('Owner A starts'),N('Enter name and role'),N('Owner B approves','for sponsors'),N('Invite sent'),E('New sponsor or admin','sets password + authenticator')]},
+ {h:'2. Global settings and oversight',s:'',n:[S('Login + authenticator'),N('Academic year start'),N('Full audit log','search, verify hash chain'),E('All reports')]}
+]}
+};
+const nav=document.getElementById('nav'),out=document.getElementById('out');
+function box(n){const c={s:'start',n:'',d:'d',e:'end',x:'stop'}[n.k];return `<div class="nd"><div class="box ${c}">${n.t}${n.s?`<small>${n.s}</small>`:''}</div></div>`}
+function flow(f){let h=`<div class="flow"><h2>${f.h}</h2><p class="sub">${f.s}</p><div class="chain">`;
+ f.n.forEach((n,i)=>{h+=box(n);if(n.k=='d'){h+=`<div class="br">${n.o.map(o=>`<div class="opt ${o[2]||''}"><b>${o[0]}</b>${o[1]}</div>`).join('')}</div>`}
+  else if(i<f.n.length-1)h+='<span class="ar">→</span>';
+  if(n.k=='d'&&i<f.n.length-1)h+='<span class="ar" style="width:100%;padding:0 0 4px">↓</span>'});
+ return h+'</div></div>'}
+Object.keys(ROLES).forEach((r,i)=>{
+ const b=document.createElement('button');b.textContent=r;b.onclick=()=>show(i);nav.appendChild(b);
+ const s=document.createElement('section');s.className='role';s.innerHTML=`<div class="intro"><b>${r}.</b> ${ROLES[r].intro}</div>`+ROLES[r].flows.map(flow).join('');out.appendChild(s)});
+function show(i){[...nav.children].forEach((b,k)=>b.classList.toggle('on',k==i));[...out.children].forEach((s,k)=>s.classList.toggle('on',k==i));location.hash=i+1}
+show(Math.max(0,Math.min(Object.keys(ROLES).length-1,(+location.hash.slice(1)||1)-1)));
+</script></body></html>

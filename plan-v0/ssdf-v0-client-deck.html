@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSDF – Student Welfare Fund · Plan v0</title>
+<style>
+:root{--ink:#0F2A33;--dark:#0B3C49;--dark2:#10505F;--teal:#028090;--mint:#02C39A;--amber:#F2A541;--red:#D9534F;
+--mute:#5B7480;--line:#D7E4E6;--tint:#EEF6F6;--bg:#F7FAFA;--white:#fff;--r:14px}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0a1d23;overflow:hidden;
+font-family:"Segoe UI",Inter,Calibri,Carlito,system-ui,sans-serif;color:var(--ink)}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#deck{width:1280px;height:720px;position:relative;transform-origin:center;background:var(--bg);overflow:hidden;border-radius:6px;box-shadow:0 20px 60px #0008}
+#top{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 36px;z-index:5;font-size:13px;color:var(--mute);letter-spacing:.04em}
+#top b{color:var(--teal);letter-spacing:.14em}#prog{position:absolute;left:0;top:0;height:3px;background:linear-gradient(90deg,var(--teal),var(--mint));width:0;transition:width .4s;z-index:6}
+#nav{position:absolute;bottom:0;left:0;right:0;height:50px;display:flex;align-items:center;justify-content:space-between;padding:0 30px;z-index:5}
+#dots{display:flex;gap:8px}#dots i{width:9px;height:9px;border-radius:50%;background:#C5D6D8;cursor:pointer;transition:.25s}
+#dots i.on{background:var(--teal);width:26px;border-radius:6px}
+.nb{border:0;background:var(--dark);color:#fff;width:38px;height:38px;border-radius:50%;font-size:18px;cursor:pointer;transition:.2s}
+.nb:hover{background:var(--teal);transform:scale(1.08)}.nb:disabled{opacity:.25;cursor:default;transform:none;background:var(--dark)}
+.dk-on #top{color:#9fc3cb}.dk-on .nb{background:#ffffff22}.dk-on #dots i{background:#ffffff40}.dk-on #dots i.on{background:var(--mint)}
+.s{position:absolute;inset:0;padding:76px 72px 70px;opacity:0;pointer-events:none;transform:translateX(40px);transition:opacity .45s,transform .45s}
+.s.on{opacity:1;pointer-events:auto;transform:none}.s.out{transform:translateX(-40px)}
+.s.dark{background:linear-gradient(135deg,var(--dark),#0a2f3a);color:#fff}
+h1{font-family:Cambria,Georgia,serif;font-size:42px;margin:0 0 6px;color:var(--dark);line-height:1.1}
+.dark h1{color:#fff}.sub{font-size:19px;color:var(--mute);margin:0 0 26px}.dark .sub{color:#a9cdd4}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px;box-shadow:0 4px 14px #0b3c4912;transition:.25s}
+.hov:hover{transform:translateY(-4px);box-shadow:0 10px 24px #0b3c4926;border-color:var(--teal)}
+.row{display:flex;gap:18px}.row>*{flex:1}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+h3{margin:0 0 8px;font-size:21px;color:var(--teal)}p{margin:0;font-size:17px;line-height:1.45;color:#2d4650}
+.ic{width:46px;height:46px;border-radius:12px;background:var(--tint);display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:12px}
+.pill{display:inline-block;padding:5px 12px;border-radius:99px;font-size:14px;font-weight:600;background:var(--tint);color:var(--teal)}
+.pill.a{background:#fdf0d9;color:#a96a0c}
+.btn{border:1px solid var(--line);background:#fff;border-radius:99px;padding:9px 16px;font-size:15px;font-weight:600;color:var(--dark);cursor:pointer;transition:.2s;font-family:inherit}
+.btn:hover{border-color:var(--teal)}.btn.on{background:var(--teal);color:#fff;border-color:var(--teal)}
+.btn.main{background:var(--dark);color:#fff;border-color:var(--dark)}
+.hero{position:absolute;left:90px;top:200px}.hero .bigt{color:#fff;font:800 120px Cambria,Georgia,serif;letter-spacing:.02em;line-height:1}
+.hero .t{font-size:30px;color:var(--mint);margin:10px 0 8px}.hero .u{font-size:18px;color:#a9cdd4}
+.orb{position:absolute;right:-120px;top:-100px;width:560px;height:560px;border-radius:50%;background:radial-gradient(circle,#02c39a55,transparent 68%);animation:fl 7s ease-in-out infinite}
+.orb.b{right:120px;top:300px;width:420px;height:420px;background:radial-gradient(circle,#02809055,transparent 68%);animation-delay:-3s}
+@keyframes fl{50%{transform:translate(-30px,24px)}}
+.hint{position:absolute;left:90px;bottom:90px;font-size:15px;color:#7fa9b2}
+.steps{display:flex;gap:0;margin-bottom:22px}.st{flex:1;text-align:center;cursor:pointer;position:relative;padding-top:2px}
+.st .n{width:46px;height:46px;border-radius:50%;margin:0 auto 8px;background:#fff;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;color:var(--mute);position:relative;z-index:1;transition:.3s}
+.st::before{content:"";position:absolute;top:25px;left:-50%;width:100%;height:3px;background:var(--line);transition:.3s}.st:first-child::before{display:none}
+.st.done::before,.st.on::before{background:var(--teal)}.st.done .n,.st.on .n{background:var(--teal);border-color:var(--teal);color:#fff}
+.st.on .n{box-shadow:0 0 0 6px #02809030}.st span{font-size:16px;font-weight:600;color:var(--dark)}
+.panel{min-height:210px;display:flex;gap:22px}.panel .l{flex:1.2}.panel .r{flex:1;background:var(--tint);border-radius:12px;padding:18px}
+.panel h3{font-size:25px}.panel .r p{font-size:16px}
+.fade{animation:fi .4s}@keyframes fi{from{opacity:0;transform:translateY(8px)}}
+.tabs{display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:190px 1fr;gap:12px 18px;font-size:18px}.kv b{color:var(--mute);font-weight:600}
+.sim{display:flex;gap:22px}.sim .in{flex:1}.sim .out{flex:1.15;background:var(--dark);color:#fff;border-radius:var(--r);padding:24px}
+.lab{font-size:14px;font-weight:700;color:var(--mute);letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px}
+input[type=range]{width:100%;accent-color:var(--teal);height:6px}.amt{font:700 40px Cambria,serif;color:var(--dark);margin:2px 0 10px}
+.chain{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.chain .c{background:#ffffff1c;border:1px solid #ffffff30;border-radius:10px;padding:8px 12px;font-size:15px;font-weight:600}
+.chain .c.k{background:var(--mint);color:#06343b;border-color:var(--mint)}.chain .ar{color:#7fc4cf}
+.res{font:700 28px Cambria,serif;margin:2px 0 6px}.out p{color:#c4e3e8;font-size:16px}
+.flow{display:flex;gap:10px;margin:6px 0 16px}.fb{flex:1;background:#fff;border:2px solid var(--line);border-radius:12px;padding:14px 12px;font-size:15px;font-weight:600;color:var(--mute);transition:.35s;position:relative;min-height:84px;display:flex;align-items:center}
+.fb.on{border-color:var(--teal);color:var(--dark);background:#e4f6f5;transform:translateY(-4px)}.fb.done{color:var(--dark);border-color:#9fd8d2}
+.fb .t{position:absolute;top:-10px;left:12px;background:var(--teal);color:#fff;font-size:11px;border-radius:99px;padding:2px 8px;opacity:0;transition:.3s}.fb.on .t{opacity:1}
+.note{font-size:16px;background:var(--tint);border-radius:10px;padding:12px 16px;color:#2d4650;min-height:50px}
+.big{font:800 62px Cambria,serif;color:var(--amber);line-height:1}.dark .card{background:#ffffff12;border-color:#ffffff22;box-shadow:none}.dark .card p{color:#cfe6ea}
+.state{margin-top:12px;font-size:17px;font-weight:700;padding:10px 12px;border-radius:10px;background:#ffffff1a;transition:.3s}
+.bar{height:14px;border-radius:99px;background:#ffffff22;overflow:hidden;margin:12px 0 4px;display:flex}.bar i{display:block;height:100%;transition:.3s}
+.mock{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:20px 24px;flex:1.4}
+.fr{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px dashed var(--line);font-size:17px}.fr:last-child{border:0}
+.fr b{color:var(--mute);font-weight:600}.fr span.v{font-weight:600}.fr span.m{color:#b0bec3;background:repeating-linear-gradient(45deg,#eef2f3,#eef2f3 6px,#e3eaec 6px,#e3eaec 12px);padding:0 14px;border-radius:5px;letter-spacing:.2em}
+.wm{font-size:13px;color:#a96a0c;margin-top:8px;min-height:18px}
+.ck{display:flex;align-items:center;gap:16px;background:#ffffff12;border:1px solid #ffffff26;border-radius:14px;padding:16px 20px;margin-bottom:13px;cursor:pointer;transition:.25s;font-size:21px}
+.ck:hover{background:#ffffff1e}.ck .bx{width:30px;height:30px;border-radius:8px;border:2px solid #7fc4cf;display:flex;align-items:center;justify-content:center;font-size:18px;color:transparent;transition:.25s}
+.ck.on{border-color:var(--mint)}.ck.on .bx{background:var(--mint);border-color:var(--mint);color:#06343b}.ck.on span{opacity:.7;text-decoration:line-through}
+@media print{html,body{overflow:visible;height:auto;background:#fff}#wrap{position:static;display:block}#deck{transform:none!important;height:auto;width:1280px;overflow:visible;box-shadow:none}
+.s{position:relative;opacity:1!important;transform:none!important;height:720px;page-break-after:always;pointer-events:none}#top,#nav{display:none}}
+</style></head><body>
+<div id="wrap"><div id="deck">
+<div id="prog"></div>
+<div id="top"><b>SSDF</b><span id="cnt"></span></div>
+
+<section class="s dark"><div class="orb"></div><div class="orb b"></div>
+ <div class="hero"><div class="bigt">SSDF</div><div class="t">An alumni-funded welfare fund for college students</div><div class="u">Plan for the first release (v0)  ·  Presentation for clients</div></div>
+ <div class="hint">Use ← → keys or click the arrows. Look for the buttons and sliders: this deck is interactive.</div></section>
+
+<section class="s"><h1>Small needs should not stop a student</h1><p class="sub">SSDF connects alumni who want to help with students who need it, with every rupee traceable.</p>
+ <div class="g3">
+  <div class="card hov"><div class="ic">🎓</div><h3>Students claim</h3><p>Travel, fees, books, laptops, health, courses and emergencies, through a simple phone form.</p></div>
+  <div class="card hov"><div class="ic">🤝</div><h3>Alumni fund</h3><p>Donations go into one shared pool held in the trust's own bank account.</p></div>
+  <div class="card hov"><div class="ic">🔍</div><h3>Everything is traceable</h3><p>Every action and every rupee is recorded, so anyone can audit what happened and why.</p></div></div>
+ <div class="row" style="margin-top:22px"><div class="card" style="text-align:center"><div class="amt" style="margin:0">≤ ₹10,000</div><p>approved automatically when small and clean</p></div>
+ <div class="card" style="text-align:center"><div class="amt" style="margin:0">2 people</div><p>needed for every sensitive action</p></div>
+ <div class="card" style="text-align:center"><div class="amt" style="margin:0">0 fees</div><p>no payment gateway in the first release</p></div></div></section>
+
+<section class="s"><h1>Five roles, each with a clear job</h1><p class="sub">Click a role to see what they do.</p>
+ <div class="tabs" id="roleTabs"></div>
+ <div class="card fade" id="roleBox" style="min-height:250px"></div>
+ <div class="note" style="margin-top:16px;background:var(--dark);color:#fff;font-weight:600">🔐 Two-person rule: sensitive actions always need two different people, so we need at least 2 owners and 2 sponsors.</div></section>
+
+<section class="s"><h1>A claim from start to finish</h1><p class="sub">Follow Ravi, who needs ₹3,000 for a train ticket. Click each step.</p>
+ <div class="steps" id="steps"></div><div class="panel card" id="stepPanel"></div></section>
+
+<section class="s"><h1>Three ways to claim</h1><p class="sub">The student picks the type that fits the situation. All payments go to the student.</p>
+ <div class="tabs" id="typeTabs"></div><div class="card fade" id="typeBox" style="min-height:300px"></div></section>
+
+<section class="s"><h1>Who decides a claim?</h1><p class="sub">Try it: change the claim and see where it goes.</p>
+ <div class="sim"><div class="card in">
+  <p class="lab">Claim type</p><div class="tabs" id="simType"></div>
+  <p class="lab">Amount</p><div class="amt" id="simAmt">₹3,000</div>
+  <input type="range" id="simRange" min="500" max="30000" step="500" value="3000">
+  <label style="display:flex;gap:10px;align-items:center;margin-top:16px;font-size:16px;cursor:pointer"><input type="checkbox" id="simTyp" checked style="width:18px;height:18px;accent-color:var(--teal)"> Within the allowed amount (usual amount for reimbursements, category minimum for advances)</label>
+ </div><div class="out" id="simOut"></div></div></section>
+
+<section class="s"><h1>Money moves in the bank, not the app</h1><p class="sub">No payment gateway in v0. People pay in net banking; the app records and checks it.</p>
+ <p class="lab">Money in</p><div class="flow" id="fIn"></div>
+ <p class="lab">Money out</p><div class="flow" id="fOut"></div>
+ <div style="display:flex;gap:12px;align-items:center"><button class="btn main" id="fNext">Next step ▶</button><button class="btn" id="fReset">Restart</button><div class="note" id="fNote" style="flex:1">Press “Next step” to walk through the money.</div></div></section>
+
+<section class="s"><h1>How the money stays safe</h1><p class="sub">Each safeguard blocks a specific way things can go wrong.</p>
+ <div class="g3">
+  <div class="card hov"><div class="ic">👥</div><h3>Two-person rule</h3><p>No one confirms their own payment.</p></div>
+  <div class="card hov"><div class="ic">🧾</div><h3>Fraud checks</h3><p>The same file, or the same bill, cannot be used twice.</p></div>
+  <div class="card hov"><div class="ic">🔑</div><h3>Unique bank reference</h3><p>One bank transfer pays one claim. Duplicates are refused.</p></div>
+  <div class="card hov"><div class="ic">🏦</div><h3>Bank statement matching</h3><p>Every payment is matched to the real bank statement.</p></div>
+  <div class="card hov"><div class="ic">⏸</div><h3>Pause and limits</h3><p>One sponsor can pause all payments. Daily limits apply.</p></div>
+  <div class="card hov"><div class="ic">📜</div><h3>Audit trail</h3><p>Every action is recorded and a claim's history can be rebuilt.</p></div></div></section>
+
+<section class="s dark"><h1>Three rules students should know</h1><p class="sub">Drag the sliders.</p>
+ <div class="g3">
+  <div class="card"><div class="big" id="bDay">Day 0</div><p style="margin:8px 0 10px">Advance: the bill is due in 14 days</p>
+   <input type="range" id="bRange" min="0" max="20" value="0"><div class="state" id="bState"></div></div>
+  <div class="card"><div class="big">60 / 40</div><p style="margin:8px 0 6px">Courses are paid in two parts</p>
+   <div class="amt" id="cAmt" style="color:#fff;font-size:30px">₹10,000</div><input type="range" id="cRange" min="2000" max="30000" step="1000" value="10000">
+   <div class="bar"><i style="width:60%;background:var(--amber)"></i><i style="width:40%;background:var(--mint)"></i></div>
+   <div class="state" id="cState"></div></div>
+  <div class="card"><div class="big">3 years</div><p style="margin:8px 0 12px">Graduates can claim for 3 years after their passing year</p>
+   <div class="state">Then claims stop, but the student's record and ID are <u>kept</u> for history and reports.</div></div></div></section>
+
+<section class="s"><h1>Who can see a claim?</h1><p class="sub">Pick a role. The same claim looks different to each person.</p>
+ <div class="tabs" id="seeTabs"></div>
+ <div class="row"><div class="mock" id="mock"></div>
+ <div class="card" style="flex:1"><h3>Protections</h3><p>• Documents open in a watermarked viewer, with downloads off<br><br>• Health papers only reach 1–2 health-cleared approvers<br><br>• Every view and every action is logged</p></div></div></section>
+
+<section class="s dark"><h1>What we need from you</h1><p class="sub">Tick each item as we agree an owner and a date.</p>
+ <div id="ask"></div></section>
+
+</div></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const deck=$('#deck'),S=$$('.s');let cur=0;
+const nav=document.createElement('div');nav.id='nav';nav.innerHTML='<button class="nb" id="pv">‹</button><div id="dots"></div><button class="nb" id="nx">›</button>';deck.appendChild(nav);
+S.forEach((_,i)=>{const d=document.createElement('i');d.onclick=()=>go(i);$('#dots').appendChild(d)});
+function go(i){if(i<0||i>=S.length)return;S[cur].classList.remove('on');S[cur].classList.add('out');const o=cur;setTimeout(()=>S[o].classList.remove('out'),460);
+ cur=i;S[cur].classList.add('on');$('#cnt').textContent=(cur+1)+' / '+S.length;$('#prog').style.width=((cur+1)/S.length*100)+'%';
+ $$('#dots i').forEach((d,k)=>d.classList.toggle('on',k==cur));$('#pv').disabled=cur==0;$('#nx').disabled=cur==S.length-1;
+ deck.classList.toggle('dk-on',S[cur].classList.contains('dark'));location.hash=cur+1;}
+$('#pv').onclick=()=>go(cur-1);$('#nx').onclick=()=>go(cur+1);
+addEventListener('keydown',e=>{if(e.target.tagName=='INPUT'&&e.target.type=='range'&&['ArrowLeft','ArrowRight'].includes(e.key))return;
+ if(['ArrowRight','PageDown'].includes(e.key))go(cur+1);else if(['ArrowLeft','PageUp'].includes(e.key))go(cur-1);else if(e.key=='f')document.documentElement.requestFullscreen?.();});
+function fit(){const k=Math.min(innerWidth/1280,innerHeight/720);deck.style.transform='scale('+k+')'}addEventListener('resize',fit);fit();
+
+function tabs(el,items,fn,start=0){el.innerHTML='';items.forEach((t,i)=>{const b=document.createElement('button');b.className='btn'+(i==start?' on':'');b.textContent=t;b.onclick=()=>{[...el.children].forEach(c=>c.classList.remove('on'));b.classList.add('on');fn(i)};el.appendChild(b)});fn(start)}
+const money=n=>'₹'+n.toLocaleString('en-IN');
+
+const roles=[
+ ['🎓 Student','Signs up, claims, uploads bills','Signs up with a student ID that matches the college roll list, submits claims, uploads bills, and can appeal a rejection or raise a help ticket. Sees only their own claims.'],
+ ['✅ Approver','Volunteer reviewer','Reviews claims assigned to them within their own limit: approve, part-approve, reject or ask for information. Sees bank details only as the last 4 digits and never sees phone or email.'],
+ ['💰 Sponsor','Controls money and rules','Records donations, pays approved claims, confirms payments, approves course claims, sets rules and creates approvers. Every sensitive action needs a second sponsor.'],
+ ['🗂 Admin','Student records only','Imports the college roll list and fixes student records. Has no access to claims, money or reports.'],
+ ['🏛 Owner','The founder','Creates sponsors and admins and sets global settings. At least two owners are required.']];
+tabs($('#roleTabs'),roles.map(r=>r[0]),i=>{const b=$('#roleBox');b.className='card fade';void b.offsetWidth;b.innerHTML=`<h3 style="font-size:28px">${roles[i][0]}</h3><div class="pill" style="margin:4px 0 14px">${roles[i][1]}</div><p style="font-size:20px">${roles[i][2]}</p>`});
+
+const jn=[['Sign up','Once, automatic','Ravi enters his student ID, name and passing year, then confirms an OTP sent to his mobile. The app checks the college roll list. If he is on it, he is active immediately. No one has to approve him.','Result: ACTIVE in under a minute.'],
+ ['Claim','Under 3 minutes','He taps “Claim fund”, picks Travel, chooses Reimbursement, enters ₹3,000, attaches the ticket and bill details, and ticks the declaration. The app checks the rules again at submit.','Reference number: SSDF-2026-000123'],
+ ['Decision','Seconds to 3 days','Fraud checks run first. Because it is a small reimbursement, with documents attached, it is approved automatically. Bigger or riskier claims go to a person.','Result: AUTO-APPROVED'],
+ ['Payment','Same or next day','A sponsor pays Ravi from the trust bank account in net banking, then records the bank reference (UTR). Ravi receives an SMS with the amount and reference.','Status: PAID, waiting for confirmation'],
+ ['Close','Settled','A different person, or the bank statement, confirms the payment. Because the bill was attached at the start, the claim is settled. Advances and courses have extra closing steps.','Result: SETTLED ✔']];
+let sp=0;function stepper(){const s=$('#steps');s.innerHTML=jn.map((j,i)=>`<div class="st ${i<sp?'done':''} ${i==sp?'on':''}" data-i="${i}"><div class="n">${i<sp?'✓':i+1}</div><span>${j[0]}</span></div>`).join('');
+ s.querySelectorAll('.st').forEach(e=>e.onclick=()=>{sp=+e.dataset.i;stepper()});const j=jn[sp];
+ $('#stepPanel').innerHTML=`<div class="l fade"><h3>${j[0]}</h3><span class="pill">${j[1]}</span><p style="margin-top:14px;font-size:19px">${j[2]}</p></div><div class="r fade"><p class="lab">What Ravi sees</p><p style="font-weight:700;font-size:19px;color:var(--dark)">${j[3]}</p></div>`}stepper();
+
+const types=[['Reimbursement',['Student, after paying themselves','Bill attached at claim time','No bill clock; the bill is already there','Yes, if small and within the usual amount'],'A train ticket or books already bought'],
+ ['Advance',['Student, before spending','None needed at claim time','Bill due within 14 days','Yes, up to the category minimum; above that a person decides'],'A repair the student needs money for first'],
+ ['Course',['Student, in two parts: 60% then 40%','Completion certificate for the second part','Proof due 30 days after the course ends','Never; a sponsor approves'],'Certificate courses, coaching, training']];
+const rows=['Who is paid','Proof','Bill or proof deadline','Auto-approved?'];
+tabs($('#typeTabs'),types.map(t=>t[0]),i=>{const b=$('#typeBox'),t=types[i];b.className='card fade';void b.offsetWidth;
+ b.innerHTML=`<div class="pill a" style="margin-bottom:14px">Example: ${t[2]}</div><div class="kv">${rows.map((r,k)=>`<b>${r}</b><span style="font-weight:600">${t[1][k]}</span>`).join('')}</div>`});
+
+const SIMS=['Reimbursement','Advance','Course','Emergency'];let simT='Reimbursement';
+function sim(){const a=+$('#simRange').value,typ=$('#simTyp').checked;$('#simAmt').textContent=money(a);let chain=['Submitted','Fraud check'],res,why,k;
+ const over=a>10000;
+ if(simT=='Course'){chain.push('Sponsor decides');if(over)chain.push('2nd sponsor');chain.push('Pay 60%','Proof','Pay 40%');res='Sponsor approval';why='Courses are never auto-approved. A sponsor decides'+(over?', and because it is over ₹10,000 a second, different sponsor must also approve.':'.')+' The first 60% is paid now and the rest after the completion proof.'}
+ else if(simT=='Emergency'){chain.push('All approvers alerted','Approver decides');if(over)chain.push('2nd approver');chain.push('Paid');res='Approver, fast track';why='Emergency claims are never auto-approved and are never blocked by overdue bills. Target: 8 working hours.'+(over?' Over ₹10,000 needs a second approver.':'')}
+ else if(simT=='Advance'){if(a<=2000&&typ){chain.push('Auto-approved','Paid','Bill in 14 days');res='Approved automatically';why='A small advance, within the category minimum (₹2,000 in this demo), is approved automatically. The 14-day bill rule still applies.';k=1}
+  else{chain.push('Approver or sponsor decides');if(over)chain.push('2nd approver');chain.push('Paid','Bill in 14 days');res='Approver or sponsor decision';why='Above the category minimum, a person decides.'+(over?' Over ₹10,000 needs a second approver.':'')+' Target: 3 days.'}}
+ else{if(!over&&typ){chain.push('Auto-approved','Paid');res='Approved automatically';why='Small, within the usual amount and with documents attached. About 1 in 20 of these is checked by a person later.';k=1}
+  else{chain.push('Approver decides');if(over)chain.push('2nd approver');chain.push('Paid');res='Approver decision';why=(over?'Over ₹10,000, so a person decides and a second approver also approves.':'Above the usual amount for this category, so a person decides.')+' Target: 3 days.'}}
+ $('#simOut').innerHTML=`<p class="lab" style="color:#7fc4cf">Result</p><div class="res" style="color:${k?'var(--mint)':'#fff'}">${res}</div><div class="chain">${chain.map((c,i)=>`<span class="c ${/Auto/.test(c)&&k?'k':''}">${c}</span>${i<chain.length-1?'<span class="ar">›</span>':''}`).join('')}</div><p>${why}</p>`}
+tabs($('#simType'),SIMS,i=>{simT=SIMS[i];sim()},0);$('#simRange').oninput=sim;$('#simTyp').onchange=sim;
+
+const FIN=[['Donor pays the trust bank account','A donor sends money to the trust account by bank transfer, UPI or cheque.'],['Sponsor records the donation','Sponsor A enters amount, date and bank reference. Status: unconfirmed.'],['A second person confirms','Sponsor B, or the bank statement, confirms it. Only then is it counted.'],['Money joins the pool','The pool balance is always the total of confirmed entries. It is never typed in.']];
+const FOUT=[['Claim approved','The approved amount is reserved so it cannot be promised twice.'],['Sponsor pays in net banking','Done outside the app, in the bank. The bank can add its own two-person approval.'],['Sponsor records the bank reference (UTR)','The same UTR can never be used twice, and one claim gets only one payment.'],['Second person or bank statement confirms','A different person, or the uploaded bank statement, matches the UTR and amount.'],['Paid, student notified','Ravi gets an SMS with the amount and reference. He can press “Not received” after 3 days.']];
+let fs=-1;const all=[...FIN,...FOUT];
+function flow(){const m=(a,off)=>a.map((x,i)=>{const n=off+i;return `<div class="fb ${n<fs?'done':''} ${n==fs?'on':''}"><span class="t">Step ${off?n-3:n+1}</span>${x[0]}</div>`}).join('');
+ $('#fIn').innerHTML=m(FIN,0);$('#fOut').innerHTML=m(FOUT,4);$('#fNote').textContent=fs<0?'Press “Next step” to walk through the money.':all[fs][1];
+ $('#fNext').textContent=fs>=all.length-1?'Done ✔':'Next step ▶'}
+$('#fNext').onclick=()=>{if(fs<all.length-1){fs++;flow()}};$('#fReset').onclick=()=>{fs=-1;flow()};flow();
+
+function bill(){const d=+$('#bRange').value;$('#bDay').textContent='Day '+d;let t,c='#ffffff1a';
+ if(d<7)t='✔ On track. Reminders start on day 7.';else if(d<12){t='🔔 Day 7 reminder sent.'}else if(d<14){t='⚠ “2 days left”: new claims will be blocked.';c='#8a5a0a'}
+ else if(d==14){t='⛔ Bill overdue: new claims are blocked (not Emergency).';c='#9b2c28'}else{t='⛔ Still blocked. Approver messages at day 30 and sponsors are alerted at day 45.';c='#9b2c28'}
+ const e=$('#bState');e.textContent=t;e.style.background=c}
+$('#bRange').oninput=bill;bill();
+function crs(){const a=+$('#cRange').value;$('#cAmt').textContent=money(a);$('#cState').innerHTML=`Now: <b>${money(a*.6)}</b><br>After proof: <b>${money(a*.4)}</b>`}
+$('#cRange').oninput=crs;crs();
+
+const F=[['Student','Ravi K.'],['Student ID','21CS045'],['Category / amount','Travel · ₹3,000'],['Documents','ticket.pdf'],['Mobile','98765 43210'],['Email','ravi@example.com'],['Bank account','0012 3456 4821']];
+const R=[['Student (own claim)',[1,1,1,1,1,1,1],''],['Approver',[1,1,1,1,0,0,'••••4821'],'Documents open in a watermarked viewer with the approver’s name and time.'],['Sponsor',[1,1,1,1,1,1,1],'Sponsors need full details to pay.'],['Admin',[1,1,0,0,0,0,0],'Admin sees student records only, never claims or money.']];
+tabs($('#seeTabs'),R.map(r=>r[0]),i=>{const r=R[i];$('#mock').innerHTML=`<p class="lab">Sample claim SSDF-2026-000123</p>`+F.map((f,k)=>{const v=r[1][k];return `<div class="fr"><b>${f[0]}</b>${v===1?`<span class="v">${f[1]}</span>`:typeof v=='string'?`<span class="v">${v}</span>`:'<span class="m">hidden</span>'}</div>`}).join('')+`<div class="wm">${r[2]}</div>`});
+
+['Name the owners, sponsors and grievance officer','Set up the trust, bank account and tax registrations','Get the college roll list and an agreement (MoU)','Confirm default amounts after a cost survey','Approve starting Phase 1'].forEach(t=>{const d=document.createElement('div');d.className='ck';d.innerHTML=`<div class="bx">✓</div><span>${t}</span>`;d.onclick=()=>d.classList.toggle('on');$('#ask').appendChild(d)});
+
+go(Math.max(0,Math.min(S.length-1,(+location.hash.slice(1)||1)-1)));
+</script></body></html>
