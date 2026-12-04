@@ -26,9 +26,9 @@ const reportLink = (d: Deps, token: string) => `${d.baseUrl ?? parseEnv().PUBLIC
 /** Lets the cooling-off code (and erasure) write protected contact fields, for this transaction only. */
 const allowContactWrite = (db: Db) => db.query("SELECT set_config('app.allow_contact_write', 'on', true)");
 
-const alertOld = async (db: Db, d: Deps, keys: Keys, personId: string, field: string, token: string, afterDays: string) => {
+const alertOld = async (db: Db, d: Deps, keys: Keys, personId: string, field: string, token: string) => {
   const old = await getFields(db, personId, ["mobile", "email"], keys);
-  await notify(d, old, `SSDF: a request was made to change the ${field} on your account (takes effect ${afterDays}). If this was not you, report it now: ${reportLink(d, token)}`);
+  await notify(d, old, "contact.change_requested", { field, link: reportLink(d, token) });
 };
 
 /** True while a contact change is waiting (payments to a new bank account use the same rule, Phase 4). */
@@ -74,7 +74,7 @@ export async function verifyContactChange(
     // a fresh token for this stage, so the link in the alert is the only copy
     const token = newToken();
     await db.query("UPDATE contact_change_requests SET status = 'cooling_off', verified_at = $2, apply_after = $3, report_token_hash = $4 WHERE id = $1", [r.id, now, applyAfter, hashToken(token)]);
-    await alertOld(db, deps, keys, p.personId, r.field, token, "in 48 hours");
+    await alertOld(db, deps, keys, p.personId, r.field, token);
     await appendAudit(db, { actorPersonId: p.personId, actorRole: "student", action: "contact.cooling_off_started", entityType: "contact_change", entityId: r.id, reason: r.field, ...auditCtx(ctx) }, keys);
     return { ok: true as const, applyAfter };
   });
@@ -100,7 +100,7 @@ export async function applyDueContactChanges(pool: Pool, now = new Date(), deps:
       await db.query("UPDATE contact_change_requests SET status = 'applied', applied_at = $2 WHERE id = $1", [id, now]);
       await revokeAllSessions(db, r.person_id, now);
       await appendAudit(db, { actorPersonId: null, action: "contact.changed", entityType: "contact_change", entityId: id, subjectPersonId: r.person_id, changes: { [r.field]: { before, after: next } }, reason: "48 hour cooling-off finished" }, keys);
-      await notify(deps, old, `SSDF: the ${r.field} on your account was changed. If this was not you, contact the fund immediately.`);
+      await notify(deps, old, "contact.changed", { field: r.field });
       applied++;
     });
   }
@@ -194,7 +194,7 @@ export async function reviewRecovery(
     } else {
       const token = newToken();
       await db.query("UPDATE account_recoveries SET status = 'cooling_off', reviewed_by = $2, reviewed_at = $3, apply_after = $4, report_token_hash = $5 WHERE id = $1", [p.id, p.adminId, now, new Date(now.getTime() + COOLING_OFF_MS), hashToken(token)]);
-      await alertOld(db, deps, keys, r.person_id, "mobile number (account recovery)", token, "in 48 hours");
+      await alertOld(db, deps, keys, r.person_id, "mobile number (account recovery)", token);
     }
     await appendAudit(db, { actorPersonId: p.adminId, actorRole: "admin", action: `recovery.${p.decision}`, entityType: "account_recovery", entityId: p.id, reason: p.reason ?? (p.decision === "approve" ? "identity checked in person" : null), ...auditCtx(ctx) }, keys);
   });
@@ -219,7 +219,7 @@ export async function applyDueRecoveries(pool: Pool, now = new Date(), deps: Dep
       await db.query("UPDATE account_recoveries SET status = 'applied', applied_at = $2 WHERE id = $1", [id, now]);
       await revokeAllSessions(db, r.person_id, now);
       await appendAudit(db, { actorPersonId: null, action: "recovery.applied", entityType: "account_recovery", entityId: id, subjectPersonId: r.person_id, changes: { mobile: { before, after: next } }, reason: "48 hour cooling-off finished" }, keys);
-      await notify(deps, { mobile: next, email: old.email }, "SSDF: your account recovery is complete. Use 'Forgot password' to set a new password.");
+      await notify(deps, { mobile: next, email: old.email }, "recovery.complete");
       applied++;
     });
   }

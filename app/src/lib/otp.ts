@@ -1,8 +1,10 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db-types";
 import type { Keys } from "./crypto";
-import { DeliveryNotConfigured, otpMessage } from "./delivery";
+import { DeliveryNotConfigured } from "./delivery";
 import type { Delivery } from "./delivery";
+import { renderEmail, renderSms } from "./notification-templates";
+import type { TemplateKey } from "./notification-templates";
 
 /** One-time codes for student sign-up, password reset and contact changes. */
 export const OTP = { ttlMs: 10 * 60_000, maxAttempts: 5, sendsPerPersonPerHour: 5, startsPerIpPerHour: 30, loginPerIpPer15Min: 30 } as const;
@@ -26,6 +28,7 @@ const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEq
 export async function issueOtp(
   db: Db, deps: Deps, keys: Keys, personId: string, purpose: OtpPurpose, mobile: string | null, email: string | null, now: Date,
 ): Promise<{ sent: ("sms" | "email")[] }> {
+  const template: TemplateKey = purpose === "contact" ? "otp.contact_change" : "otp.verification";
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.query("UPDATE otp_codes SET used_at = $3 WHERE person_id = $1 AND purpose = $2 AND used_at IS NULL", [personId, purpose, now]); // older codes stop working
   await db.query(
@@ -35,11 +38,11 @@ export async function issueOtp(
   const sent: ("sms" | "email")[] = [];
   // Each channel is tried; a failed one is skipped so the other can still deliver the code.
   if (mobile) {
-    try { await deps.delivery.send({ channel: "sms", to: mobile, body: otpMessage(code) }); sent.push("sms"); }
+    try { await deps.delivery.send({ channel: "sms", to: mobile, body: renderSms(template, { code }) }); sent.push("sms"); }
     catch { /* falls back to email below */ }
   }
   if (email) {
-    try { await deps.delivery.send({ channel: "email", to: email, body: otpMessage(code) }); sent.push("email"); }
+    try { const m = renderEmail(template, { code }); await deps.delivery.send({ channel: "email", to: email, subject: m.subject, body: m.body }); sent.push("email"); }
     catch { /* reported below if nothing was sent */ }
   }
   if (sent.length === 0) throw new StudentAuthError("delivery_failed", "The code could not be sent. Try again later.");
@@ -61,11 +64,14 @@ export async function checkOtp(db: Db, keys: Keys, personId: string, purpose: Ot
   return true;
 }
 
-/** Sends a plain notice by SMS and email; failures never block the caller. */
-export async function notify(deps: Deps, to: { mobile?: string | null; email?: string | null }, body: string): Promise<void> {
-  for (const [channel, addr] of [["sms", to.mobile], ["email", to.email]] as const) {
-    if (!addr) continue;
-    try { await deps.delivery.send({ channel, to: addr, body }); }
+/** Sends a templated notice by SMS and email right away; a failed notice never blocks the caller. */
+export async function notify(deps: Deps, to: { mobile?: string | null; email?: string | null }, template: TemplateKey, vars: Record<string, string | number> = {}): Promise<void> {
+  if (to.mobile) {
+    try { await deps.delivery.send({ channel: "sms", to: to.mobile, body: renderSms(template, vars) }); }
+    catch (e) { if (!(e instanceof DeliveryNotConfigured)) { /* a failed notice is not fatal */ } }
+  }
+  if (to.email) {
+    try { const m = renderEmail(template, vars); await deps.delivery.send({ channel: "email", to: to.email, subject: m.subject, body: m.body }); }
     catch (e) { if (!(e instanceof DeliveryNotConfigured)) { /* a failed notice is not fatal */ } }
   }
 }

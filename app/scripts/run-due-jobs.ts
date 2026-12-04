@@ -1,16 +1,12 @@
-// Runs the time-based jobs once: apply contact changes and recoveries whose 48 hours are over, and
-// delete proof images 90 days after the decision. Run it from a scheduler (for example every 10 minutes)
-// until the scheduled-jobs framework (issue #27) takes over.   npm run due-jobs
-import { applyDueContactChanges, applyDueRecoveries } from "../src/lib/contact";
+// Runs every job that is due, once, then exits. For cron or a manual catch-up:   npm run jobs:once
+// The long-running worker (npm run worker) does the same thing in a loop.
+import { buildJobs } from "../src/lib/job-registry";
 import { getPool } from "../src/lib/db";
 import { parseEnv } from "../src/lib/env";
-import { purgeExpiredProofs } from "../src/lib/fallback";
+import { runDueJobs } from "../src/lib/jobs";
 import { assertEnvironment } from "../src/lib/startup-check";
 
 assertEnvironment(parseEnv());
 const pool = getPool();
-const changes = await applyDueContactChanges(pool);
-const recoveries = await applyDueRecoveries(pool);
-const images = await purgeExpiredProofs(pool);
-console.log(JSON.stringify({ contactChangesApplied: changes, recoveriesApplied: recoveries, proofImagesDeleted: images }));
+console.log(JSON.stringify(await runDueJobs(pool, buildJobs()), null, 2));
 await pool.end();

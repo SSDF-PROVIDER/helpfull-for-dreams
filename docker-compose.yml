@@ -26,5 +26,16 @@ services:
       MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=   # development key only
       INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=    # development key only
     ports: ["3000:3000"]
+  worker:
+    build: { context: ./app, target: worker }
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://ssdf:ssdf@db:5432/ssdf
+      SMS_PROVIDER: fake
+      PUBLIC_BASE_URL: http://localhost:3000
+      MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=   # development key only
+      INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=    # development key only
 volumes:
   dbdata:

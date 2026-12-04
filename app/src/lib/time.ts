@@ -1,0 +1,42 @@
+/**
+ * Time in India (plan section 15 and risk #25): deadlines and quiet hours are counted on the Indian
+ * calendar, not UTC, otherwise "day 14" would end at 5:30 AM. India has no daylight saving, so a
+ * fixed +05:30 offset is exact. Instants are always stored as timestamptz (an absolute moment).
+ */
+export const IST_OFFSET_MS = 330 * 60_000;
+export const DAY_MS = 86_400_000;
+
+/** The Indian calendar date, as yyyy-mm-dd. */
+export const istDate = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+
+/** Midnight at the start of the Indian calendar day containing d. */
+export function startOfIstDay(d: Date): Date {
+  const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+  shifted.setUTCHours(0, 0, 0, 0);
+  return new Date(shifted.getTime() - IST_OFFSET_MS);
+}
+
+/** Start of the Indian day that is n days after the day containing d. */
+export const addIstDays = (d: Date, n: number): Date => new Date(startOfIstDay(d).getTime() + n * DAY_MS);
+
+/**
+ * The moment a "within N days" deadline passes: the end of the Indian calendar day N days after `from`.
+ * Day 14 of an advance paid at any time on the 1st ends at midnight India time on the 15th (not 5:30 AM).
+ */
+export const deadlineAfterDays = (from: Date, days: number): Date => addIstDays(from, days + 1);
+
+export const istHour = (d: Date): number => new Date(d.getTime() + IST_OFFSET_MS).getUTCHours();
+/** 0 = Sunday ... 6 = Saturday, on the Indian calendar. */
+export const istWeekday = (d: Date): number => new Date(d.getTime() + IST_OFFSET_MS).getUTCDay();
+
+/** Quiet hours for reminders: 9 PM to 8 AM India time (plan section 10). */
+export const QUIET_START_HOUR = 21;
+export const QUIET_END_HOUR = 8;
+export const isQuietHours = (d: Date): boolean => istHour(d) >= QUIET_START_HOUR || istHour(d) < QUIET_END_HOUR;
+
+/** The next 8:00 AM India time at or after d (d itself if it is not in quiet hours). */
+export function nextQuietEnd(d: Date): Date {
+  if (!isQuietHours(d)) return d;
+  const eight = new Date(startOfIstDay(d).getTime() + QUIET_END_HOUR * 3_600_000);
+  return eight > d ? eight : new Date(eight.getTime() + DAY_MS);
+}

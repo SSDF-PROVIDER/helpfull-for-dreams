@@ -15,11 +15,14 @@
     "test": "vitest run",
     "migrate": "node scripts/migrate.mjs",
     "bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
-    "due-jobs": "tsx scripts/run-due-jobs.ts"
+    "jobs:once": "tsx scripts/run-due-jobs.ts",
+    "worker": "tsx scripts/worker.ts",
+    "dlt-templates": "tsx scripts/dlt-templates.ts"
   },
   "dependencies": {
     "csv-parse": "^7.0.3",
     "next": "^16.5.0",
+    "nodemailer": "^10.6.3",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -27,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

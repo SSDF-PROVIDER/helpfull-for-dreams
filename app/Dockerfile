@@ -11,6 +11,11 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
+# The worker runs the scheduled jobs. It needs the sources and dev tools (tsx), so it is built from the build stage.
+FROM build AS worker
+ENV NODE_ENV=production
+CMD ["npx", "tsx", "scripts/worker.ts"]
+
 FROM node:22-alpine AS run
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
