@@ -10,9 +10,9 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
    ▼
  OTP on mobile (rate-limited)
    ▼
- ID + name + passing year on the college roll list?
-   │ Yes ─► ACTIVE immediately
-   │ No  ─► "Not found on the college list" ─► cannot sign up
+ ID + name + passing year + second secret on the college roll list?
+   │ Yes ─► ACTIVE immediately (no admin step)
+   │ No  ─► fallback: upload ID card or marksheet ─► admin reviews ─► ACTIVE / rejected
    After the passing year ends ─► GRADUATED (can still claim for 3 years)
    After 3 more years ─► EXPIRED (no new claims; record and ID are KEPT, not deleted)
 

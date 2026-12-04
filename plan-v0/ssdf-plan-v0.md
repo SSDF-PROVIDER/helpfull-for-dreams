@@ -25,7 +25,7 @@ It is a design document; no code exists yet.
 - **Courses are paid in two parts:** 60% [default] first, the rest after the student proves completion. Courses are never auto-approved.
 - **Graduates can claim for 3 years** after their passing year. After that, claims stop but the student's record and ID are **kept**, not deleted (section 2).
 - The sponsor creates approvers and sets their limits. The **Owner** role creates sponsors.
-- Sign-up is **automatic** (no admin approval): a roll-list match activates the account. The passing year comes from the roll list. There is no program and no year of study.
+- Sign-up is **automatic** for students who match the roll list plus a second secret from it. Only students who don't match use a fallback upload (ID card or marksheet) reviewed by an admin. The passing year comes from the roll list. There is no program and no year of study.
 - **Bill rule:** advance claims need a bill within 14 days (configurable). After that, new claims are blocked until the bill is uploaded. The block is checked in real time.
 - **Traceability:** a write-once audit log, a timeline for every claim, a double-entry money ledger, versioned documents and versioned rules.
 - **Two-person rule** for every sensitive action (section 1).
@@ -65,7 +65,8 @@ Status key used in this plan:
 | See student mobile, email, full bank number | own | ✖ (last 4 digits) | ✔ | ✖ | |
 | Edit student records (ID, passing year, status) | | | | ✔ | |
 | Edit student name / contact after sign-up | | | 2nd approval | with 2nd approval | |
-| Import roll list | | | | ✔ | |
+| Import roll list; review fallback sign-up proofs | | | | ✔ | |
+| See ID card / proof image | own | | | during fallback review | |
 | Categories, amounts, caps, auto-approve rule, grace days | | | ✔ (2 persons) | | |
 | Record donations, pay claims, confirm payments, import bank statement | | | ✔ | | |
 | Refunds, write-offs, reconciliation | | | ✔ (2 persons) | | |
@@ -100,8 +101,9 @@ Status key used in this plan:
 ## 2. Student sign-up (automatic, no admin approval)
 
 ```
- Fill form: name, student ID, passing year, mobile (main),
- college email (optional), password
+ Fill form: name, student ID, passing year, second secret*
+ (date of birth or admission number, from the roll list),
+ mobile (main), college email (optional), password
         │
         ▼
  Student ID already used? ─ Yes ─► "Account exists — log in or contact the fund"
@@ -110,13 +112,21 @@ Status key used in this plan:
  OTP on mobile (+ email if given) (rate-limited)
         │
         ▼
- Student ID + name + passing year match the college roll list
- (CSV imported by admin)?
+ Student ID + name + passing year + second secret match
+ the college roll list (CSV imported by admin)?
         │ Yes                                  │ No
         ▼                                      ▼
- Status: ACTIVE immediately            "Not found on the college list"
-                                       → cannot sign up; student contacts
-                                         the college or the fund (no admin queue)
+ Status: ACTIVE immediately            "Not matched": student may use the
+ (no admin step)                       FALLBACK: upload ID card or marksheet /
+                                       fee receipt / bonafide certificate
+                                                   │
+                                                   ▼
+                                       Admin reviews the image against the
+                                       entered details (exceptions only)
+                                          │ Approve            │ Reject + reason
+                                          ▼                    ▼
+                                    ACTIVE            student can fix and resend
+                                                      (at most 3 resubmissions)
 ```
 
 **Passing year and graduation**
@@ -130,10 +140,12 @@ Status key used in this plan:
 - **After the 3-year window:** status becomes **EXPIRED**. The student can't make new claims, but the **record and student ID are kept, not deleted**, because the fund needs the data (history, reports, audit trail). Open bills and open course proofs must still be closed.
 
 **Impersonation risk (someone signing up with a classmate's ID)**
+- The **second secret** (date of birth or admission number, whichever the college puts on the roll list) must match. Someone who only knows a classmate's ID and name can't pass. 🟡 college
 - If the roll list has mobile numbers, the OTP number must match it. Otherwise a college-email OTP is used. 🟡 college
+- **Fallback upload** (new admissions not yet on the list, or a mismatch): ID card, or a marksheet, fee receipt or bonafide certificate. The admin compares the image with the typed details. Only these exceptions need an admin; everyone else is automatic. The image is kept for 90 days after the decision.
 - Claims paid to a student need a verified bank account (48 h cooling-off on changes), and approvers review every non-automatic claim, so a fake account can't easily take money out.
 
-**Under-18 students:** the roll list has no date of birth, so how guardian consent is captured is an open decision. 🟡 legal
+**Under-18 students:** rare. Not handled in the app in v0. If the college reports one, a sponsor collects a signed guardian form on paper and keeps it with the student's record. 🟡 legal to confirm
 
 **Bank account (checked by hand in v0)**
 - Required only before the first claim paid to the student. Every claim is paid to the student's own account. There is no direct payment to colleges or hostels.
@@ -569,7 +581,7 @@ Channel order: **in-app → email → SMS**. SMS is used only for OTPs, payments
 | Student | OTP (SMS) · claim submitted · info requested · approved/partly/rejected · flagged for review · **payment sent with UTR (SMS)** · payment returned by bank (SMS) · bill due day 0/7/12 (SMS on day 12) · blocked (SMS) · bill verified/mismatch · appeal result · recurring claim to confirm · bank or mobile changed (SMS, to old number too) · write-off · allowance reset (June) · graduation warning · ticket replies |
 | Approver | New claim assigned · Emergency claim (SMS) · SLA near · second approval needed · bill to verify · daily summary |
 | Sponsor | **Ready to pay (daily digest; Emergency immediately by SMS)** · **payment or donation waiting for your confirmation** · **unconfirmed > 3 days** · **unmatched bank statement line** · **"Not received" ticket** · escalated or unassigned claim · waiting for funds · pool low · reconciliation mismatch · payments paused · unaccounted money (day 45) · weekly approver report · monthly impact report |
-| Admin | Roll-list import mismatches · graduation review list |
+| Admin | Roll-list import mismatches · fallback sign-up proofs to review · graduation review list |
 
 - Templates use plain language. Regional languages are still to be decided.
 - All SMS templates must be registered on TRAI DLT before launch.
@@ -588,7 +600,7 @@ Channel order: **in-app → email → SMS**. SMS is used only for OTPs, payments
 
 - **Hosting in India.** Data processing agreements with the cloud host and SMS provider.
 - **Deletion requests (DPDP Act):** handled only after all of the student's claims are closed and the retention period below has passed. The per-person key is destroyed; the audit log and ledger keep only the id, so the hash chain and money trail stay intact.
-- **Under-18 students:** verifiable parent or guardian consent at sign-up. 🟡 legal
+- **Under-18 students:** handled on paper outside the app in v0 (section 2). 🟡 legal
 - **What approvers can see:**
   - Bank account: last 4 digits only
   - Mobile and email: hidden; approvers contact students through in-app messages
@@ -612,6 +624,7 @@ Channel order: **in-app → email → SMS**. SMS is used only for OTPs, payments
 |---|---|
 | Bank details and passbook/cheque photo | Graduation + 1 year, or until open claims are closed, whichever is later |
 | Student record (student ID, name, passing year) | **Kept** after graduation and after the 3-year claim window ends. Removed only on a data-erasure request (DPDP) once all claims are closed and the periods below have passed. |
+| Fallback sign-up proof (ID card, marksheet) | Decision + 90 days |
 | Claim documents and bills | 8 years |
 | Payment proofs and bank statements | 8 years |
 | Ledger and audit log | 8 years, then personal links anonymised |
@@ -746,6 +759,7 @@ Sections 2–8 describe the system logic. This section describes what each perso
  ├─ Graduation review ─► list due to graduate ─► [Graduate] [Keep active + reason]
  ├─ Account recovery ─► identity check for lost phone ─► 48 h cooling-off starts
  ├─ Import roll list (CSV) ─► preview ─► matched / mismatched report ─► confirm
+ ├─ Fallback sign-ups ─► compare image vs entered details ─► [Approve] [Reject + reason]
  └─ My actions log
  (No menu items for claims, money or reports.)
 ```
@@ -868,7 +882,7 @@ Notifications are built as part of every phase, not left to the end.
 5. Which categories exist and their Min / Typical / Max (from the cost survey)
 6. Which bank, and its statement CSV and bulk-upload formats
 7. How often the bank statement is uploaded (weekly [default] or daily)
-8. Whether the college roll list includes mobile numbers or emails (needed to stop sign-up with someone else's ID), and how under-18 guardian consent is captured
+8. Whether the college roll list includes the second secret (date of birth or admission number) and mobile numbers or emails. Under-18 students are handled on paper (confirm with a lawyer)
 9. Final confirmation of all **[default]** values after the cost survey:
    - Two-approver threshold ₹10,000
    - Approver daily cap ₹50,000
@@ -892,7 +906,7 @@ Notifications are built as part of every phase, not left to the end.
 | Area | Test |
 |---|---|
 | Passing year | Passing year taken from the roll list; graduation at the June boundary; graduation review list; duplicate student ID rejected |
-| Sign-up | Roll-list match → ACTIVE at once; no match → refused; OTP number must match the roll list (if given); no admin step |
+| Sign-up | Roll-list match + second secret → ACTIVE at once; mismatch → fallback upload → admin approve / reject (3 resubmissions max); OTP number must match the roll list (if given); no admin step for matched students |
 | Account recovery | Forgot password; lost phone → admin check → 48 h cooling-off → old contacts alerted |
 | Real-time block | Clock to day 13 / 14 / 15 → allowed / blocked / blocked; upload → unblocked instantly; mismatch → re-blocked immediately; Emergency always allowed; second advance blocked until first bill verified |
 | Claim types | Reimbursement skips the bill clock; every payment goes to the student's verified account; no institution payment path exists |
