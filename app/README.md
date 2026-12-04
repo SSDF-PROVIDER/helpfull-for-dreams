@@ -24,10 +24,19 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Encrypted personal-data store, one key per person, blind lookup | `src/lib/crypto.ts`, `src/lib/personal-data.ts`, migration 0002 | #17 |
 | Roles, permission matrix, route guard | `src/lib/permissions.ts`, `src/lib/authz.ts`, `src/lib/users.ts`, migration 0003 | #18 |
 | Write-once hash-chained audit log | `src/lib/audit.ts`, migration 0004 | #24 |
+| Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
 
 Rules for new code: wrap every API route in `withPermission(...)` (a test fails otherwise); call `appendAudit` inside the same transaction as the write it describes; never put personal values in logs or audit rows in clear (pass them as `changes` so they are encrypted).
 
 Tests that touch the database need `APP_ENV=test` and a migrated database (`npm run migrate` first); they are skipped otherwise.
+
+## Staff sign-in (issue #19)
+- **Invite-only.** Setup: `invite/accept` (choose a password, get the authenticator secret) then `invite/confirm` (enter a code). Roles are granted only after the code is confirmed.
+- **Sign in needs password AND authenticator code.** Every failure gets the same answer. 5 failures lock the account for 15 minutes; 20 failures from one address in 15 minutes blocks that address. A code cannot be used twice.
+- **Sessions:** HttpOnly, SameSite=Lax, Secure in production; 30 minutes idle, 12 hours absolute.
+- **Step-up:** signing in counts as a fresh check; after 10 minutes sensitive routes answer 403 `step_up_required` until `POST /api/auth/step-up` with a new code. Use `withPermission(action, handler, { stepUp: true })`.
+- **First owner:** run once from a shell with the app's settings: `npm run bootstrap-owner -- "Full Name" email owner,sponsor`. It prints a one-time token (needs the dev tools, so run it from a checkout or the build stage, not the slim runtime image).
+- Not built yet: the sign-in screens and the owner's screen for inviting staff (#29), sending the invite by email, and student sign-in (#20).
 
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:

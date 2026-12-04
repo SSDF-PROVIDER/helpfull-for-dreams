@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 
 // Plan section 11: every endpoint checks the user's role. This test fails when a
 // new API route is added without withPermission(...), unless it is listed here as public.
-const PUBLIC_ROUTES = new Set(["health/route.ts"]);
+const PUBLIC_ROUTES = new Set([
+  "health/route.ts",
+  "auth/staff/login/route.ts",
+  "auth/staff/invite/accept/route.ts",
+  "auth/staff/invite/confirm/route.ts",
+]);
 const apiDir = path.join(import.meta.dirname, "..", "..", "app", "api");
 
 function routeFiles(dir: string, base = ""): string[] {
@@ -20,6 +25,7 @@ describe("API routes", () => {
   it("finds the routes", () => expect(files.length).toBeGreaterThan(0));
   it.each(files)("%s checks the caller's role or is explicitly public", (file) => {
     if (PUBLIC_ROUTES.has(file)) return;
-    expect(readFileSync(path.join(apiDir, file), "utf8")).toContain("withPermission(");
+    const src = readFileSync(path.join(apiDir, file), "utf8");
+    expect(src.includes("withPermission(") || src.includes("withSession(")).toBe(true);
   });
 });
