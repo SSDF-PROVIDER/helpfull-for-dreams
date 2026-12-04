@@ -1,0 +1,28 @@
+# Local development stack: app + PostgreSQL (plan section 15).
+# Production runs the same containers on one India VPS; secrets come from an
+# encrypted env file and are never committed.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ssdf
+      POSTGRES_PASSWORD: ssdf
+      POSTGRES_DB: ssdf
+    ports: ["5432:5432"]
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ssdf"]
+      interval: 3s
+      retries: 20
+  app:
+    build: ./app
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://ssdf:ssdf@db:5432/ssdf
+      SMS_PROVIDER: fake
+      PUBLIC_BASE_URL: http://localhost:3000
+    ports: ["3000:3000"]
+volumes:
+  dbdata:
