@@ -64,7 +64,8 @@ Status key used in this plan:
 | See student name, ID, passing year | own | ✔ | ✔ | ✔ | |
 | See student mobile, email, full bank number | own | ✖ (last 4 digits) | ✔ | ✖ | |
 | Edit student records (ID, passing year, status) | | | | ✔ | |
-| Edit student name / contact after sign-up | | | 2nd approval | with 2nd approval | |
+| Edit student name after sign-up (contact and bank details can be changed only by the student, with a code and a 48 h wait) | | | 2nd approval | with 2nd approval | |
+| Review lost-phone recovery requests (identity check; the new number comes from the student) | | | | ✔ | |
 | Import roll list; review fallback sign-up proofs | | | | ✔ | |
 | See ID card / proof image | own | | | during fallback review | |
 | Categories, amounts, caps, auto-approve rule, grace days | | | ✔ (2 persons) | | |

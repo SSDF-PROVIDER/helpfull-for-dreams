@@ -14,6 +14,12 @@ const PUBLIC_ROUTES = new Set([
   "auth/student/login/route.ts",
   "auth/student/forgot/start/route.ts",
   "auth/student/forgot/reset/route.ts",
+  "auth/student/fallback/start/route.ts",
+  "auth/student/fallback/verify/route.ts",
+  "auth/student/fallback/status/route.ts",
+  "auth/student/fallback/resubmit/route.ts",
+  "auth/student/recovery/request/route.ts",
+  "account/contact/report/route.ts",
 ]);
 const apiDir = path.join(import.meta.dirname, "..", "..", "app", "api");
 

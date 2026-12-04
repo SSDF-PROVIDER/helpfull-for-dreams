@@ -25,6 +25,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Roles, permission matrix, route guard | `src/lib/permissions.ts`, `src/lib/authz.ts`, `src/lib/users.ts`, migration 0003 | #18 |
 | Write-once hash-chained audit log | `src/lib/audit.ts`, migration 0004 | #24 |
 | Roll-list import; student sign-up, sign-in, password reset | `src/lib/roll-list.ts`, `student-auth.ts`, `identity.ts`, `delivery.ts`, `src/app/api/admin/rolllist/*`, `src/app/api/auth/student/*`, migration 0006 | #21, #20 |
+| Fallback sign-up; contact change and lost-phone recovery | `src/lib/fallback.ts`, `contact.ts`, `otp.ts`, `src/app/api/admin/fallback/*`, `src/app/api/admin/recovery/*`, `src/app/api/account/contact/*`, migrations 0007 and 0008 | #93, #22 |
 | Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
 
 Rules for new code: wrap every API route in `withPermission(...)` (a test fails otherwise); call `appendAudit` inside the same transaction as the write it describes; never put personal values in logs or audit rows in clear (pass them as `changes` so they are encrypted).
@@ -45,6 +46,12 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Student sign-in:** student ID + password, 5 failures lock for 15 minutes. **Forgot password:** `forgot/start` and `forgot/reset` with a code by SMS and email; a reset ends all sessions.
 - **Delivery:** development and staging write messages to the `fake_outbox` table. A real SMS (TRAI DLT) and email provider is not wired yet (issue #28), so production sign-up and password reset cannot send codes until it is.
 - Not built yet: the fallback upload for students who do not match (#93), lost or changed phone (#22), and the screens.
+
+## Fallback sign-up and contact changes (issues #93 and #22)
+- **Fallback sign-up (#93):** a student who does not match the roll list sends the details plus a JPEG, PNG or PDF proof (ID card, marksheet, fee receipt or bonafide) to `POST /api/auth/student/fallback/start` (multipart), confirms their mobile with a code (`.../verify`), and only then appears in the admin queue (`GET /api/admin/fallback`, which also shows what the roll list says for that ID). The admin opens the image (`.../[id]/image`, only while pending, every view audited) and approves or rejects with a reason (`.../[id]/decision`). Approve makes the account ACTIVE at once. A rejected student sees the reason at `.../status` and can resubmit (`.../resubmit`) up to 3 times; the fourth is refused with "contact the fund". Images are encrypted and deleted 90 days after the decision. Virus scanning is not built yet (Phase 2 upload issue).
+- **Contact changes (#22):** `POST /api/account/contact/change` then `.../verify` (a code to the NEW mobile or email) starts a 48 hour wait and alerts the OLD mobile and email with a report link; `POST /api/account/contact/report` ("Not you?") cancels it, signs the account out and forces a password reset. The database itself refuses any other edit or delete of a verified mobile or email (migration 0008), so no screen can change them.
+- **Lost phone:** `POST /api/auth/student/recovery/request` (always answers the same) puts the student in an admin queue (`GET /api/admin/recovery`, no contact details shown); the admin approves after checking identity in person (`.../[id]/decision` with `identityChecked: true`), which starts the 48 hour wait and alerts the old contacts. After 48 hours the new number is used, everyone is signed out, and the student sets a new password with "Forgot password".
+- **Due jobs:** `npm run due-jobs` applies changes and recoveries whose 48 hours are over and deletes old proof images. Run it every few minutes until the scheduled-jobs framework (#27) exists.
 
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:

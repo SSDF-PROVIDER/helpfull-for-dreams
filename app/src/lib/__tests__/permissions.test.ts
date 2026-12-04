@@ -4,7 +4,7 @@ import type { Role } from "../permissions";
 
 describe("permission matrix (plan section 1)", () => {
   it("has one entry per row of the plan table", () => {
-    expect(ACTIONS.length).toBe(21);
+    expect(ACTIONS.length).toBe(22);
   });
 
   // One test per matrix row, checked against every role.
@@ -45,6 +45,13 @@ describe("permission matrix (plan section 1)", () => {
     expect(authorize(roles, "staff.create_and_settings").allowed).toBe(true);
     expect(authorize(roles, "money.record_pay_confirm").allowed).toBe(true);
     expect(authorize(["owner"], "money.record_pay_confirm").allowed).toBe(false);
+  });
+
+  it("no staff role can edit a student's contact details (only the student, with a code)", () => {
+    expect(ACTIONS.filter((a) => /contact|bank/.test(a) && /edit/.test(a))).toEqual([]);
+    expect(authorize(["admin", "sponsor", "owner", "approver"], "student.edit_name")).toMatchObject({ allowed: true, twoPerson: true });
+    expect(authorize(["admin"], "account.recovery_review").allowed).toBe(true);
+    expect(authorize(["sponsor", "owner", "approver", "student"], "account.recovery_review").allowed).toBe(false);
   });
 
   it("no roles means no access", () => {

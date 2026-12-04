@@ -21,9 +21,9 @@ describe.skipIf(!hasDb)("personal-data store (#17)", () => {
 
   it("updates a value in place", async () => {
     const id = await createPerson(db, testKeys);
-    await setField(db, id, "email", "a@example.org", {}, testKeys);
-    await setField(db, id, "email", "b@example.org", {}, testKeys);
-    expect(await getField(db, id, "email", testKeys)).toBe("b@example.org");
+    await setField(db, id, "nickname", "a", {}, testKeys);
+    await setField(db, id, "nickname", "b", {}, testKeys);
+    expect(await getField(db, id, "nickname", testKeys)).toBe("b");
   });
 
   it("finds a person by a searchable value without storing it in clear", async () => {

@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "migrate": "node scripts/migrate.mjs",
-    "bootstrap-owner": "tsx scripts/bootstrap-owner.ts"
+    "bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
+    "due-jobs": "tsx scripts/run-due-jobs.ts"
   },
   "dependencies": {
     "csv-parse": "^7.0.3",

@@ -29,7 +29,10 @@ export const MATRIX = {
   "student.view_contact_and_full_bank": { row: "See student mobile, email, full bank number", grants: { student: { scope: "own" }, sponsor: {} } },
   "student.view_bank_last4": { row: "See student bank number (last 4 digits only)", grants: { approver: { scope: "limited", note: "last 4 digits only" } } },
   "student.edit_record": { row: "Edit student records (ID, passing year, status)", grants: { admin: {} } },
-  "student.edit_name_contact": { row: "Edit student name / contact after sign-up", grants: { sponsor: { twoPerson: true }, admin: { twoPerson: true } } },
+  // Contact details (mobile, email) and bank details can be changed only by the student, with a code and a
+  // 48 hour cooling-off (plan section 6, risk #19). No staff role may edit them, so there is no such action.
+  "student.edit_name": { row: "Edit student name after sign-up", grants: { sponsor: { twoPerson: true }, admin: { twoPerson: true } } },
+  "account.recovery_review": { row: "Review lost-phone recovery requests (identity check)", grants: { admin: {} } },
   "rolllist.import_and_review_proofs": { row: "Import roll list; review fallback sign-up proofs", grants: { admin: {} } },
   "student.view_proof_image": { row: "See ID card / proof image", grants: { student: { scope: "own" }, admin: { scope: "limited", note: "during fallback review only" } } },
   "rules.manage": { row: "Categories, amounts, caps, auto-approve rule, grace days", grants: { sponsor: { twoPerson: true } } },

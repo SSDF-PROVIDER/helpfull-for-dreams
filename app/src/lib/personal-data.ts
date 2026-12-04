@@ -1,4 +1,6 @@
+import type { Pool } from "pg";
 import type { Db } from "./db-types";
+import { withTransaction } from "./tx";
 import { blindIndex, decryptValue, encryptValue, getKeys, newDataKey, unwrapKey, wrapKey } from "./crypto";
 import type { Keys } from "./crypto";
 
@@ -20,7 +22,7 @@ export async function createPerson(db: Db, keys: Keys = getKeys()): Promise<stri
   return id;
 }
 
-async function dataKey(db: Db, personId: string, keys: Keys): Promise<Buffer> {
+export async function dataKey(db: Db, personId: string, keys: Keys): Promise<Buffer> {
   const { rows } = await db.query<{ wrapped_key: Buffer | null }>(
     "SELECT wrapped_key FROM person_keys WHERE person_id = $1",
     [personId],
@@ -100,7 +102,13 @@ export async function findPersonByLookup(
  * Audit rows keep only ciphertext, which can no longer be decrypted, and the
  * hash chain stays valid. (Retention rules decide when this is allowed: Phase 6.)
  */
-export async function destroyPersonData(db: Db, personId: string): Promise<void> {
-  await db.query("DELETE FROM personal_data WHERE person_id = $1", [personId]);
-  await db.query("UPDATE person_keys SET wrapped_key = NULL, destroyed_at = now() WHERE person_id = $1", [personId]);
+export async function destroyPersonData(db: Db | Pool, personId: string): Promise<void> {
+  // The permission flag lasts only for one transaction, so erasure always runs in its own (or the caller's).
+  const run = async (tx: Db) => {
+    await tx.query("SELECT set_config('app.allow_contact_write', 'on', true)"); // erasure may remove protected contact fields
+    await tx.query("DELETE FROM personal_data WHERE person_id = $1", [personId]);
+    await tx.query("UPDATE person_keys SET wrapped_key = NULL, destroyed_at = now() WHERE person_id = $1", [personId]);
+  };
+  if ("connect" in db) await withTransaction(db as Pool, run);
+  else await run(db);
 }

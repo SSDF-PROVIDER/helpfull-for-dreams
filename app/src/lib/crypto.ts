@@ -66,3 +66,7 @@ export const normalizeForLookup = (value: string): string => value.trim().toLowe
 export function blindIndex(indexKey: Buffer, field: string, value: string): Buffer {
   return createHmac("sha256", indexKey).update(`${field}\0${normalizeForLookup(value)}`).digest();
 }
+
+/** Encrypts a file (for example a proof image) under a person's data key. */
+export const encryptBytes = (dek: Buffer, personId: string, label: string, plain: Buffer): Buffer => seal(dek, `${personId}:${label}`, plain);
+export const decryptBytes = (dek: Buffer, personId: string, label: string, sealed: Buffer): Buffer => open(dek, `${personId}:${label}`, sealed);
