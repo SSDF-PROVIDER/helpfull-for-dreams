@@ -14,8 +14,8 @@ import { hasDb, testKeys, testPool, uid } from "./helpers";
 const k = testKeys;
 const PASSWORD = "correct horse battery staple";
 const mins = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
-let ipn = 0;
-const ip = () => `10.77.${Math.floor(ipn / 250)}.${ipn++ % 250}`;
+let ipn = Math.floor(Math.random() * 60_000); // different on every run, so rate-limit counters from earlier runs cannot interfere
+const ip = () => `10.77.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
 
 class Capture implements Delivery {
   messages: Message[] = [];
@@ -168,11 +168,12 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const d = new Capture();
     const { input } = await onRollList();
     const now = new Date();
+    const busyA = ip();
     const results: string[] = [];
-    for (let i = 0; i < OTP.sendsPerPersonPerHour + 1; i++) results.push((await start(input, d, mins(now, i), "10.88.0.1")).status);
+    for (let i = 0; i < OTP.sendsPerPersonPerHour + 1; i++) results.push((await start(input, d, mins(now, i), busyA)).status);
     expect(results.slice(0, OTP.sendsPerPersonPerHour)).toEqual(Array(OTP.sendsPerPersonPerHour).fill("otp_sent"));
     expect(results.at(-1)).toBe("rate_limited");
-    const busy = "10.88.0.2";
+    const busy = ip();
     for (let i = 0; i < OTP.startsPerIpPerHour; i++) await start({ ...input, studentId: `X${i}` }, d, now, busy);
     expect(await start(input, d, now, busy)).toEqual({ status: "rate_limited" });
   });

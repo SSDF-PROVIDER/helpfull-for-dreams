@@ -9,8 +9,8 @@ import { testKeys, uid } from "./helpers";
 export const PASSWORD = "correct horse battery staple";
 export const mins = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 export const hours = (d: Date, h: number) => new Date(d.getTime() + h * 3_600_000);
-let ipn = 0;
-export const ip = () => `10.99.${Math.floor(ipn / 250)}.${ipn++ % 250}`;
+let ipn = Math.floor(Math.random() * 60_000); // different on every run
+export const ip = () => `10.99.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
 
 /** Records messages instead of sending them. */
 export class Capture implements Delivery {
@@ -55,5 +55,12 @@ export async function makeStudent(db: Pool, opts: { year?: number } = {}) {
 export async function makeAdmin(db: Pool) {
   const p = await createPerson(db, testKeys);
   await assignRole(db, p, "admin");
+  return p;
+}
+
+/** A staff person holding the given roles (several roles on one person are allowed). */
+export async function makeStaff(db: Pool, ...roles: ("approver" | "sponsor" | "admin" | "owner")[]) {
+  const p = await createPerson(db, testKeys);
+  for (const r of roles) await assignRole(db, p, r);
   return p;
 }
