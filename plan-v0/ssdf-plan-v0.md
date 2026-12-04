@@ -136,7 +136,7 @@ Status key used in this plan:
 **Under-18 students:** the roll list has no date of birth, so how guardian consent is captured is an open decision. 🟡 legal
 
 **Bank account (checked by hand in v0)**
-- Required only before the first claim paid to the student. Not needed for claims paid to an institution.
+- Required only before the first claim paid to the student. Every claim is paid to the student's own account. There is no direct payment to colleges or hostels.
 - The student enters account holder name, account number, IFSC, and optionally a UPI ID, and uploads a **passbook first page or cancelled cheque** photo.
 - A sponsor checks the photo against the entered details. When the sponsor adds the account as a beneficiary in net banking, the bank shows the account holder's name; the sponsor ticks **"name matches"**. A mismatch goes to manual review by a sponsor, not an automatic failure.
 - A UPI ID change is treated exactly like a bank change (section 6).
@@ -159,32 +159,30 @@ Each category has:
 - Name, group and what it covers
 - Support type (period): monthly, per semester, per year, one-time or per incident
 - Min, Typical and Max amounts (₹), set from the cost survey (section 12)
-- **Payee type:** student or institution
+- **Payee:** always the student (no payments to institutions)
 - **Allowed claim types**
 - **Health flag:** documents visible only to health-cleared approvers
 
 ```
                        Student picks category
+                        (tuition, exam, hostel, mess, travel,
+                         books, laptop, health, emergency…)
                                 │
-                 ┌──────────────┴──────────────┐
-            INSTITUTION                     STUDENT
-     (tuition, exam, hostel, mess —   (travel, books, laptop,
-      registered payees only)          health, emergency…)
-                 │                             │
-                 ▼                   Already paid and has a bill?
-      Paid to college/hostel directly   Yes │            │ No
-      Proof: official fee slip              ▼            ▼
-      Institution receipt = bill     REIMBURSEMENT    ADVANCE
-      → SETTLED, no bill clock       bill attached     paid first,
-                                     at claim time     bill due in 14 days
-                                     → SETTLED after   (section 7)
-                                       verification
+                 Already paid and has a bill?
+                   Yes │                  │ No
+                       ▼                  ▼
+                REIMBURSEMENT          ADVANCE
+                bill attached         paid first,
+                at claim time         bill due in 14 days
+                → SETTLED after       (section 7)
+                  verification
+        (Courses use the staged type below.)
 ```
 
-- **Institution payees:** the sponsor keeps a list of college and hostel accounts, each verified once (two persons).
+- **All payments go to the student's own verified bank account.** There is no payment to colleges, hostels or other institutions. A student who owes a fee pays it themselves and claims it back, or takes an advance and uploads the receipt.
 - **Recurring monthly claims** (hostel, mess, bus pass, internet):
   1. After the first month is approved, the student turns on "repeat monthly" (up to semester end).
-  2. Each month the student **confirms**: a receipt for reimbursements, or a one-tap confirmation for institution payees.
+  2. Each month the student **confirms**: a receipt for the month.
   3. The same amount is auto-approved. A different amount goes through normal approval.
   4. Recurring claims stop on any status change or when the category is retired.
 - **Emergency** is defined in the Fund Rules (medical, accident, death in family, disaster). Proof can be submitted within 7 days. 🟡 sponsors
@@ -242,7 +240,7 @@ Each category has:
            │                       │
            ▼                       ▼
  Clear message + action      1. Category
- e.g. "Upload bill for       2. Claim type (advance / reimbursement / institution)
+ e.g. "Upload bill for       2. Claim type (advance / reimbursement / course)
  SSDF-2026-000123 to make    3. Purpose, period, amount (≤ allowance, Max)
  new requests" [Upload]      4. Documents (PDF/JPG/PNG, size limit, virus scan)
                                 + bill number, vendor, bill date
@@ -278,12 +276,12 @@ Each category has:
                         ▼               ▼
                  FLAGGED (red     ┌─────────────────────────────────┐
                  banner, reason)  │ AUTO-APPROVE only if ALL true:  │
-                        │         │ • reimbursement or institution  │
-                        │         │   (never advance, Emergency     │
-                        │         │   or course)                    │
-                        │         │ • amount ≤ Typical              │
-                        │         │ • amount ≤ ₹10,000              │
-                        │         │ • documents present             │
+                        │         │ • reimbursement: amount ≤       │
+                        │         │   Typical and ≤ ₹10,000         │
+                        │         │ • OR advance: amount ≤ the      │
+                        │         │   category's Min                │
+                        │         │ • never Emergency or course     │
+                        │         │ • documents present (reimb.)    │
                         │         │ • < 2 auto-approvals this month │
                         │         └──────┬───────────────┬──────────┘
                         │             yes│               │no
@@ -323,6 +321,7 @@ Each category has:
 ```
 
 - The ₹10,000 second-approval threshold is checked on the **approved amount**.
+- **Advance auto-approval:** an advance is approved automatically only when the amount is within the category's **Min** amount. Above Min, the advance goes to an **approver** (or a **sponsor** if no approver is free). Above ₹10,000 a second approver must also approve. All advance safeguards still apply: one unbilled advance per student, the 14-day bill clock, fraud checks, and flagged students never auto-approve.
 - **Emergency is never auto-approved.** The approver sees the student's overdue bills.
 - **Course claims (staged or reimbursement) are never auto-approved.** They go to a **sponsor**, not an approver. Over ₹10,000 a second sponsor approves.
 - **Sponsor fallback:** when a sponsor approves because no approver is available, a second sponsor or approver must also approve.
@@ -347,8 +346,7 @@ In v0 the app **does not move money**. People move money in the bank; the app te
        ▼                                     Pool has enough? ─ No ─► WAITING FOR FUNDS
   Sponsor A: "Record donation"                    │ yes              priority when funds arrive:
   amount, mode, bank ref, date, donor             │                  1 Emergency
-  → TOP-xxxx  UNCONFIRMED                         │                  2 Institution fee with due date
-       │                                          │                  3 Oldest approved
+  → TOP-xxxx  UNCONFIRMED                         │                  2 Oldest approved
        ▼                                          │                  (expires after 60 days)
   Confirmed by Sponsor B                          ▼
   OR matched on the bank statement         Ledger: RESERVE amount
@@ -388,7 +386,6 @@ In v0 the app **does not move money**. People move money in the bank; the app te
 **Paying**
 - The **Ready to pay** list is sorted by the same priority as waiting for funds. Emergency claims are pinned to the top.
 - **Payee details shown to the payer** come from a **snapshot** of the student's verified bank account, stored with the payment. Bank account history is kept and never overwritten.
-- **Institution payees** are paid the same way, to the registered institution account.
 - **Optional bulk pay:** the sponsor selects several claims → the app exports a **payment batch file** in the bank's bulk-upload format → the sponsor uploads it in corporate net banking → the batch is approved there → the UTRs come back in the bank statement.
 - **Use the bank's own maker–checker:** set up corporate net banking so that one person creates a payment and a second person authorises it. This gives a second pair of eyes inside the bank too.
 - **Net-banking passwords and tokens are never stored in the app.**
@@ -425,7 +422,6 @@ In v0 the app **does not move money**. People move money in the bank; the app te
 | Donations unconfirmed | Recorded but not yet confirmed |
 | Reserved | Approved claims waiting to be paid |
 | Paid to students | Student payments |
-| Paid to institutions | Institution payments |
 | Payments unconfirmed | Recorded but not yet confirmed |
 | Student receivable | Money a student must return |
 | Bank charges | Fees charged by the bank |
@@ -502,7 +498,7 @@ Every movement has two sides, and the total is always zero.
                                                          │       └─► RETURNED
                                                          ▼          (fix bank)
                                                        PAID ✔
-                        reimbursement / institution ─────┤
+                        reimbursement ─────────────────┤
                         advance ─► BILL OVERDUE (blocks) ─┐              │
                                                           ▼              ▼
                                                   BILL SUBMITTED ◄── (bill uploaded)
@@ -659,7 +655,7 @@ Sections 2–8 describe the system logic. This section describes what each perso
  Step 1 Category ─► Step 2 Type ─► Step 3 Amount ─► Step 4 Documents ─► Step 5 Items ─►
  (all open)         (advance /      & purpose       (camera or file,    (optional)
                      reimbursement /                 bill no., vendor,
-                     institution)                    bill date)
+                     course)                         bill date)
  ─► Step 6 Declaration ─► Step 7 Review ─► [Submit] ─► "Submitted: SSDF-2026-000123"
                                          (or Save draft)
 
@@ -736,7 +732,6 @@ Sections 2–8 describe the system logic. This section describes what each perso
  ├─ Categories ─► add / edit / retire ─► 2nd person ─► new version saved
  ├─ Rules & settings ─► thresholds, caps, grace days, sample % ─► 2nd person
  ├─ Approvers ─► invite / change limit / health-cleared / pause / deactivate
- ├─ Institution payees ─► add ─► bank check (2 persons)
  ├─ Tickets ─► student help and "not received" ─► reply / close
  ├─ Reports ─► by category / year / department / approver · impact · CSV
  └─ Audit log ─► search by ref, UTR, person, date ─► verify hash chain
@@ -778,14 +773,13 @@ Sections 2–8 describe the system logic. This section describes what each perso
 | approvers | user_id, limit, daily_cap, active, health_cleared, agreement_version, term_until |
 | approver_conflicts | approver, student, reason |
 | sponsors | user_id |
-| institution_payees | name, bank (encrypted), verified_by (2) |
-| categories / category_versions | group, support_type, min, typical, max, payee_type, claim_types, health |
+| categories / category_versions | group, support_type, min, typical, max, claim_types, health |
 | claims | ref, student, category_version, type, amount_requested, amount_approved, status, academic_year, assigned_approver, second_approver, bill_due_at, first_part_pct, course_end_date, proof_due_at, rule_version, flags, linked_claim |
 | claim_items | claim, description, amount |
 | documents / document_versions | claim, kind (proof/bill/completion proof), file_key, sha256, bill_no, vendor, bill_date, uploaded_by, scan_status |
 | claim_events | claim, from_status, to_status, actor, reason, time |
 | allowances | student, category, period, reserved, used |
-| **payments** | ref, claim + tranche_no (UNIQUE together), payee_type, payee_bank_snapshot, amount_paise, mode (NEFT/IMPS/RTGS/UPI/cheque), **utr (UNIQUE)**, paid_on, from_account, paid_by, proof_file, batch, confirmed_by, confirmed_at, statement_line, status |
+| **payments** | ref, claim + tranche_no (UNIQUE together), payee_bank_snapshot, amount_paise, mode (NEFT/IMPS/RTGS/UPI/cheque), **utr (UNIQUE)**, paid_on, from_account, paid_by, proof_file, batch, confirmed_by, confirmed_at, statement_line, status |
 | **donations (topups)** | ref, sponsor/donor, amount_paise, mode, **bank_ref (UNIQUE)**, received_on, recorded_by, confirmed_by, statement_line, receipt |
 | **bank_statement_imports** | file, period_from, period_to, closing_balance, uploaded_by |
 | **bank_statement_lines** | import, date, amount_paise, direction, reference/UTR, matched_type, matched_id |
@@ -871,7 +865,7 @@ Notifications are built as part of every phase, not left to the end.
 2. The waiting-for-funds priority rule (section 6)
 3. Regional languages, and the phase they arrive in
 4. 80G / 12A / FCRA (CA to confirm)
-5. Which categories are paid to institutions, and which institutions are registered payees
+5. Which categories exist and their Min / Typical / Max (from the cost survey)
 6. Which bank, and its statement CSV and bulk-upload formats
 7. How often the bank statement is uploaded (weekly [default] or daily)
 8. Whether the college roll list includes mobile numbers or emails (needed to stop sign-up with someone else's ID), and how under-18 guardian consent is captured
@@ -880,6 +874,7 @@ Notifications are built as part of every phase, not left to the end.
    - Approver daily cap ₹50,000
    - Bill grace period 14 days
    - One unbilled advance per student
+   - Advance auto-approved up to the category Min
    - Course first payment 60% (or 40%), completion proof due 30 days after course end, one unfinished course per student
    - Claim window after graduation: 3 years
    - Two auto-approvals per student per month
@@ -900,10 +895,10 @@ Notifications are built as part of every phase, not left to the end.
 | Sign-up | Roll-list match → ACTIVE at once; no match → refused; OTP number must match the roll list (if given); no admin step |
 | Account recovery | Forgot password; lost phone → admin check → 48 h cooling-off → old contacts alerted |
 | Real-time block | Clock to day 13 / 14 / 15 → allowed / blocked / blocked; upload → unblocked instantly; mismatch → re-blocked immediately; Emergency always allowed; second advance blocked until first bill verified |
-| Claim types | Reimbursement and institution skip the bill clock; institution payment goes to the payee account |
+| Claim types | Reimbursement skips the bill clock; every payment goes to the student's verified account; no institution payment path exists |
 | Courses | Never auto-approved; sponsor approves, 2nd sponsor over ₹10k; part 1 = 60% only; part 2 blocked until proof verified; proof overdue blocks new claims; second part-1 payment rejected, part 2 allowed once; rejected proof can be resubmitted; course reimbursement paid once |
 | Graduates | Claims allowed up to 3 years after the passing year; after that EXPIRED: new claims refused, record and ID still present; erasure only on a DPDP request |
-| Routing | ≤ Typical and ≤ ₹10k reimbursement → auto; advance and Emergency never auto; 3rd auto-claim in a month → approver; flagged never auto; Emergency 8 working-hour SLA; health claim only to health-cleared |
+| Routing | ≤ Typical and ≤ ₹10k reimbursement → auto; advance ≤ category Min → auto, advance > Min → approver or sponsor; Emergency and course never auto; 3rd auto-claim in a month → approver; flagged never auto; Emergency 8 working-hour SLA; health claim only to health-cleared |
 | Approval controls | Over-limit approval refused by the server; approved amount > ₹10k needs a different second approver; daily cap respected; appeal goes to a different approver; sponsor fallback needs a second person |
 | Timers | Partly approved no reply 7 d → CANCELLED; INFO REQUESTED 14 d, DRAFT 30 d, WAITING FOR FUNDS 60 d expiry |
 | Recurring | Monthly confirmation required; stops on status change or category retirement |
@@ -995,7 +990,7 @@ Severity:
 |---|---|---|
 | 25 | Server runs in UTC, so "day 14" ends at 5:30 AM IST | All deadlines in **Asia/Kolkata**, stored with the timezone |
 | 26 | June 1 rollover while claims are in progress | The academic year is stored on each claim at submit; the rollover job doesn't touch open claims |
-| 27 | Fee-deadline peaks (hundreds of claims in one week) | Load-test the peak; sponsors can raise approver daily caps and the daily payment limit temporarily; use bulk pay; institution fees with due dates go first |
+| 27 | Fee-deadline peaks (hundreds of claims in one week) | Load-test the peak; sponsors can raise approver daily caps and the daily payment limit temporarily; use bulk pay; Emergency claims go first |
 
 ### S7. Incident handling and go-live 🟡
 

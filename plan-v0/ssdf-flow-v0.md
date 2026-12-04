@@ -26,7 +26,7 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
    │ blocked ─► clear message + [Upload bill]      (Emergency is never blocked)
    │ allowed
    ▼
- 1 Category ─► 2 Type (advance / reimbursement / institution / course)
+ 1 Category ─► 2 Type (advance / reimbursement / course)
  ─► 3 Purpose, period, amount (≤ category Max; no yearly cap)
  ─► 4 Documents + bill no., vendor, bill date ─► 5 Declaration ─► Submit
  ─► Ref SSDF-2026-000123
@@ -38,7 +38,8 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
    │ clear                                       │
    ▼                                             │
  AUTO-APPROVE? all true:                         │
-   reimbursement or institution (never advance / Emergency / course),
+   reimbursement (≤ Typical, ≤ ₹10,000) or advance (≤ category Min);
+   never Emergency / course,
    ≤ Typical, ≤ ₹10,000, documents present, < 2 auto-approvals this month
    │ yes ─► AUTO-APPROVED (5% post-checked)      │ no (courses go to a SPONSOR,
    │                                             │  2nd sponsor over ₹10,000)
@@ -60,7 +61,7 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
  Donor pays trust ─► donation recorded ─► confirmed (2nd person / bank statement) ─► POOL
 
  Pool has enough? ─ No ─► WAITING FOR FUNDS (expires 60 d)
-                          order: 1 Emergency, 2 institution fee with due date, 3 oldest
+                          order: 1 Emergency, 2 oldest
                     Yes ─► amount RESERVED ─► READY TO PAY
                           ▼
  Sponsor pays in net banking (outside the app)
@@ -81,7 +82,7 @@ Sign-up to a closed claim. See `ssdf-plan-v0.md` for the details behind each box
  Course reimbursement: student pays, attaches receipt + certificate, paid once.
 
 ══════════════ 5. BILLS AND CLOSURE ═══════════════════════════════════════════
- Reimbursement / institution ─► bill already attached or institution receipt ─┐
+ Reimbursement ─► bill already attached ────────────────────────────────────┐
  Advance ─► 14-day clock starts at payment                                    │
    day 7 reminder · day 12 warning · day 14 BILL OVERDUE (blocks new claims)  │
    one 7-day extension possible · day 30 approver message · day 45 sponsor alert
