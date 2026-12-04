@@ -8,7 +8,7 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 |---|---|---|---|---|
 | 1 | Owners (at least 2), sponsors (at least 2), grievance officer | Founders as owners; two donors/alumni as sponsors; one sponsor as grievance officer. Names go in [people.md](people.md). | Founders | Open |
 | 2 | Waiting-for-funds priority | Emergency first, then oldest approved | Sponsors | **Agreed** |
-| 3 | Regional languages, and when | English first; add the local language after the pilot | Sponsors | **Agreed** |
+| 3 | Regional languages, and when | English first; add Tamil (the local language at Erode) after the pilot | Sponsors | **Agreed** |
 | 4 | 12A / 80G / FCRA | CA to confirm; needed only if donors want tax receipts or any donor is foreign | CA + founders | Open |
 | 5 | Which categories exist and their Min / Typical / Max | From the cost survey (cost-survey.md) | Sponsors | Open |
 | 6 | Which bank, and its statement CSV and bulk-upload formats | Pick on corporate net banking with maker-checker and CSV export (college-and-bank-checklists.md) | Founders | Open |

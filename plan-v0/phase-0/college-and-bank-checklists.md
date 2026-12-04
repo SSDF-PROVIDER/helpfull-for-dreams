@@ -1,6 +1,8 @@
 # College MoU and bank checklists (issues #9 and #5)
 
-## A. College (issue #9)
+## A. College (issue #9): Government College of Engineering, Erode
+
+**Because it is a government college:** find out early who can sign the MoU (the principal, or a higher authority such as the Directorate of Technical Education) and whether sharing student data needs a formal approval. Government offices can take weeks, so start now. Ask for a named contact in the college office or the placement / student-welfare cell.
 
 **Ask the college to agree to:**
 - [ ] A named contact person for student questions

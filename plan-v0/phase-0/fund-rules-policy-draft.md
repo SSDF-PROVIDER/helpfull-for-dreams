@@ -3,7 +3,7 @@
 **Status: DRAFT for the sponsors to edit and approve. Have a lawyer review before use.** Values in [brackets] are plan defaults to confirm (see decisions-register.md).
 
 ## 1. Purpose
-SSDF supports students of [college name] with small amounts for academic, travel, living, digital, health, career and emergency needs, funded by alumni donations.
+SSDF supports students of Government College of Engineering, Erode with small amounts for academic, travel, living, digital, health, career and emergency needs, funded by alumni donations.
 
 ## 2. Who can claim
 - A student on the college roll list who has signed up and is ACTIVE.

@@ -9,7 +9,7 @@
 **What we collect and why**
 | Data | Why |
 |---|---|
-| Name, student ID, passing year, date of birth or admission number | To confirm you are a student of [college] |
+| Name, student ID, passing year, date of birth or admission number | To confirm you are a student of Government College of Engineering, Erode |
 | Mobile number and email | To send one-time codes and notices |
 | Bank details (holder name, account number, IFSC, UPI) and a passbook or cheque photo | To pay approved claims to you |
 | Claim details, bills and documents | To decide claims and check them |
@@ -36,7 +36,7 @@
 - Payments go only to the student's own verified bank account. The fund is not liable for wrong details entered by the student.
 - The fund's decisions are final after one appeal.
 - Gifts are voluntary; the fund does not guarantee payment (it depends on available funds).
-- Changes to terms; governing law and jurisdiction: [state].
+- Changes to terms; governing law and jurisdiction: India, courts at Erode, Tamil Nadu [lawyer to confirm].
 
 ## 3. Data processing agreements checklist
 For each vendor, sign a data processing agreement that covers: purpose limits, security measures, sub-processors, breach notice to us, data location (India), return or deletion at the end, and audit rights.
