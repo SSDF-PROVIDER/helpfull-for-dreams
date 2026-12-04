@@ -9,3 +9,7 @@ export const hasDb = Boolean(process.env.DATABASE_URL) && process.env.APP_ENV ==
 export function testPool(): Pool {
   return new Pool({ connectionString: process.env.DATABASE_URL, max: 20 });
 }
+
+let n = 0;
+/** A student ID that is unique per test run. */
+export const uid = () => `RL${Date.now().toString(36)}${n++}`.toUpperCase();

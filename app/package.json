@@ -17,6 +17,7 @@
     "bootstrap-owner": "tsx scripts/bootstrap-owner.ts"
   },
   "dependencies": {
+    "csv-parse": "^7.0.3",
     "next": "^16.5.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",

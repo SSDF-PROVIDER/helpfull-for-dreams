@@ -9,6 +9,11 @@ const PUBLIC_ROUTES = new Set([
   "auth/staff/login/route.ts",
   "auth/staff/invite/accept/route.ts",
   "auth/staff/invite/confirm/route.ts",
+  "auth/student/signup/start/route.ts",
+  "auth/student/signup/verify/route.ts",
+  "auth/student/login/route.ts",
+  "auth/student/forgot/start/route.ts",
+  "auth/student/forgot/reset/route.ts",
 ]);
 const apiDir = path.join(import.meta.dirname, "..", "..", "app", "api");
 
