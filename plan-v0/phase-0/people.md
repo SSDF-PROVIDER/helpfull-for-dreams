@@ -3,6 +3,8 @@
 The two-person rule means **no action works without enough named people**. Fill this in and get written confirmation from each person (an email is enough).
 
 ## Required
+**For the pilot:** the same 2 or more people can be both owners and sponsors and handle the money. Add real sponsors later. One person holding both roles still counts as one person, so you need at least two different people.
+
 | Role | Minimum | Name | Contact | Agreed in writing (date) |
 |---|---|---|---|---|
 | Owner | 2 | | | |

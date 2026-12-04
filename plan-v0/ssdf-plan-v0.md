@@ -94,7 +94,8 @@ Status key used in this plan:
 - **Grievance officer:** one named sponsor or owner.
 - **Account recovery** (everyone): forgot password = email + mobile OTP. Lost or changed phone = admin identity check + 48 h cooling-off + alert to the old contacts.
 - **Staff offboarding:** deactivating an approver moves their open queue back to round-robin. Deactivating an admin needs no hand-over, because sign-up has no approval queue.
-- **Minimum team:** at least **2 owners and 2 sponsors**, or the two-person actions can't happen.
+- **Minimum team:** at least **2 distinct people** who can act as owners and sponsors, or the two-person actions can't happen. Target: 2 owners and 2 sponsors.
+- **Pilot setup:** the same 2 or more people may hold both the Owner and the Sponsor role at the start, and handle the money themselves. Real sponsors (donors) are added later. A person can hold more than one staff role. Two-person checks count **distinct persons** (`person_id`), never roles or accounts, so one person holding both roles still counts as one person.
 
 ---
 
