@@ -18,6 +18,12 @@ const schema = z.object({
   SMTP_URL: z.string().url().optional(),
   EMAIL_FROM: z.string().max(200).optional(),
   DLT_TEMPLATE_IDS: z.string().optional(),
+  // Optional. The trust as printed on donation receipts. TRUST_80G_REGISTRATION (the 80G approval number)
+  // adds the tax-deduction wording; leave it unset until the trust is registered.
+  TRUST_NAME: z.string().max(200).optional(),
+  TRUST_ADDRESS: z.string().max(500).optional(),
+  TRUST_PAN: z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "must be a PAN like AAATS1234Q").optional(),
+  TRUST_80G_REGISTRATION: z.string().max(100).optional(),
   // 32-byte keys, base64. MASTER_KEY wraps each person's data key; INDEX_KEY
   // builds the blind lookup hashes. Generate with: openssl rand -base64 32
   MASTER_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64"),

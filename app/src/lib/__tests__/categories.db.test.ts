@@ -6,6 +6,7 @@ import { rupees } from "../money";
 import { approvePending, listPendingApprovals } from "../staff-admin";
 import { TwoPersonError } from "../two-person";
 import { hasDb, k, testPool } from "./helpers";
+import { expectTruncateRefused } from "./truncate-helper";
 import { makeStaff } from "./students-helper";
 
 /** A category that cannot clash with one left by an earlier run (the test database keeps its rows). */
@@ -238,14 +239,7 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     });
 
     it("the whole history cannot be wiped in one statement either (TRUNCATE), tried inside a transaction that is rolled back", async () => {
-      const client = await db.connect();
-      try {
-        for (const statement of ["TRUNCATE category_versions", "TRUNCATE categories CASCADE"]) {
-          await client.query("BEGIN");
-          await expect(client.query(statement), statement).rejects.toThrow(/immutable/);
-          await client.query("ROLLBACK");
-        }
-      } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
+      for (const table of ["category_versions", "categories"]) await expectTruncateRefused(db, table);
       expect((await listCategories(db, { includeRetired: true })).length).toBeGreaterThan(0);
     });
 
