@@ -1,3 +1,4 @@
+import { runClaimTimers } from "./claims";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
@@ -22,6 +23,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
+    // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
+    { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {

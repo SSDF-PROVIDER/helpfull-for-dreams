@@ -83,6 +83,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Every page checks who is signed in** (`requireStaff` / `requireStudent`; a test fails if one forgets) and sensitive actions ask for a fresh authenticator code in a dialog.
 - **Real-browser checks:** `e2e/` (see its README) opens every page at phone and desktop size with axe (including colour contrast) and tries the key flows and the offline behaviour.
 
+## Claims (Phase 2)
+- **Status machine (`src/lib/claim-status.ts`, `src/lib/claims.ts`, issue #40):** the whole plan v0 status map (including the money, bill and course-proof statuses later phases use) is data in `TRANSITIONS`; the database holds the same list (`claim_transitions`, a test compares them) and refuses any other status change. Every change goes through `transition(db, {claimId, to, actor})` inside the caller's transaction: it locks the claim, refuses moves not on the map or not the actor's (students submit, answer, accept, appeal, cancel, upload; staff decide; the system routes and runs clocks), writes the write-once timeline (`claim_events`) and the audit row, and starts or stops the status's clock. Submitting stamps the rule version and the academic year.
+- **Clocks:** draft (30 days), information requested (14), part approval with no reply (7, then cancelled), waiting for funds (60). The deadline is stored on the claim from the claim's own rule version; the `claim-timers` job (every 10 minutes) moves what is due, catches up after downtime, and a second run changes nothing.
+- **Student:** `POST /api/student/claims/{id}/cancel` (any time before a payment is recorded), `GET /api/student/claims/{id}/timeline` (staff shown as "Approver"). Another student's claim answers "not found".
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;
