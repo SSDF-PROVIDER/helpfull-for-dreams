@@ -1,5 +1,6 @@
 import { closeFinishedBankChanges } from "./bank";
 import { runClaimTimers } from "./claims";
+import { alertIfPoolLow, processFundsQueue } from "./funds";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
@@ -34,6 +35,9 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
       // Each scan runs even if the other fails; the job then fails so it is noticed.
       return summarizeRescans(await Promise.allSettled([rescanPending(pool, {}, now), rescanPendingProofs(pool, {}, now)]));
     } },
+    // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
+    { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
+    { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {

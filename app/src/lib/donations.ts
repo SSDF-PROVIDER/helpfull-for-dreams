@@ -4,6 +4,7 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
+import { processFundsQueue } from "./funds";
 import { move, reverse } from "./ledger";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
@@ -142,6 +143,8 @@ export async function confirmDonation(pool: Pool, p: { id: string; confirmedBy: 
     if (d.recorded_by === p.confirmedBy) throw new DonationError("same_person", "A different person must confirm a donation you recorded");
     await markConfirmed(db, d, { by: p.confirmedBy }, now, keys);
   });
+  // New money in the pool: claims waiting for funds are served at once (Emergency first).
+  await processFundsQueue(pool, now, keys);
 }
 
 /** For the bank statement import (#64): a matching credit line confirms the donation. Runs in the caller's transaction. */
