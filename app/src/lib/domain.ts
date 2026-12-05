@@ -31,3 +31,11 @@ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 /** pending = in quarantine (the scan has not passed yet), clean = safe to open, infected = refused after the fact and wiped. */
 export const SCAN_STATUSES = ["pending", "clean", "infected"] as const;
 export type ScanStatus = (typeof SCAN_STATUSES)[number];
+
+/** Why a claim was flagged by the fraud checks (plan section 5). */
+export const FLAG_KINDS = ["same_file", "same_bill", "student_flagged"] as const;
+export type FlagKind = (typeof FLAG_KINDS)[number];
+
+/** Why a student is flagged: all their later claims then need manual approval. */
+export const STUDENT_FLAG_REASONS = ["write_off", "failed_post_check"] as const;
+export type StudentFlagReason = (typeof STUDENT_FLAG_REASONS)[number];

@@ -31,6 +31,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Student lifecycle: graduation, claim window, expiry | `src/lib/lifecycle.ts`, `src/app/api/admin/graduation/*`, `src/app/api/student/status`, migration 0014 | #31 |
 | Categories and category versions (sponsor screens) | `src/lib/categories.ts`, `src/lib/money.ts`, `src/app/staff/sponsor/categories/`, `db/migrations/0015_categories.sql` | #34 |
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
+| Fraud checks: same file, same bill, flagged student | `src/lib/fraud.ts`, migration 0023 | #38 |
 | Claim form, live checks, allowance, courses, my claims; student home | `src/lib/claim-form.ts`, `claim-checks.ts`, `allowance.ts`, `claim-actions.ts`, `declaration.ts`, `claim-form-view.ts`, `src/components/client/claim-wizard.tsx`, `src/app/student/claims/*`, `src/app/api/student/claims/*`, migrations 0021 and 0022 | #35, #36, #37, #43, #44 |
 | File upload, virus scan and document versions | `src/lib/documents.ts`, `file-check.ts`, `virus-scan.ts`, `upload-limits.ts`, migration 0016 | #33 |
 | Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
@@ -101,6 +102,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - The wording a student sees for blocks, amounts and terms goes through the same translation setup as the rest of the app.
 - Built on the claims table and status machine of #40: this branch is stacked on it.
 
+
+## Fraud checks (issue #38)
+- Right after a claim is submitted (`submitDraft`, same transaction) it is compared with the other claims (`fraud.ts`): the same **file** (SHA-256 of the latest version of each document) on another claim; the same **bill** (number + seller + amount, with capitals, spaces and punctuation ignored, in any script) on another claim; a **student flagged** after a write-off or failed post-check (`flagStudent`, for those later issues to call). A hit moves the claim to FLAGGED and records what it matched in `claim_flags` (write-once) for the approver and sponsor.
+- Only active claims count: drafts, rejected, cancelled and expired claims never do, so their bills and files can be used again. A file that was replaced on a claim does not count; the one finally relied on does.
+- **The student learns only that the claim is "Being checked"**: the timeline note is neutral and nothing names the other claim (it may be someone else's).
+- Claims carrying the same file or bill, submitted at the same moment, take turns (locks keyed on the file hash and the bill key, always taken in the same order), so exactly one is clean and the others flagged. Tests hold the lock from outside and check that submitting waits for it.
+- Not here: routing a flagged claim to an approver and showing the flags on the review screen (Phase 3), the post-check that flags a student (Phase 3), the write-off that does (Phase 4).
 
 ## File uploads and the virus scan (issue #33)
 - Every upload (claim documents, bills, completion proof, bank photos, sign-up proofs) goes through `file-check.ts` (the real type from the first bytes, JPEG/PNG/PDF only, up to 5 MB) and `virus-scan.ts`. An infected file is refused and nothing of it is kept; only its fingerprint is logged.

@@ -36,10 +36,13 @@ export const student = async (db: Pool) => (await makeStudent(db)).personId;
 /** A course end date a few months from today (never a fixed date, which would become the past). */
 export const courseEnd = (daysAhead = 120): string => istDate(new Date(Date.now() + daysAhead * DAY_MS));
 
+/** A bill number nobody else has used (the test database keeps its rows, and the fraud check would flag a repeat). */
+export const uniqueBill = (): string => `INV-${randomUUID().slice(0, 8)}`;
+
 /** A complete draft of the given kind (an advance needs only an amount and a purpose; a course also its end date). */
 export function draftInput(claimType: "reimbursement" | "advance" | "staged", amountRupees: number, at = new Date()): DraftInput {
   const base = { amountPaise: rupees(amountRupees), purpose: "Test claim" };
-  return claimType === "staged" ? { ...base, courseEndDate: courseEnd() } : claimType === "reimbursement" ? { ...base, billNumber: "INV-1", vendor: "Store", billDate: istDate(at) } : base;
+  return claimType === "staged" ? { ...base, courseEndDate: courseEnd() } : claimType === "reimbursement" ? { ...base, billNumber: uniqueBill(), vendor: "Store", billDate: istDate(at) } : base;
 }
 
 /** Saves and submits a claim of a kind that needs no documents (an advance or a course). */
