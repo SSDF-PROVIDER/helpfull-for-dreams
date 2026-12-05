@@ -29,3 +29,20 @@ CREATE TABLE donations (
 -- The same bank reference cannot be recorded twice (a cancelled typo frees it).
 CREATE UNIQUE INDEX donations_bank_reference ON donations (bank_reference) WHERE status <> 'cancelled';
 CREATE INDEX donations_status ON donations (status, recorded_at);
+
+-- Donations are never deleted (a mistake is cancelled, which reverses its ledger entry). What was received, from whom
+-- and how never changes after recording; only its confirmation or cancellation is written later.
+CREATE FUNCTION donations_guard() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+    RAISE EXCEPTION 'donations are never deleted (% blocked)', TG_OP USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  IF NEW.ref <> OLD.ref OR NEW.donor_person_id <> OLD.donor_person_id OR NEW.amount_paise <> OLD.amount_paise OR NEW.mode <> OLD.mode
+     OR NEW.bank_reference <> OLD.bank_reference OR NEW.received_on <> OLD.received_on OR NEW.recorded_by <> OLD.recorded_by OR NEW.recorded_at <> OLD.recorded_at THEN
+    RAISE EXCEPTION 'a recorded donation cannot be changed; cancel it and record it again' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER donations_guard BEFORE UPDATE OR DELETE ON donations FOR EACH ROW EXECUTE FUNCTION donations_guard();
+CREATE TRIGGER donations_no_truncate BEFORE TRUNCATE ON donations FOR EACH STATEMENT EXECUTE FUNCTION donations_guard();

@@ -128,7 +128,7 @@ await flow("a sponsor adds a category and a second sponsor approves it", async (
   ok(await text(a.p, S.categoryName).first().isVisible(), "categories: the category already in force is listed with its amounts");
   await a.p.getByLabel(/^Name/).fill(name);
   await a.p.getByLabel("Group").fill("Equipment");
-  await a.p.getByLabel("Min (₹)").fill("2000"); await a.p.getByLabel("Typical (₹)").fill("30000"); await a.p.getByLabel("Max (₹)").fill("40000");
+  await a.p.getByLabel("Min (₹)").fill("2000"); await a.p.getByLabel("Typical (₹)").fill("30000.5"); await a.p.getByLabel("Max (₹)").fill("40000"); // 30000.5 has paise: the browser must accept it
   await a.p.getByLabel("Why?").fill("cost survey 2026");
   await a.p.getByRole("button", { name: "Ask for approval" }).click();
   await text(a.p, "Sent. A second sponsor now has to approve it.").first().waitFor({ timeout: 8000 });
@@ -141,6 +141,7 @@ await flow("a sponsor adds a category and a second sponsor approves it", async (
   await b.p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
   ok(await text(b.p, name).first().isVisible(), "categories: the second sponsor sees the request in plain words");
   ok(await text(b.p, "₹2,000").first().isVisible(), "categories: with the amounts in rupees");
+  ok(await text(b.p, "₹30,000.50").first().isVisible(), "categories: an amount with paise is accepted and shown exactly");
   await b.p.locator(".card", { hasText: name }).getByRole("button", { name: /^Approve/ }).click();
   await b.p.waitForTimeout(1200);
   await a.p.goto(base + "/staff/sponsor/categories", { waitUntil: "networkidle" });
