@@ -43,3 +43,8 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER category_versions_immutable BEFORE UPDATE OR DELETE ON category_versions
   FOR EACH ROW EXECUTE FUNCTION category_versions_immutable();
+-- TRUNCATE skips row triggers, so it needs its own: the history claims depend on cannot be wiped in one statement either.
+CREATE TRIGGER category_versions_no_truncate BEFORE TRUNCATE ON category_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION category_versions_immutable();
+CREATE TRIGGER categories_no_truncate BEFORE TRUNCATE ON categories
+  FOR EACH STATEMENT EXECUTE FUNCTION category_versions_immutable();

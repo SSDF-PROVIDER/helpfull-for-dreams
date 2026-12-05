@@ -33,6 +33,7 @@ const BY_CODE: Record<string, string> = {
   unknown_category: tr("We could not find that category."),
   retired: tr("This category is closed to new claims."),
   type_not_allowed: tr("This category does not allow that kind of claim."),
+  reopen_first: tr("This category is retired. Reopen it first, then change it."),
   already_retired: tr("This category is already retired."),
   not_retired: tr("This category is not retired."),
   no_effect: tr("Nothing is different from what is in force."),
