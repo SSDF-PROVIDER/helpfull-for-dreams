@@ -9,4 +9,6 @@ export const ADVISORY_LOCKS = {
   ruleSets: 72_024_002,
   /** Category changes: one at a time, so names stay unique and versions stay in order. */
   categories: 72_024_003,
+  /** One student's claim submissions: two tabs or phones at once take this in turn, so the limits are checked on the true state. (Paired with a per-student number.) */
+  studentClaims: 72_024_004,
 } as const;

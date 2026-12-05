@@ -3,10 +3,10 @@ import { withPermission } from "@/lib/authz";
 import { proposeCategoryChange } from "@/lib/categories";
 import type { CategoryData } from "@/lib/categories";
 import { getPool } from "@/lib/db";
-import { DomainError } from "@/lib/domain-error";
 import { CLAIM_TYPES, SUPPORT_PERIODS } from "@/lib/domain";
 import { json } from "@/lib/http";
 import { parseRupees } from "@/lib/money";
+import { domainErrorResponse } from "@/lib/route-errors";
 
 // The form speaks rupees and tick boxes; the function speaks paise and a list of claim types.
 const money = z.number().optional();
@@ -38,7 +38,6 @@ export const POST = withPermission("rules.manage", async (req, { principal }) =>
   try {
     return json({ id: await proposeCategoryChange(getPool(), { proposedBy: principal.personId, op, categoryId, reason, data }) });
   } catch (e) {
-    if (e instanceof DomainError) return json({ error: e.code, message: e.message, ...e.extra }, e.status);
-    throw e;
+    return domainErrorResponse(e);
   }
 }, { stepUp: true });

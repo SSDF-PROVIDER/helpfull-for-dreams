@@ -36,6 +36,9 @@ const sponsor2 = await staff("Meena Sponsor", ["sponsor"]);
 // a category already in force (approved by the second sponsor), so the sponsor screens have something to show
 const catId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Books ${tag}`, group: "Education", description: "Textbooks and notes", supportPeriod: "per_year", minPaise: 50000, typicalPaise: 150000, maxPaise: 300000, claimTypes: ["reimbursement", "advance"], health: false, emergency: false } });
 const category = await approveCategoryChange(db, { id: catId, approvedBy: sponsor2.personId });
+// a course category (paid in two parts, or back in one payment with a completion certificate)
+const courseId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Course ${tag}`, group: "Skills", description: "Certificate courses and training", supportPeriod: "per_year", minPaise: 100000, typicalPaise: 500000, maxPaise: 2000000, claimTypes: ["reimbursement", "staged"], health: false, emergency: false } });
+const courseCategory = await approveCategoryChange(db, { id: courseId, approvedBy: sponsor2.personId });
 
 // a real staff account (with authenticator) so the sign-in screen can be tried for real
 const email = `login.${tag}@example.org`;
@@ -49,16 +52,19 @@ const csv = `student_id,name,passing_year,dob,mobile\n24CS0${tag.slice(-3)},Priy
 const { batchId } = await previewImport(db, { csv, uploadedBy: admin.personId });
 await confirmImport(db, { batchId, confirmedBy: admin.personId });
 const fd = new FakeDelivery(db);
-const sid = `24CS0${tag.slice(-3)}`, mobile = `98765${(Date.now() % 100000).toString().padStart(5, "0")}`;
-const roll = (await db.query("select 1")).rows;
-void roll; void sid; void mobile;
-// the first student signs up through the real flow
-const mob = `9876500${tag.slice(-3).replace(/\D/g, "1").padStart(3, "1")}`;
-const st = await signupStart(db, { studentId: sid, name: "Priya Sharma", passingYear: Y, secondSecret: "2004-05-04", mobile: mob, email: `priya.${tag}@example.org`, password: "correct horse battery staple" }, { ip: "10.1.1.1" }, new Date(), { delivery: fd });
-if (st.status !== "otp_sent") throw new Error("signup " + st.status);
-const code = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [mob])).rows[0].body.slice(0, 6);
-const ver = await signupVerify(db, { signupToken: st.signupToken, code });
-if (!ver.ok) throw new Error("verify");
+// students sign up through the real flow (roll list + second secret + code)
+async function signUp(studentId: string, name: string, secondSecret: string, mobile: string, ip: string) {
+  const st = await signupStart(db, { studentId, name, passingYear: Y, secondSecret, mobile, email: `${name.split(" ")[0]!.toLowerCase()}.${tag}@example.org`, password: "correct horse battery staple" }, { ip }, new Date(), { delivery: fd });
+  if (st.status !== "otp_sent") throw new Error("signup " + st.status);
+  const code = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [mobile])).rows[0].body.slice(0, 6);
+  const done = await signupVerify(db, { signupToken: st.signupToken, code });
+  if (!done.ok) throw new Error("verify");
+  return done;
+}
+const sid = `24CS0${tag.slice(-3)}`, editId = `23EC0${tag.slice(-3)}`;
+const ver = await signUp(sid, "Priya Sharma", "2004-05-04", `9876500${tag.slice(-3).replace(/\D/g, "1").padStart(3, "1")}`, "10.1.1.1");
+// a second student for the admin screens to change (suspending someone signs them out, so it must not be the one whose pages are checked)
+await signUp(editId, "Karthik Raja", "2003-11-20", `9876511${tag.slice(-3).replace(/\D/g, "3").padStart(3, "3")}`, "10.1.1.5");
 await notify(db, { personId: ver.personId, template: "account.activated" });
 await notify(db, { personId: ver.personId, template: "bill.reminder", vars: { claim: "SSDF-2026-000123" } });
 
@@ -82,6 +88,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, courseCategoryId: courseCategory.categoryId, courseCategoryName: `Course ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, editStudentId: editId, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();

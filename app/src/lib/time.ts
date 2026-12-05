@@ -11,6 +11,13 @@ export const IST_OFFSET_MS = 330 * MINUTE_MS;
 /** The Indian calendar date, as yyyy-mm-dd. */
 export const istDate = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 
+/** A YYYY-MM-DD date a person typed for something that already happened (money received, a payment made). */
+export function pastDateProblem(label: string, value: string, now: Date): string | null {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") ? new Date(`${value}T00:00:00Z`) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) return `${label}: YYYY-MM-DD`;
+  return value > istDate(now) ? `${label}: cannot be in the future` : null;
+}
+
 /** Midnight at the start of the Indian calendar day containing d. */
 export function startOfIstDay(d: Date): Date {
   const shifted = new Date(d.getTime() + IST_OFFSET_MS);
@@ -26,6 +33,13 @@ export const addIstDays = (d: Date, n: number): Date => new Date(startOfIstDay(d
  * Day 14 of an advance paid at any time on the 1st ends at midnight India time on the 15th (not 5:30 AM).
  */
 export const deadlineAfterDays = (from: Date, days: number): Date => addIstDays(from, days + 1);
+
+/**
+ * The last day something is still allowed when it expires at `deadline` (a start-of-day instant, see deadlineAfterDays),
+ * as a date in words in India time, for example "15 September 2026". Used for "your draft is kept until ...".
+ */
+export const lastDayBefore = (deadline: Date): string =>
+  new Date(deadline.getTime() - 1).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
 
 export const istHour = (d: Date): number => new Date(d.getTime() + IST_OFFSET_MS).getUTCHours();
 /** 0 = Sunday ... 6 = Saturday, on the Indian calendar. */
