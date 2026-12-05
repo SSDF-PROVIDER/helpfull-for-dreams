@@ -75,6 +75,15 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER document_versions_guard BEFORE UPDATE OR DELETE ON document_versions
   FOR EACH ROW EXECUTE FUNCTION document_versions_guard();
 
+-- TRUNCATE skips row triggers, so it is refused separately: the record cannot be wiped in one statement either.
+CREATE FUNCTION documents_no_truncate() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'documents and their versions cannot be truncated' USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER document_versions_no_truncate BEFORE TRUNCATE ON document_versions FOR EACH STATEMENT EXECUTE FUNCTION documents_no_truncate();
+CREATE TRIGGER documents_no_truncate BEFORE TRUNCATE ON documents FOR EACH STATEMENT EXECUTE FUNCTION documents_no_truncate();
+
 -- The sign-up proof pictures (#93) use the same scan states.
 UPDATE fallback_applications SET scan_status = 'pending' WHERE scan_status = 'not_scanned';
 ALTER TABLE fallback_applications ALTER COLUMN scan_status SET DEFAULT 'pending';

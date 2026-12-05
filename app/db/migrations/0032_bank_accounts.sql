@@ -40,7 +40,7 @@ CREATE INDEX bank_to_check ON bank_account_versions (created_at) WHERE status IN
 
 CREATE FUNCTION bank_versions_guard() RETURNS trigger AS $$
 BEGIN
-  IF TG_OP = 'DELETE' THEN
+  IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
     RAISE EXCEPTION 'bank account versions are never deleted' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   IF NEW.holder_name_enc <> OLD.holder_name_enc OR NEW.account_number_enc <> OLD.account_number_enc
@@ -52,3 +52,4 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 CREATE TRIGGER bank_versions_guard BEFORE UPDATE OR DELETE ON bank_account_versions FOR EACH ROW EXECUTE FUNCTION bank_versions_guard();
+CREATE TRIGGER bank_versions_no_truncate BEFORE TRUNCATE ON bank_account_versions FOR EACH STATEMENT EXECUTE FUNCTION bank_versions_guard();
