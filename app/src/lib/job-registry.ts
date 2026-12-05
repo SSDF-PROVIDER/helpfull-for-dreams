@@ -4,6 +4,7 @@ import type { Delivery } from "./delivery";
 import { purgeExpiredProofs } from "./fallback";
 import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
+import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
 import { expireStaleActions } from "./two-person";
 
@@ -18,6 +19,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "notifications-dispatch", schedule: every(1), catchUp: "once", run: async ({ pool, now }) => ({ ...(await dispatchQueued(pool, now, { delivery: delivery() })) }) },
     { name: "contact-changes-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueContactChanges(pool, now, { delivery: delivery() }) }) },
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
+    // Graduation at the June rollover, the end of the claim window, and the yearly notices.
+    { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {

@@ -54,7 +54,7 @@ function validate(i: FallbackInput): { mobile: string; email: string | null; mim
   if (!mobile) problems.push("mobile number is not a valid Indian mobile number");
   if (email && !isEmail(email)) problems.push("email is not valid");
   if (!(PROOF_TYPES as readonly string[]).includes(i.proofType)) problems.push("choose a proof type");
-  if (!Number.isInteger(i.passingYear) || i.passingYear < 2000 || i.passingYear > 2100) problems.push("passing year is not valid");
+  if (!Number.isInteger(i.passingYear) || i.passingYear < 2000 || i.passingYear > 2200) problems.push("passing year is not valid");
   if (!i.name.trim()) problems.push("name is required");
   if (i.file.length === 0 || i.file.length > FALLBACK.maxBytes) problems.push("the file must be between 1 byte and 5 MB");
   else if (!mime) problems.push("the file must be a JPEG, PNG or PDF");

@@ -7,6 +7,7 @@ import type { Keys } from "./crypto";
 import { DeliveryNotConfigured, getDelivery } from "./delivery";
 import { OTP, StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
 import type { Ctx, Deps } from "./otp";
+import { statusFor } from "./lifecycle";
 import { isEmail, nameKey, normalizeEmail, normalizeMobile, normalizeSecret } from "./identity";
 import { dummyHash, hashPassword, passwordProblems, verifyPassword } from "./password";
 import { findPersonByLookup, getField, getFields, setField } from "./personal-data";
@@ -34,7 +35,8 @@ export async function activateStudent(
   if (mobile) await setField(db, p.personId, "mobile", mobile, { lookup: true }, keys);
   if (email) await setField(db, p.personId, "email", email, { lookup: true }, keys);
   await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field IN ('signup_mobile','signup_email')", [p.personId]);
-  await db.query("INSERT INTO students (person_id, passing_year, status, source, activated_at) VALUES ($1,$2,'active',$3,$4)", [p.personId, p.passingYear, p.source, p.now]);
+  // A student whose passing year is already past starts as graduated (or expired), so the claim window is right from day one.
+  await db.query("INSERT INTO students (person_id, passing_year, status, source, activated_at) VALUES ($1,$2,$3,$4,$5)", [p.personId, p.passingYear, await statusFor(db, p.passingYear, p.now), p.source, p.now]);
   await db.query("INSERT INTO student_credentials (person_id, password_hash) VALUES ($1,$2)", [p.personId, p.passwordHash]);
   await assignRole(db, p.personId, "student");
 }

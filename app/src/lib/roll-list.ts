@@ -5,6 +5,7 @@ import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
+import { reconcileStudent } from "./lifecycle";
 import { isEmail, maskId, nameKey, normalizeEmail, normalizeMobile, normalizeSecret } from "./identity";
 import { createPerson, findPersonByLookup, getFields, setField } from "./personal-data";
 import { withTransaction } from "./tx";
@@ -74,7 +75,7 @@ export function parseRollCsv(text: string): { rows: RollRow[]; issues: RowIssue[
     if (studentId.length > 40) return bad("student ID is too long");
     if (!get("name")) return bad("missing name");
     const year = Number(get("passing_year"));
-    if (!Number.isInteger(year) || year < 2000 || year > 2100) return bad("passing year is not a valid year");
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) return bad("passing year is not a valid year");
     const idKey = studentId.toLowerCase().replace(/\s+/g, "");
     if (seen.has(idKey)) return bad("student ID appears more than once in the file");
     const mobileRaw = get("mobile");
@@ -247,6 +248,7 @@ export async function confirmImport(
       if (fields.includes("passing_year")) {
         changes.passing_year = { before: existing.passingYear, after: row.passingYear };
         await db.query("UPDATE students SET passing_year = $2 WHERE person_id = $1", [existing.personId, row.passingYear]);
+        await reconcileStudent(db, existing.personId, new Date(), keys); // a year-back (or a later year) changes the status
       }
       await db.query(
         "UPDATE roll_list_entries SET passing_year = $2, has_second_secret = $3, has_mobile = $4, last_batch = $5, updated_at = now() WHERE person_id = $1",

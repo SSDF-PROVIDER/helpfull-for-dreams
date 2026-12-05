@@ -134,11 +134,11 @@ Status key used in this plan:
 **Passing year and graduation**
 - The roll list is the source of truth for the passing year. The student can't enter a different one.
 - There is no program, no course length and no stored or calculated year of study. All categories are open to every ACTIVE student, and the proof in each claim decides what gets paid.
-- The academic year starts in June [default].
+- The academic year starts in June [default] and is named by the year it ends (November 2026 is academic year 2026-27). A student with passing year Y is ACTIVE through the academic year ending Y; the June rollover after it makes them GRADUATED.
 - **Every June:** allowances reset.
-- **Before each June rollover:** admin gets a bulk review list of students due to graduate, so students with backlogs aren't wrongly marked GRADUATED.
+- **Before each June rollover** (30 days before [default]): admin and final-year students are notified, and admin gets a bulk review list of the students due to graduate. For each the admin can confirm **graduate** or **keep active with a reason** (for example backlogs), which keeps the student active for one more academic year and puts them on next year's list. Anyone not marked is graduated automatically at the rollover, so nobody is left active by mistake.
 - **Year-back, detention or lateral entry:** admin updates the passing year (or the next roll-list import does) and gives a reason. The change is audited.
-- **After the passing year's academic year ends:** status becomes **GRADUATED**. A graduate can still make claims for **3 years** after the passing year [default, editable in settings]. Open bills must still be closed.
+- **After the passing year's academic year ends (the June rollover):** status becomes **GRADUATED** (a daily job applies it). A graduate can still make claims for **3 years** after the passing year [default, editable in settings]. Open bills must still be closed.
 - **After the 3-year window:** status becomes **EXPIRED**. The student can't make new claims, but the **record and student ID are kept, not deleted**, because the fund needs the data (history, reports, audit trail). Open bills and open course proofs must still be closed.
 
 **Impersonation risk (someone signing up with a classmate's ID)**
@@ -161,7 +161,7 @@ Status key used in this plan:
 |---|---|
 | ACTIVE | Can claim |
 | SUSPENDED / HIDDEN | Set by admin. Can't log in or claim. Payments already recorded still finish, and bills are still due. |
-| GRADUATED | Set after the passing year ends, after admin review. Can still claim for 3 years [default]. |
+| GRADUATED | Set at the June rollover after the passing year (unless the admin kept the student active). Can still claim through the third academic year after that [default]. |
 | EXPIRED | The 3-year window after graduation has ended. No new claims; open bills and course proofs still due. The record and ID are kept. |
 | DROPPED OUT | Set by admin. No new claims; open bills still due. |
 

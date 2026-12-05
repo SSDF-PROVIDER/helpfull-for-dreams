@@ -10,7 +10,7 @@ describe("settings catalogue", () => {
       two_approver_threshold_paise: 1_000_000, approver_daily_cap_paise: 5_000_000, refund_two_person_threshold_paise: 500_000,
       low_pool_alert_paise: 2_500_000, daily_payment_limit_paise: 10_000_000, manual_payments_per_day: 15, bill_grace_days: 14,
       unbilled_advances_per_student: 1, auto_approvals_per_month: 2, course_first_part_pct: 60, course_proof_due_days: 30,
-      graduate_claim_window_years: 3, post_check_sample_pct: 5, claim_documents_years: 8, statement_upload_frequency: "weekly",
+      graduate_claim_window_years: 3, academic_year_start_month: 6, graduation_review_days_before: 30, post_check_sample_pct: 5, claim_documents_years: 8, statement_upload_frequency: "weekly",
     });
   });
   it("every default is itself a valid value", () => {
