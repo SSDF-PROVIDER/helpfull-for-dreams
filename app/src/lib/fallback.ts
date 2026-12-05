@@ -17,8 +17,8 @@ import { hashToken, newToken } from "./sessions";
 import { activateStudent } from "./student-auth";
 import { DAY_MS } from "./time";
 import { withTransaction } from "./tx";
-import { getScanner, screenFile } from "./virus-scan";
-import type { Scanner } from "./virus-scan";
+import { BLOCKED_MESSAGE, getScanner, rescanEach, screenFile } from "./virus-scan";
+import type { RescanCount, Scanner } from "./virus-scan";
 
 /**
  * Fallback sign-up (issue #93) for students who do not match the roll list plus second secret:
@@ -261,23 +261,17 @@ export async function purgeExpiredProofs(pool: Pool, now = new Date(), keys: Key
  * Scans proof pictures that were accepted while the scanner was down. Clean: the admin can open it. Infected: the
  * picture is wiped and the application is rejected with a reason, so the student can send a clean copy.
  */
-export async function rescanPendingProofs(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<{ clean: number; infected: number; stillPending: number }> {
-  const scanner = deps.scanner ?? getScanner();
-  const out = { clean: 0, infected: 0, stillPending: 0 };
+export async function rescanPendingProofs(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<RescanCount> {
   const { rows } = await pool.query<{ id: string; person_id: string; image_enc: Buffer }>(
     "SELECT id, person_id, image_enc FROM fallback_applications WHERE scan_status = 'pending' AND image_enc IS NOT NULL AND status IN ('otp_pending', 'pending_review') ORDER BY updated_at LIMIT $1", [limit]);
-  for (const [index, r] of rows.entries()) {
-    let bytes: Buffer;
-    try { bytes = decryptBytes(await dataKey(pool, r.person_id, keys), r.person_id, "fallback_image", r.image_enc); }
-    catch { out.stillPending++; continue; }
-    const res = await scanner.scan(bytes);
-    if (res.status === "unavailable") { out.stillPending += rows.length - index; break; }
-    await withTransaction(pool, async (db) => {
-      if (res.status === "clean") await db.query("UPDATE fallback_applications SET scan_status = 'clean' WHERE id = $1 AND scan_status = 'pending'", [r.id]);
-      else await db.query("UPDATE fallback_applications SET scan_status = 'infected', image_enc = NULL, status = 'rejected', reject_reason = $2, decided_at = $3, updated_at = $3 WHERE id = $1 AND scan_status = 'pending'", [r.id, "The file was blocked by the virus check. Please send a clean copy.", now]);
-      await appendAudit(db, { action: res.status === "clean" ? "fallback.scan_passed" : "fallback.scan_infected", entityType: "fallback_application", entityId: r.id }, keys);
-    });
-    out[res.status]++;
-  }
-  return out;
+  return rescanEach(rows, deps.scanner ?? getScanner(),
+    async (r) => decryptBytes(await dataKey(pool, r.person_id, keys), r.person_id, "fallback_image", r.image_enc),
+    (r, result) => withTransaction(pool, async (db) => {
+      const clean = result === "clean";
+      const done = await db.query(
+        clean ? "UPDATE fallback_applications SET scan_status = 'clean' WHERE id = $1 AND scan_status = 'pending'"
+              : "UPDATE fallback_applications SET scan_status = 'infected', image_enc = NULL, status = 'rejected', reject_reason = $2, decided_at = $3, updated_at = $3 WHERE id = $1 AND scan_status = 'pending'",
+        clean ? [r.id] : [r.id, BLOCKED_MESSAGE, now]);
+      if (done.rowCount) await appendAudit(db, { action: clean ? "fallback.scan_passed" : "fallback.scan_infected", entityType: "fallback_application", entityId: r.id }, keys);
+    }));
 }

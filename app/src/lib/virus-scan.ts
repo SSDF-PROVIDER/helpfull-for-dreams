@@ -7,6 +7,9 @@ import { parseEnv } from "./env";
  * reached the file is accepted into QUARANTINE: nobody can open it until a later scan passes.
  */
 export type ScanResult = { status: "clean" } | { status: "infected"; signature: string } | { status: "unavailable"; reason: string };
+/** What a person is told when a file is refused or rejected because of a virus. */
+export const BLOCKED_MESSAGE = "The file was blocked by the virus check. Please send a clean copy.";
+
 export interface Scanner { scan(bytes: Buffer): Promise<ScanResult> }
 
 /** ClamAV over its network port (clamd, INSTREAM). Any failure, timeout or odd answer counts as "unavailable", never as clean. */
@@ -71,6 +74,28 @@ export function getScanner(): Scanner {
  */
 export async function screenFile(scanner: Scanner, bytes: Buffer): Promise<"clean" | "pending"> {
   const r = await scanner.scan(bytes);
-  if (r.status === "infected") throw new FileError("infected", "The file was blocked by the virus check. Please send a clean copy.");
+  if (r.status === "infected") throw new FileError("infected", BLOCKED_MESSAGE);
   return r.status === "clean" ? "clean" : "pending";
+}
+
+export interface RescanCount { clean: number; infected: number; stillPending: number }
+
+/**
+ * Scans files that were accepted while the scanner was down. `read` gets a file's bytes (it may throw, for example
+ * when the owner was erased: that file stays as it is), `apply` records the result. Stops at the first "unavailable":
+ * that file and all after it wait, so a scanner that is still down is not hammered.
+ */
+export async function rescanEach<Row>(
+  rows: Row[], scanner: Scanner, read: (row: Row) => Promise<Buffer>, apply: (row: Row, result: "clean" | "infected") => Promise<void>,
+): Promise<RescanCount> {
+  const out: RescanCount = { clean: 0, infected: 0, stillPending: 0 };
+  for (const [index, row] of rows.entries()) {
+    let bytes: Buffer;
+    try { bytes = await read(row); } catch { out.stillPending++; continue; }
+    const res = await scanner.scan(bytes);
+    if (res.status === "unavailable") { out.stillPending += rows.length - index; break; }
+    await apply(row, res.status);
+    out[res.status]++;
+  }
+  return out;
 }

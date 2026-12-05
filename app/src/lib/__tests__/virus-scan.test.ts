@@ -2,7 +2,7 @@ import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileError } from "../file-check";
-import { ClamdScanner, EICAR, FakeScanner, screenFile } from "../virus-scan";
+import { ClamdScanner, EICAR, FakeScanner, rescanEach, screenFile } from "../virus-scan";
 import { infectedJpeg, jpeg } from "./files";
 
 describe("the fake scanner (development and tests)", () => {
@@ -28,6 +28,42 @@ describe("what happens to a file after the scan", () => {
     s.down = true;
     expect(await screenFile(s, jpeg())).toBe("pending");
     expect(await screenFile(s, infectedJpeg())).toBe("pending"); // cannot know yet: it waits, and the later scan decides
+  });
+});
+
+describe("scanning files that waited in quarantine", () => {
+  const rows = [{ id: "a", file: jpeg() }, { id: "b", file: infectedJpeg() }, { id: "c", file: jpeg() }];
+  const run = (scanner: FakeScanner, read = async (r: (typeof rows)[number]) => r.file) => {
+    const applied: [string, string][] = [];
+    return rescanEach(rows, scanner, read, async (r, result) => { applied.push([r.id, result]); }).then((count) => ({ count, applied }));
+  };
+  it("passes clean files, flags infected ones, and tells apply what happened to each", async () => {
+    const { count, applied } = await run(new FakeScanner());
+    expect(count).toEqual({ clean: 2, infected: 1, stillPending: 0 });
+    expect(applied).toEqual([["a", "clean"], ["b", "infected"], ["c", "clean"]]);
+  });
+  it("a scanner that is down changes nothing and is asked only once", async () => {
+    const down = new FakeScanner(); down.down = true;
+    const { count, applied } = await run(down);
+    expect(count).toEqual({ clean: 0, infected: 0, stillPending: rows.length });
+    expect(applied).toEqual([]);
+  });
+  it("a file that cannot be read stays as it is and the others carry on", async () => {
+    const { count, applied } = await run(new FakeScanner(), async (r) => { if (r.id === "a") throw new Error("owner erased"); return r.file; });
+    expect(count).toEqual({ clean: 1, infected: 1, stillPending: 1 });
+    expect(applied.map(([id]) => id)).toEqual(["b", "c"]);
+  });
+  it("when the scanner goes down part way, the earlier results stand and the rest wait", async () => {
+    const flaky = new FakeScanner();
+    const original = flaky.scan.bind(flaky);
+    let calls = 0;
+    flaky.scan = async (b) => (++calls === 2 ? { status: "unavailable", reason: "went down" } : original(b));
+    const { count, applied } = await run(flaky);
+    expect(count).toEqual({ clean: 1, infected: 0, stillPending: 2 });
+    expect(applied).toEqual([["a", "clean"]]);
+  });
+  it("nothing to do is fine", async () => {
+    expect(await rescanEach([], new FakeScanner(), async () => Buffer.alloc(0), async () => {})).toEqual({ clean: 0, infected: 0, stillPending: 0 });
   });
 });
 

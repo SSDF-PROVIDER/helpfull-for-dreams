@@ -12,8 +12,8 @@ import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
 import type { Role } from "./permissions";
 import { withTransaction } from "./tx";
-import { getScanner, screenFile } from "./virus-scan";
-import type { Scanner } from "./virus-scan";
+import { getScanner, rescanEach, screenFile } from "./virus-scan";
+import type { RescanCount, Scanner } from "./virus-scan";
 
 /**
  * Documents (issue #33, plan sections 11 and 14). Every upload is checked (real type, size), scanned, hashed
@@ -111,43 +111,34 @@ export async function readDocumentVersion(
       `SELECT v.${VCOLS.replaceAll(", ", ", v.")}, v.content_enc, d.owner_person_id FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE v.id = $1`, [p.versionId],
     )).rows[0];
     if (!r) throw new FileError("unknown_document", "We could not find that document", 404);
-    const mayView = (p.allowOwner && r.owner_person_id === p.viewer.personId) || p.viewer.roles.some((role) => p.allowedRoles.includes(role));
-    if (!mayView) throw new FileError("not_allowed", "You may not open this document", 403);
+    const grantingRole = p.viewer.roles.find((role) => p.allowedRoles.includes(role));
+    const isOwner = Boolean(p.allowOwner) && r.owner_person_id === p.viewer.personId;
+    if (!grantingRole && !isOwner) throw new FileError("not_allowed", "You may not open this document", 403);
     if (r.scan_status === "pending") throw new FileError("not_scanned", "This file is still being checked. Try again in a few minutes.", 409);
     if (r.scan_status === "infected" || !r.content_enc) throw new FileError("infected", "This file was blocked by the virus check.", 410);
     const bytes = decryptBytes(await dataKey(db, r.owner_person_id, keys), r.owner_person_id, PURPOSE, r.content_enc);
     if (sha256Hex(bytes) !== r.sha256) throw new FileError("corrupt", "This file does not match its fingerprint and cannot be shown", 500);
-    await logView(db, { actorPersonId: p.viewer.personId, actorRole: p.viewer.roles[0] ?? "student", entityType: "document", entityId: r.document_id, subjectPersonId: r.owner_person_id, ...(ctx.requestId ? { requestId: ctx.requestId } : {}), ...(ctx.ip ? { ip: ctx.ip } : {}), ...(ctx.device ? { device: ctx.device } : {}) }, keys);
+    await logView(db, { actorPersonId: p.viewer.personId, actorRole: grantingRole ?? "student", entityType: "document", entityId: r.document_id, subjectPersonId: r.owner_person_id, ...(ctx.requestId ? { requestId: ctx.requestId } : {}), ...(ctx.ip ? { ip: ctx.ip } : {}), ...(ctx.device ? { device: ctx.device } : {}) }, keys);
     return { bytes, contentType: r.content_type, sha256: r.sha256, version: r.version };
   });
 }
 
 /**
  * Scans everything left in quarantine (the scanner was down when it arrived). A clean file becomes openable; an
- * infected one is wiped and recorded. Stops at the first "unavailable" so a scanner that is still down is not hammered.
+ * infected one is wiped and recorded.
  */
-export async function rescanPending(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<{ clean: number; infected: number; stillPending: number }> {
-  const scanner = deps.scanner ?? getScanner();
-  const out = { clean: 0, infected: 0, stillPending: 0 };
+export async function rescanPending(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<RescanCount> {
   const { rows } = await pool.query<{ id: string; document_id: string; owner_person_id: string; content_enc: Buffer; sha256: string }>(
     `SELECT v.id, v.document_id, d.owner_person_id, v.content_enc, v.sha256 FROM document_versions v JOIN documents d ON d.id = v.document_id
      WHERE v.scan_status = 'pending' AND v.content_enc IS NOT NULL ORDER BY v.uploaded_at LIMIT $1`, [limit]);
-  for (const [index, r] of rows.entries()) {
-    let bytes: Buffer;
-    try { bytes = decryptBytes(await dataKey(pool, r.owner_person_id, keys), r.owner_person_id, PURPOSE, r.content_enc); }
-    catch { out.stillPending++; continue; } // the owner was erased: nothing can be read, nothing to scan
-    const res = await scanner.scan(bytes);
-    if (res.status === "unavailable") { out.stillPending += rows.length - index; break; } // this one and all after it wait
-    await withTransaction(pool, async (db) => {
-      if (res.status === "clean") {
-        await db.query("UPDATE document_versions SET scan_status = 'clean', scanned_at = $2 WHERE id = $1 AND scan_status = 'pending'", [r.id, now]);
-        await appendAudit(db, { action: "document.scan_passed", entityType: "document", entityId: r.document_id, reason: r.sha256 }, keys);
-      } else {
-        await db.query("UPDATE document_versions SET scan_status = 'infected', scanned_at = $2, content_enc = NULL WHERE id = $1 AND scan_status = 'pending'", [r.id, now]);
-        await appendAudit(db, { action: "document.scan_infected", entityType: "document", entityId: r.document_id, reason: r.sha256 }, keys);
-      }
-    });
-    out[res.status]++;
-  }
-  return out;
+  return rescanEach(rows, deps.scanner ?? getScanner(),
+    async (r) => decryptBytes(await dataKey(pool, r.owner_person_id, keys), r.owner_person_id, PURPOSE, r.content_enc),
+    (r, result) => withTransaction(pool, async (db) => {
+      const clean = result === "clean";
+      const done = await db.query(
+        clean ? "UPDATE document_versions SET scan_status = 'clean', scanned_at = $2 WHERE id = $1 AND scan_status = 'pending'"
+              : "UPDATE document_versions SET scan_status = 'infected', scanned_at = $2, content_enc = NULL WHERE id = $1 AND scan_status = 'pending'", [r.id, now]);
+      // Another worker may have got there first: record the result only once.
+      if (done.rowCount) await appendAudit(db, { action: clean ? "document.scan_passed" : "document.scan_infected", entityType: "document", entityId: r.document_id, reason: r.sha256 }, keys);
+    }));
 }

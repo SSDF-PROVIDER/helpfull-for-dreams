@@ -25,6 +25,8 @@ const schema = z.object({
 });
 
 export type Env = z.infer<typeof schema>;
+/** Every setting the app reads, so a test can check that each one is documented. */
+export const ENV_KEYS = Object.keys(schema.shape);
 
 export function parseEnv(source: Record<string, string | undefined> = process.env): Env {
   const result = schema.safeParse(source);

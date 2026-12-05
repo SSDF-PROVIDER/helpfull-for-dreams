@@ -17,11 +17,16 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
   afterAll(() => db.end());
 
   const upload = (i: UploadInput, scanner = new FakeScanner()) => uploadDocument(db, i, {}, new Date(), { scanner }, k);
+  /** A new document for a student: by default a bill on a claim that does not exist yet. */
+  const newDoc = (student: string, file: Buffer, over: Partial<UploadInput> = {}, scanner?: FakeScanner) =>
+    upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file, ...over }, scanner);
+  /** A new version of an existing document, uploaded by its owner. */
+  const newVersion = (b: { student: string; documentId: string }, file: Buffer) => upload({ ownerPersonId: b.student, uploadedBy: b.student, documentId: b.documentId, file });
   /** A student who owns a bill, uploaded by themselves. */
   async function bill(file = pdf()) {
     const student = await createPerson(db, k);
     const claim = randomUUID();
-    const up = await upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: claim, file });
+    const up = await newDoc(student, file, { subjectId: claim });
     return { student, claim, file, ...up };
   }
   const audits = async (documentId: string) => (await db.query<{ action: string; reason: string | null }>("SELECT action, reason FROM audit_events WHERE entity_id = $1 ORDER BY seq", [documentId])).rows;
@@ -41,13 +46,13 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     it("JPEG, PNG and PDF are all accepted, and every document kind", async () => {
       const student = await createPerson(db, k);
       for (const [kind, file] of [["claim_proof", jpeg()], ["bill", png()], ["completion_proof", pdf()], ["bank_proof", jpeg()]] as const) {
-        expect((await upload({ ownerPersonId: student, uploadedBy: student, kind, subjectType: "claim", subjectId: randomUUID(), file })).scanStatus).toBe("clean");
+        expect((await newDoc(student, file, { kind })).scanStatus).toBe("clean");
       }
     });
     it("a second upload makes a NEW version; the first is untouched", async () => {
       const first = await bill();
       const second = pdf("corrected bill");
-      const v2 = await upload({ ownerPersonId: first.student, uploadedBy: first.student, documentId: first.documentId, file: second });
+      const v2 = await newVersion(first, second);
       expect(v2).toMatchObject({ documentId: first.documentId, version: 2, sha256: sha256Hex(second) });
       const versions = await listVersions(db, first.documentId);
       expect(versions.map((v) => [v.version, v.sha256])).toEqual([[2, sha256Hex(second)], [1, sha256Hex(first.file)]]);
@@ -57,13 +62,13 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     });
     it("uploading the very same file again is still a new version (nothing is silently dropped)", async () => {
       const first = await bill();
-      const again = await upload({ ownerPersonId: first.student, uploadedBy: first.student, documentId: first.documentId, file: first.file });
+      const again = await newVersion(first, first.file);
       expect(again.version).toBe(2);
       expect(again.sha256).toBe(first.sha256);
     });
     it("two uploads at the same moment get different version numbers", async () => {
       const first = await bill();
-      const both = await Promise.all([1, 2, 3].map(() => upload({ ownerPersonId: first.student, uploadedBy: first.student, documentId: first.documentId, file: jpeg() })));
+      const both = await Promise.all([1, 2, 3].map(() => newVersion(first, jpeg())));
       expect(both.map((u) => u.version).sort()).toEqual([2, 3, 4]);
     });
     it("a person other than the owner can upload a new version only for the owner's document, and not for someone else's", async () => {
@@ -80,7 +85,7 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     });
     it("every upload is in the audit log with its fingerprint, and the chain stays intact", async () => {
       const first = await bill();
-      await upload({ ownerPersonId: first.student, uploadedBy: first.student, documentId: first.documentId, file: pdf() });
+      await newVersion(first, pdf());
       const rows = await audits(first.documentId);
       expect(rows.map((r) => r.action)).toEqual(["document.uploaded", "document.new_version"]);
       expect(rows[0]!.reason).toContain(first.sha256);
@@ -92,17 +97,17 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     it("an oversized file, a wrong type and an empty file are refused and nothing is stored", async () => {
       const student = await createPerson(db, k);
       const subjectId = randomUUID();
-      const base = { ownerPersonId: student, uploadedBy: student, kind: "bill" as const, subjectType: "claim", subjectId };
-      await expect(upload({ ...base, file: Buffer.concat([jpeg(), Buffer.alloc(UPLOAD.maxBytes)]) })).rejects.toMatchObject({ code: "too_large" });
-      await expect(upload({ ...base, file: Buffer.from("MZ program") })).rejects.toMatchObject({ code: "bad_type" });
-      await expect(upload({ ...base, file: Buffer.alloc(0) })).rejects.toMatchObject({ code: "empty" });
+      const base = { subjectId };
+      await expect(newDoc(student, Buffer.concat([jpeg(), Buffer.alloc(UPLOAD.maxBytes)]), base)).rejects.toMatchObject({ code: "too_large" });
+      await expect(newDoc(student, Buffer.from("MZ program"), base)).rejects.toMatchObject({ code: "bad_type" });
+      await expect(newDoc(student, Buffer.alloc(0), base)).rejects.toMatchObject({ code: "empty" });
       expect(await documentsFor(db, "claim", subjectId)).toEqual([]);
     });
     it("an infected file is refused, nothing of it is kept, and the refusal is recorded by fingerprint", async () => {
       const student = await createPerson(db, k);
       const subjectId = randomUUID();
       const bad = infectedJpeg();
-      await expect(upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId, file: bad })).rejects.toMatchObject({ code: "infected" });
+      await expect(newDoc(student, bad, { subjectId })).rejects.toMatchObject({ code: "infected" });
       expect(await documentsFor(db, "claim", subjectId)).toEqual([]);
       expect((await db.query("SELECT 1 FROM documents WHERE owner_person_id = $1", [student])).rows).toHaveLength(0);
       const logged = await audits(sha256Hex(bad));
@@ -110,16 +115,16 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     });
     it("an infected new version is refused and the earlier versions stay as they were", async () => {
       const first = await bill();
-      await expect(upload({ ownerPersonId: first.student, uploadedBy: first.student, documentId: first.documentId, file: infectedJpeg() })).rejects.toMatchObject({ code: "infected" });
+      await expect(newVersion(first, infectedJpeg())).rejects.toMatchObject({ code: "infected" });
       expect(await listVersions(db, first.documentId)).toHaveLength(1);
     });
-    it("the scan runs before a database transaction is held open, and a refused file never reaches the database", async () => {
+    it("a wrong-type file is refused before it is even scanned, and an allowed one is scanned exactly once", async () => {
       const scanner = new FakeScanner();
       const student = await createPerson(db, k);
-      await uploadDocument(db, { ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file: jpeg() }, {}, new Date(), { scanner }, k);
+      await newDoc(student, jpeg(), {}, scanner);
       expect(scanner.scanned).toBe(1);
-      await expect(uploadDocument(db, { ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file: Buffer.from("text") }, {}, new Date(), { scanner }, k)).rejects.toBeTruthy();
-      expect(scanner.scanned).toBe(1); // a wrong-type file is refused before it is even scanned
+      await expect(newDoc(student, Buffer.from("text"), {}, scanner)).rejects.toMatchObject({ code: "bad_type" });
+      expect(scanner.scanned).toBe(1);
     });
   });
 
@@ -128,7 +133,7 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       const down = new FakeScanner(); down.down = true;
       const student = await createPerson(db, k), approver = await makeStaff(db, "approver");
       const file = pdf("while-down");
-      const up = await upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file }, down);
+      const up = await newDoc(student, file, {}, down);
       const open = (who: string, roles: ("student" | "approver")[], allowOwner = false) => readDocumentVersion(db, { versionId: up.versionId, viewer: { personId: who, roles }, allowedRoles: ["approver"], allowOwner }, {}, k);
       return { student, approver, file, up, open };
     }
@@ -154,7 +159,7 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     it("a later scan that finds a virus wipes the file, marks it infected, and it can never be opened", async () => {
       const down = new FakeScanner(); down.down = true;
       const student = await createPerson(db, k);
-      const up = await upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file: infectedJpeg() }, down);
+      const up = await newDoc(student, infectedJpeg(), {}, down);
       expect(up.scanStatus).toBe("pending");
       expect(await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k)).toMatchObject({ infected: expect.any(Number) });
       const v = (await db.query<{ scan_status: string; content_enc: Buffer | null }>("SELECT scan_status, content_enc FROM document_versions WHERE id = $1", [up.versionId])).rows[0]!;
@@ -170,6 +175,11 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       expect(r.stillPending).toBeGreaterThanOrEqual(1);
       expect((await listVersions(db, up.documentId))[0]!.scanStatus).toBe("pending");
     });
+    it("two workers scanning at the same moment record the result once", async () => {
+      const { up } = await quarantined();
+      await Promise.all([rescanPending(db, { scanner: new FakeScanner() }, new Date(), k), rescanPending(db, { scanner: new FakeScanner() }, new Date(), k)]);
+      expect((await audits(up.documentId)).filter((r) => r.action === "document.scan_passed")).toHaveLength(1);
+    });
     it("a person who was erased does not break the rescan", async () => {
       const { student, up } = await quarantined();
       await destroyPersonData(db, student);
@@ -184,7 +194,7 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       expect(job).toBeTruthy();
       const down = new FakeScanner(); down.down = true;
       const student = await createPerson(db, k);
-      const q = await upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file: pdf("for the job") }, down);
+      const q = await newDoc(student, pdf("for the job"), {}, down);
       const result = await job.run({ pool: db, now: new Date() } as Parameters<typeof job.run>[0]);
       expect(result).toEqual({ clean: expect.any(Number), infected: expect.any(Number), stillPending: expect.any(Number) });
       expect((await listVersions(db, q.documentId))[0]!.scanStatus).toBe("clean"); // the default (fake) scanner is up, so quarantine ends
@@ -211,6 +221,13 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       const views = (await db.query<{ actor_person_id: string; actor_role: string; ip: string }>("SELECT actor_person_id, actor_role, ip FROM audit_events WHERE action = 'view' AND entity_id = $1", [b.documentId])).rows;
       expect(views).toEqual([{ actor_person_id: approver, actor_role: "approver", ip: "10.0.0.9" }, { actor_person_id: approver, actor_role: "approver", ip: "10.0.0.9" }]);
     });
+    it("the audit line names the role that let the person in (an approver who is also an admin is logged as the approver)", async () => {
+      const b = await bill(), both = await makeStaff(db, "admin", "approver");
+      await open(b, { personId: both, roles: ["admin", "approver"] });
+      await open(b, { personId: b.student, roles: ["student"] }, [], true);
+      const roles = (await db.query<{ actor_role: string }>("SELECT actor_role FROM audit_events WHERE action = 'view' AND entity_id = $1 ORDER BY seq", [b.documentId])).rows.map((r) => r.actor_role);
+      expect(roles).toEqual(["approver", "student"]);
+    });
     it("a file that no longer matches its fingerprint is refused, not shown", async () => {
       const student = await createPerson(db, k), approver = await makeStaff(db, "approver");
       const d = (await db.query<{ id: string }>("INSERT INTO documents (owner_person_id, kind, subject_type, subject_id, created_by) VALUES ($1,'bill','claim',$2,$1) RETURNING id", [student, randomUUID()])).rows[0]!.id;
@@ -224,8 +241,8 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     });
     it("lists the newest version of each document that belongs to something", async () => {
       const b = await bill();
-      await upload({ ownerPersonId: b.student, uploadedBy: b.student, documentId: b.documentId, file: jpeg() });
-      await upload({ ownerPersonId: b.student, uploadedBy: b.student, kind: "claim_proof", subjectType: "claim", subjectId: b.claim, file: png() });
+      await newVersion(b, jpeg());
+      await newDoc(b.student, png(), { kind: "claim_proof", subjectId: b.claim });
       const docs = await documentsFor(db, "claim", b.claim);
       expect(docs.map((d) => [d.kind, d.version]).sort()).toEqual([["bill", 2], ["claim_proof", 1]]);
       expect(await documentsFor(db, "claim", randomUUID())).toEqual([]);
@@ -243,7 +260,7 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
     it("a version in quarantine can only receive its scan result, never new content or a new fingerprint", async () => {
       const down = new FakeScanner(); down.down = true;
       const student = await createPerson(db, k);
-      const q = await upload({ ownerPersonId: student, uploadedBy: student, kind: "bill", subjectType: "claim", subjectId: randomUUID(), file: pdf() }, down);
+      const q = await newDoc(student, pdf(), {}, down);
       await expect(db.query("UPDATE document_versions SET sha256 = repeat('b', 64) WHERE id = $1", [q.versionId])).rejects.toThrow(/content is immutable/);
       await expect(db.query("UPDATE document_versions SET uploaded_by = $2 WHERE id = $1", [q.versionId, await createPerson(db, k)])).rejects.toThrow(/content is immutable/);
       await expect(db.query("UPDATE document_versions SET content_enc = $2, scan_status = 'clean', scanned_at = now() WHERE id = $1", [q.versionId, Buffer.from("swapped")])).rejects.toThrow(/only be removed/);
