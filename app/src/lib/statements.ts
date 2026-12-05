@@ -13,6 +13,7 @@ import { notifyRole } from "./notifications";
 import { approveResume, currentPause, openPause } from "./payment-safety";
 import { markReturned } from "./payment-returns";
 import { confirmPaymentFromStatement, normaliseUtr, utrProblem } from "./payments";
+import { confirmReturnFromStatement } from "./student-returns";
 import { uniqueViolation } from "./pg-errors";
 import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
@@ -46,7 +47,7 @@ export class StatementError extends DomainError {
 export const MATCH_WINDOW_DAYS = 2;
 
 interface LineRow { id: string; txn_date: string; direction: "debit" | "credit"; amount_paise: string; reference: string; narration: string }
-type Matched = "payment" | "donation" | "payment_return" | null;
+type Matched = "payment" | "donation" | "payment_return" | "refund" | "student_return" | null;
 
 /** Tries one unmatched line against the app's records, in the caller's transaction. */
 async function matchLine(db: Db, l: LineRow, now: Date, keys: Keys): Promise<Matched> {
@@ -63,19 +64,38 @@ async function matchLine(db: Db, l: LineRow, now: Date, keys: Keys): Promise<Mat
       `SELECT id, status FROM payments WHERE utr = ANY($1) AND amount_paise = $2 AND statement_line_id IS NULL AND ${within.replace("%s", "paid_on")}
         ORDER BY recorded_at LIMIT 1 FOR UPDATE`, [refs.map(normaliseUtr), amount, l.txn_date],
     )).rows[0];
-    if (!p) return null;
+    if (!p) {
+      // A refund paid back to a donor (#69).
+      const f = (await db.query<{ id: string }>(
+        `SELECT id FROM refunds WHERE utr = ANY($1) AND amount_paise = $2 AND status = 'paid' AND statement_line_id IS NULL AND ${within.replace("%s", "paid_on")}
+          ORDER BY paid_at LIMIT 1 FOR UPDATE`, [refs.map(normaliseUtr), amount, l.txn_date],
+      )).rows[0];
+      if (!f) return null;
+      await db.query("UPDATE refunds SET statement_line_id = $2 WHERE id = $1", [f.id, l.id]);
+      return done("refund", f.id);
+    }
     if (p.status === "unconfirmed") await confirmPaymentFromStatement(db, { paymentId: p.id, statementLineId: l.id }, now, keys);
     else await db.query("UPDATE payments SET statement_line_id = $2 WHERE id = $1", [p.id, l.id]); // confirmed by a person, or returned since
     return done("payment", p.id);
   }
   const d = (await db.query<{ id: string; status: string }>(
-    `SELECT id, status FROM donations WHERE bank_reference = ANY($1) AND amount_paise = $2 AND status <> 'cancelled' AND statement_line_id IS NULL
+    `SELECT id, status FROM donations WHERE bank_reference = ANY($1) AND amount_paise = $2 AND status IN ('unconfirmed', 'confirmed') AND statement_line_id IS NULL
         AND ${within.replace("%s", "received_on")} ORDER BY recorded_at LIMIT 1 FOR UPDATE`, [refs, amount, l.txn_date],
   )).rows[0];
   if (d) {
     if (d.status === "unconfirmed") await confirmDonationFromStatement(db, { id: d.id, statementLineId: l.id }, now, keys);
     else await db.query("UPDATE donations SET statement_line_id = $2 WHERE id = $1", [d.id, l.id]);
     return done("donation", d.id);
+  }
+  // A student paying money back (#69).
+  const sr = (await db.query<{ id: string; status: string }>(
+    `SELECT id, status FROM student_returns WHERE utr = ANY($1) AND amount_paise = $2 AND status IN ('unconfirmed', 'confirmed') AND statement_line_id IS NULL
+        AND ${within.replace("%s", "paid_on")} ORDER BY recorded_at LIMIT 1 FOR UPDATE`, [refs.map(normaliseUtr), amount, l.txn_date],
+  )).rows[0];
+  if (sr) {
+    if (sr.status === "unconfirmed") await confirmReturnFromStatement(db, { id: sr.id, statementLineId: l.id }, now, keys);
+    else await db.query("UPDATE student_returns SET statement_line_id = $2 WHERE id = $1", [sr.id, l.id]);
+    return done("student_return", sr.id);
   }
   // Money coming back carries the payment's UTR: the payment was returned by the bank.
   const r = (await db.query<{ id: string; status: string }>(
@@ -103,14 +123,18 @@ export async function rematch(db: Db, now = new Date(), keys: Keys = getKeys()):
 export interface Reconciliation {
   closingBalancePaise: number; expectedBalancePaise: number; differencePaise: number; acceptedDifferencePaise: number; ok: boolean;
   /** How the expected figure is made up, for the sponsors' screen. */
-  parts: { ledgerBankPaise: number; paymentsNotOnStatementPaise: number; returnsNotOnStatementPaise: number; donationsNotOnStatementPaise: number; unmatchedCreditsPaise: number };
+  parts: {
+    ledgerBankPaise: number; paymentsNotOnStatementPaise: number; returnsNotOnStatementPaise: number; donationsNotOnStatementPaise: number;
+    refundsNotOnStatementPaise: number; studentReturnsNotOnStatementPaise: number; unmatchedCreditsPaise: number;
+  };
 }
 
 /**
  * Compares the latest statement's closing balance with the ledger. The ledger's bank figure (pool + set aside) counts
  * every recorded payment as gone and every confirmed donation as in, so it is adjusted for those the statement does
  * not show yet: payments not yet debited are still in the bank, returns recorded but not yet credited are not, and
- * donations confirmed by a person but not yet on a statement are not. Money that arrived with nothing recorded
+ * donations and student returns confirmed by a person but not yet on a statement are not, and refunds paid but not
+ * yet debited still are. Money that arrived with nothing recorded
  * (an unmatched credit) is counted as the bank's: it is listed as "record this donation", and does not pause payments.
  * Money that left with nothing recorded (an unmatched debit) is a difference, and does.
  */
@@ -137,10 +161,13 @@ export async function expectedStatementBalance(db: Db): Promise<{ expectedBalanc
   const paymentsNotOnStatementPaise = await sum("SELECT sum(amount_paise) AS s FROM payments WHERE status <> 'returned' AND statement_line_id IS NULL");
   const returnsNotOnStatementPaise = await sum("SELECT sum(amount_paise) AS s FROM payments WHERE status = 'returned' AND statement_line_id IS NOT NULL AND return_statement_line_id IS NULL");
   const donationsNotOnStatementPaise = await sum("SELECT sum(amount_paise) AS s FROM donations WHERE status = 'confirmed' AND statement_line_id IS NULL");
+  const refundsNotOnStatementPaise = await sum("SELECT sum(amount_paise) AS s FROM refunds WHERE status = 'paid' AND statement_line_id IS NULL");
+  const studentReturnsNotOnStatementPaise = await sum("SELECT sum(amount_paise) AS s FROM student_returns WHERE status = 'confirmed' AND statement_line_id IS NULL");
   const unmatchedCreditsPaise = await sum("SELECT sum(amount_paise) AS s FROM bank_statement_lines WHERE matched_type = 'unmatched' AND direction = 'credit'");
   return {
-    expectedBalancePaise: ledgerBankPaise + paymentsNotOnStatementPaise - returnsNotOnStatementPaise - donationsNotOnStatementPaise + unmatchedCreditsPaise,
-    parts: { ledgerBankPaise, paymentsNotOnStatementPaise, returnsNotOnStatementPaise, donationsNotOnStatementPaise, unmatchedCreditsPaise },
+    expectedBalancePaise: ledgerBankPaise + paymentsNotOnStatementPaise - returnsNotOnStatementPaise - donationsNotOnStatementPaise
+      + refundsNotOnStatementPaise - studentReturnsNotOnStatementPaise + unmatchedCreditsPaise,
+    parts: { ledgerBankPaise, paymentsNotOnStatementPaise, returnsNotOnStatementPaise, donationsNotOnStatementPaise, refundsNotOnStatementPaise, studentReturnsNotOnStatementPaise, unmatchedCreditsPaise },
   };
 }
 

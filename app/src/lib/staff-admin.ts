@@ -180,6 +180,11 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
       await approveResume(pool, p, now, keys);
       return { kind: row.kind };
     }
+    case "refund": {
+      const { approveRefund } = await import("./refunds");
+      await approveRefund(pool, p, now, keys);
+      return { kind: row.kind };
+    }
     case "reconciliation.signoff": {
       const { approveReconciliationSignoff } = await import("./statements");
       await approveReconciliationSignoff(pool, p, now, keys);

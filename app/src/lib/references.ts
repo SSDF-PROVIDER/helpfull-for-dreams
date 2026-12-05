@@ -13,6 +13,7 @@ export const REFERENCE_KINDS = {
   donation: { prefix: "TOP", width: 4 },
   return: { prefix: "RET", width: 4 },
   writeoff: { prefix: "WO", width: 4 },
+  refund: { prefix: "REF", width: 4 },
 } as const;
 export type ReferenceKind = keyof typeof REFERENCE_KINDS;
 
