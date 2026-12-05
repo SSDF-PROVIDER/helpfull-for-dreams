@@ -6,6 +6,7 @@ import type { CategoryVersion } from "./categories";
 import { allowanceFor } from "./allowance";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
+import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
 import type { Claim } from "./claims";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -185,9 +186,15 @@ export async function submitDraft(
       throw new ClaimError("incomplete", `This is ${formatRupees(claim.amountRequestedPaise! - allowance.leftPaise)} more than you can still claim in ${view.category.name}: ${formatRupees(allowance.leftPaise)} left of ${formatRupees(allowance.maxPaise)}`);
     }
     if (category.id !== claim.categoryVersionId) await db.query("UPDATE claims SET category_version_id = $2 WHERE id = $1", [claim.id, category.id]);
-    await db.query("UPDATE claim_details SET declaration_version = $2, declaration_at = $3, updated_at = $3 WHERE claim_id = $1", [claim.id, p.declarationVersion, now]);
+    // This claim's files and bill, for the fraud checks. Taking a lock for each first means a claim carrying the same file or the same bill,
+    // submitted at the same moment, waits: the second then sees the first as submitted and is flagged.
+    const key = billKey({ billNumber: view.details.billNumber, vendor: view.details.vendor, amountPaise: claim.amountRequestedPaise });
+    await lockFraudKeys(db, [...(await claimFileHashes(db, claim.id)), key]);
+    await db.query("UPDATE claim_details SET declaration_version = $2, declaration_at = $3, bill_key = $4, updated_at = $3 WHERE claim_id = $1", [claim.id, p.declarationVersion, now, key]);
     await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
-    const { claim: submitted } = await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
+    await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
+    // The fraud checks: a hit moves the claim on to FLAGGED, with what it matched kept for the approver.
+    const { claim: submitted } = await checkAndFlag(db, claim.id, now, keys);
     if (claim.claimType === "staged") {
       // A course is paid in two parts: the share paid first, and when the proof of completion is due, both from the rules in force now.
       const rules = (await ruleSetVersion(db, submitted.ruleVersion))!.values;

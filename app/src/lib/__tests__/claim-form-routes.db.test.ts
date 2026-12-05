@@ -9,6 +9,7 @@ import { CURRENT_DECLARATION } from "../declaration";
 import { UPLOAD } from "../file-check";
 import { rupees } from "../money";
 import { istDate } from "../time";
+import { uniqueBill } from "./claim-flow-helper";
 import { makeCategory } from "./claims-helper";
 import { infectedJpeg, jpeg, png } from "./files";
 import { hasDb, testPool } from "./helpers";
@@ -34,7 +35,7 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
   };
   const file = (bytes: Buffer, name = "bill.png") => new File([new Uint8Array(bytes)], name);
   const form = async (over: Record<string, unknown> = {}) => ({
-    categoryId: await makeCategory(db, "normal"), claimType: "reimbursement", amount: 1500.5, purpose: "Textbooks", billNumber: "INV-9", vendor: "Store", billDate: istDate(new Date()), ...over,
+    categoryId: await makeCategory(db, "normal"), claimType: "reimbursement", amount: 1500.5, purpose: "Textbooks", billNumber: uniqueBill(), vendor: "Store", billDate: istDate(new Date()), ...over,
   });
 
   it("saves a draft: rupees become paise, and the answer says what was saved and when it expires", async () => {
@@ -42,7 +43,7 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
     const res = await save(await form());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toMatchObject({ status: "draft", amountPaise: 150050, details: { purpose: "Textbooks", billNumber: "INV-9" } });
+    expect(body).toMatchObject({ status: "draft", amountPaise: 150050, details: { purpose: "Textbooks", billNumber: expect.stringMatching(/^INV-/) } });
     expect(body.ref).toMatch(/^SSDF-\d{4}-\d{6}$/);
     expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
   });
@@ -57,7 +58,7 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
     const first = await (await save(await form())).json();
     const second = await (await save({ claimId: first.id, purpose: "New purpose" })).json();
     expect(second).toMatchObject({ id: first.id, ref: first.ref });
-    expect(second.details).toMatchObject({ purpose: "New purpose", billNumber: "INV-9" });
+    expect(second.details).toMatchObject({ purpose: "New purpose", billNumber: expect.stringMatching(/^INV-/) });
   });
   it("an amount with more than two decimals, or a negative one, says which field", async () => {
     await signedInAs();
