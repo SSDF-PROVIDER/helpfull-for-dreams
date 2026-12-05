@@ -13,6 +13,7 @@ import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { CURRENT_DECLARATION, declarationText } from "@/lib/declaration";
 import { getPool } from "@/lib/db";
+import type { DocumentKind } from "@/lib/domain";
 import { documentsFor } from "@/lib/documents";
 import { formatRupees } from "@/lib/money";
 import { requireStudent } from "@/lib/page-auth";
@@ -21,7 +22,7 @@ import { lastDayBefore } from "@/lib/time";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "My claim" };
 
-const DOCUMENT_WORDS = { bill: "Bill", claim_proof: "Proof", completion_proof: "Completion certificate", bank_proof: "Bank document" } as const;
+const DOCUMENT_WORDS: Record<DocumentKind, string> = { bill: "Bill", claim_proof: "Proof", completion_proof: "Completion certificate", bank_proof: "Bank document", payment_proof: "Payment screenshot" };
 
 export default async function MyClaim({ params }: { params: Promise<{ id: string }> }) {
   const p = await requireStudent();

@@ -1,6 +1,7 @@
 import { closeFinishedBankChanges } from "./bank";
 import { runClaimTimers } from "./claims";
 import { alertIfPoolLow, processFundsQueue } from "./funds";
+import { alertUnconfirmedPayments } from "./payments";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
@@ -30,14 +31,15 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
+    // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
+    { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
+    { name: "unconfirmed-payments-alert", schedule: dailyAt("09:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnconfirmedPayments(pool, now)) }) },
+    { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
     { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
       // Each scan runs even if the other fails; the job then fails so it is noticed.
       return summarizeRescans(await Promise.allSettled([rescanPending(pool, {}, now), rescanPendingProofs(pool, {}, now)]));
     } },
-    // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
-    { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
-    { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {
