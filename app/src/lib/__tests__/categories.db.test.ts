@@ -136,6 +136,26 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     expect(await currentVersion(db, categoryId)).toMatchObject({ version: 3, description: "first", health: true });
   });
 
+  it("the approver sees every change as old to new, not just which fields changed", async () => {
+    const { a, b, categoryId, data } = await created(fresh({ description: "Textbooks" }));
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { name: `${data.name} 2`, typicalPaise: 200_050, claimTypes: ["reimbursement", "advance"], health: true, description: "" }, reason: "x" }, new Date(), k);
+    const detail = (await listPendingApprovals(db, b, new Date(), k)).find((i) => i.id === id)!.detail;
+    expect(detail).toContain(`name: "${data.name}" to "${data.name} 2"`);
+    expect(detail).toContain("Typical: ₹1,500 to ₹2,000.50");
+    expect(detail).toContain("health flag: no to yes");
+    expect(detail).toContain('what it covers: "Textbooks" to (empty)');
+    expect(detail).toContain("claim types: reimbursement to reimbursement, advance");
+    expect(detail).not.toContain("Min:"); // only what changes is listed
+  });
+
+  it("an edit on a retired category is refused with a clear reason; it must be reopened first", async () => {
+    const { a, b, categoryId } = await created();
+    await change(a, b, { op: "retire", categoryId, reason: "x" });
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(9000) }, reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "reopen_first" });
+    await change(a, b, { op: "restore", categoryId, reason: "x" });
+    await expect(change(a, b, { op: "edit", categoryId, data: { maxPaise: rupees(9000) }, reason: "x" })).resolves.toMatchObject({ version: 4 });
+  });
+
   it("a rejected request changes nothing", async () => {
     const [a, b] = await sponsors();
     const data = fresh();
@@ -210,6 +230,18 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     ])("limits match the code: %s", async (_label, over, allowed) => {
       const attempt = insert({ name: "Name", ...over })();
       if (allowed) await attempt; else await expect(attempt).rejects.toThrow();
+    });
+
+    it("the whole history cannot be wiped in one statement either (TRUNCATE), tried inside a transaction that is rolled back", async () => {
+      const client = await db.connect();
+      try {
+        for (const statement of ["TRUNCATE category_versions", "TRUNCATE categories CASCADE"]) {
+          await client.query("BEGIN");
+          await expect(client.query(statement), statement).rejects.toThrow(/immutable/);
+          await client.query("ROLLBACK");
+        }
+      } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
+      expect((await listCategories(db, { includeRetired: true })).length).toBeGreaterThan(0);
     });
 
     it("versions can never be changed or deleted", async () => {

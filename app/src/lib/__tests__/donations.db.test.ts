@@ -52,6 +52,10 @@ describe.skipIf(!hasDb)("donations: record, confirm and receipt (#59)", () => {
     const { id } = await recordDonation(db, input(a), NOW, k);
     await expect(confirmDonation(db, { id, confirmedBy: a }, NOW, k)).rejects.toMatchObject({ code: "same_person" });
     await expect(db.query("UPDATE donations SET status = 'confirmed', confirmed_via = 'person', confirmed_by = recorded_by, confirmed_at = now() WHERE id = $1", [id])).rejects.toThrow(/check constraint/);
+    // What was received never changes, and a donation is never deleted, not even all at once.
+    await expect(db.query("UPDATE donations SET amount_paise = amount_paise + 1 WHERE id = $1", [id])).rejects.toThrow(/cannot be changed/);
+    await expect(db.query("DELETE FROM donations WHERE id = $1", [id])).rejects.toThrow(/never deleted/);
+    await expect(db.query("TRUNCATE donations CASCADE")).rejects.toThrow(/never deleted/);
   });
 
   it("the same bank reference twice is rejected, whatever the case or spaces", async () => {
