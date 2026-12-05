@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
+import { z } from "zod";
 import { appendAudit } from "./audit";
-import { versionForNewClaim } from "./categories";
+import { getCategoryVersion, versionForNewClaim } from "./categories";
 import { CANCELLABLE, STATUS_LABELS, TIMERS, actorMayMove, canMove, isTimed } from "./claim-status";
 import type { ClaimStatus } from "./claim-status";
 import { getKeys } from "./crypto";
@@ -48,7 +49,11 @@ const toClaim = (r: Row): Claim => ({
   academicYearEnd: r.academic_year_end, createdAt: r.created_at, submittedAt: r.submitted_at, statusChangedAt: r.status_changed_at, timerDueAt: r.timer_due_at, timerTo: r.timer_to,
 });
 
+/** An id that could be a claim's. Anything else (a typo in an address, a made-up value) is simply not a claim: never a server error. */
+export const isClaimId = (id: string): boolean => z.string().uuid().safeParse(id).success;
+
 export async function getClaim(db: Db, id: string, opts: { lock?: boolean } = {}): Promise<Claim | null> {
+  if (!isClaimId(id)) return null;
   const r = (await db.query<Row>(`SELECT * FROM claims WHERE id = $1${opts.lock ? " FOR UPDATE" : ""}`, [id])).rows[0];
   return r ? toClaim(r) : null;
 }
@@ -110,6 +115,11 @@ export async function transition(
   const vals: unknown[] = [c.id, p.to, now];
   if (p.to === "submitted") {
     if (c.amountRequestedPaise === null) throw new ClaimError("incomplete", "Enter the amount before submitting");
+    // Whatever was true when the draft was started is checked again now: the draft may have waited a long time.
+    if (c.timerDueAt && c.timerDueAt <= now) throw new ClaimError("illegal_move", "This draft has expired. Please start a new claim.");
+    const state = await studentClaimState(db, c.studentPersonId, now);
+    if (!state.eligible) throw new ClaimError("not_eligible", `You cannot claim now: ${state.reason}`);
+    await versionForNewClaim(db, (await getCategoryVersion(db, c.categoryVersionId))!.categoryId, c.claimType); // the category may have been retired, or stopped allowing this kind of claim
     // The claim is judged by the rules in force when it is submitted, and counts in that academic year.
     ruleVersion = await stampRuleVersion(db);
     const rules = (await ruleSetVersion(db, ruleVersion))!;
