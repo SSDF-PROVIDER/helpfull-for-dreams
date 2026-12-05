@@ -69,6 +69,12 @@ export async function openPause(db: Db, p: { kind: PauseKind; reason: string; pa
   return { pauseId, alreadyPaused: false };
 }
 
+/** Statuses where the student is waiting for money: while payments are paused they are told "payments delayed". */
+const AWAITING_MONEY: ReadonlySet<string> = new Set(["approved", "auto_approved", "waiting_for_funds", "ready_to_pay"]);
+export async function paymentsDelayedFor(db: Db, claimStatus: string): Promise<boolean> {
+  return AWAITING_MONEY.has(claimStatus) && (await currentPause(db)) !== null;
+}
+
 /** One sponsor stops all payments at once. Pausing again while paused changes nothing. */
 export async function pausePayments(pool: Pool, p: { sponsorPersonId: string; reason: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys()) {
   const reason = reasonText(p.reason, "payments are paused");

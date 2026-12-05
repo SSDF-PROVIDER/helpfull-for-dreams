@@ -9,7 +9,7 @@ import { move, reverse, sourceBalances } from "./ledger";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
 import { notify, notifyRole } from "./notifications";
-import { normaliseUtr } from "./payments";
+import { normaliseUtr, utrProblem } from "./payments";
 import { uniqueViolation } from "./pg-errors";
 import { nextReference } from "./references";
 import { pastDateProblem } from "./time";
@@ -44,7 +44,8 @@ export function validateReturn(p: Omit<ReturnInput, "studentPersonId" | "claimId
   const problems: string[] = [];
   if (!Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0) problems.push("amount: a positive amount in paise");
   if (!TRANSFER_MODES.includes(p.mode)) problems.push(`mode: one of ${TRANSFER_MODES.join(", ")}`);
-  if (!/^[A-Z0-9]{6,30}$/.test(normaliseUtr(p.utr ?? ""))) problems.push("UTR: 6 to 30 letters and digits, as your bank shows it");
+  const utr = utrProblem(p.utr);
+  if (utr) problems.push(utr);
   const date = pastDateProblem("date paid", p.paidOn, now);
   if (date) problems.push(date);
   const reason = p.reason?.trim() ?? "";

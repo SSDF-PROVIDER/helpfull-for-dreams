@@ -1,8 +1,8 @@
+import { closeFinishedBankChanges } from "./bank";
 import { runClaimTimers } from "./claims";
 import { alertIfPoolLow, processFundsQueue } from "./funds";
 import { retryReturnedPayments } from "./payment-returns";
 import { alertUnconfirmedPayments } from "./payments";
-import { closeFinishedBankChanges } from "./bank";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";

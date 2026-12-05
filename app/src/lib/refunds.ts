@@ -7,7 +7,7 @@ import { DomainError } from "./domain-error";
 import { move, reverse } from "./ledger";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
-import { normaliseUtr } from "./payments";
+import { normaliseUtr, utrProblem } from "./payments";
 import { uniqueViolation } from "./pg-errors";
 import { nextReference } from "./references";
 import { currentRuleSet } from "./settings";
@@ -115,7 +115,8 @@ export const approveRefund = (pool: Pool, p: { id: string; approvedBy: string },
 export async function recordRefundPaid(pool: Pool, p: { refundId: string; paidBy: string; utr: string; mode: TransferMode; paidOn: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   const utr = normaliseUtr(p.utr ?? "");
   const problems: string[] = [];
-  if (!/^[A-Z0-9]{6,30}$/.test(utr)) problems.push("UTR: 6 to 30 letters and digits, as the bank shows it");
+  const bad = utrProblem(utr);
+  if (bad) problems.push(bad);
   if (!TRANSFER_MODES.includes(p.mode)) problems.push(`mode: one of ${TRANSFER_MODES.join(", ")}`);
   const date = pastDateProblem("date paid", p.paidOn, now);
   if (date) problems.push(date);

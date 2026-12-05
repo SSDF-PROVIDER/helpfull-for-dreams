@@ -9,10 +9,12 @@ export const ADVISORY_LOCKS = {
   ruleSets: 72_024_002,
   /** Category changes: one at a time, so names stay unique and versions stay in order. */
   categories: 72_024_003,
+  /** One student's claim submissions: two tabs or phones at once take this in turn, so the limits are checked on the true state. (Paired with a per-student number.) */
+  studentClaims: 72_024_004,
   /** Reservations and the waiting-for-funds queue: one decision at a time, so the queue order holds. */
-  fundsQueue: 72_024_004,
+  fundsQueue: 72_024_005,
   /** Starting and recording payments: one at a time, so two sponsors cannot both pass the daily limit. */
-  payments: 72_024_005,
+  payments: 72_024_006,
   /** Statement imports, matching and corrections: one at a time, so a line is matched once and reconciled in order. */
-  statements: 72_024_006,
+  statements: 72_024_007,
 } as const;
