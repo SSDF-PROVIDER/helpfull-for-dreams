@@ -141,6 +141,9 @@ export async function listPendingApprovals(db: Db, personId: string, now = new D
       const f = await getFields(db, payload.personId, ["name", "email", "pending_name", "student_id"], keys).catch(() => ({ name: null, email: null, pending_name: null, student_id: null }));
       if (a.kind === "student.edit_name") detail = `student ${f.student_id ?? "?"}: "${f.name ?? "?"}" to "${f.pending_name ?? "?"}"`;
       else detail = `${payload.role ?? ""}: ${f.name ?? "?"} (${f.email ?? "no email"})`;
+    } else if (a.kind === "category.change") {
+      const { describeCategoryChange } = await import("./categories");
+      detail = await describeCategoryChange(db, a.payload as unknown as Parameters<typeof describeCategoryChange>[1]);
     } else if (payload.changes) {
       const now_ = (await currentRuleSet(db)).values;
       detail = Object.entries(payload.changes).map(([k, v]) => `${SETTINGS[k as SettingKey]?.description ?? k}: ${now_[k as SettingKey] ?? "?"} to ${v}`).join("; ");
@@ -162,6 +165,11 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
     case "staff.deactivate": await approveDeactivation(pool, p, now, keys); return { kind: row.kind };
     case "settings.global":
     case "rules.change": return { kind: row.kind, ...(await approveRuleChange(pool, p, now, keys)) };
+    case "category.change": {
+      const { approveCategoryChange } = await import("./categories");
+      await approveCategoryChange(pool, p, now, keys);
+      return { kind: row.kind };
+    }
     case "student.edit_name": {
       const { approveNameChange } = await import("./students-admin");
       await approveNameChange(pool, p, now, keys);

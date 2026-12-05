@@ -9,8 +9,12 @@ import { toast } from "./toast";
 
 export interface FieldDef {
   name: string; label: string; type?: "text" | "email" | "password" | "number" | "tel" | "select" | "textarea" | "checkbox" | "hidden";
-  hint?: string; required?: boolean; autoComplete?: string; inputMode?: "numeric" | "text" | "tel" | "email"; pattern?: string;
+  hint?: string; required?: boolean; autoComplete?: string; inputMode?: "numeric" | "decimal" | "text" | "tel" | "email"; pattern?: string;
   maxLength?: number; minLength?: number; options?: { value: string; label: string }[]; defaultValue?: string; value?: string;
+  /** For number fields: the smallest step the browser accepts, for example "0.01" for rupees and paise. */
+  step?: string;
+  /** Send the field even when it is empty, so a person can clear an optional value that was filled in. */
+  sendEmpty?: boolean;
   /** Send the value as a number (for a select whose options are numbers). */
   numeric?: boolean;
 }
@@ -40,7 +44,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
       if (f.type === "checkbox") body[f.name] = fd.get(f.name) === "on";
       else {
         const raw = f.value ?? String(fd.get(f.name) ?? "");
-        if (raw === "" && !f.required) continue;
+        if (raw === "" && !f.required && !f.sendEmpty) continue;
         body[f.name] = f.type === "number" || f.numeric ? Number(raw) : raw;
       }
     }
@@ -75,7 +79,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
         if (f.type === "select") return <SelectField key={f.name} label={f.label} name={f.name} options={f.options ?? []} hint={f.hint} required={f.required} defaultValue={f.defaultValue} />;
         if (f.type === "textarea") return <TextAreaField key={f.name} label={f.label} name={f.name} hint={f.hint} required={f.required} maxLength={f.maxLength} defaultValue={f.defaultValue} />;
         if (f.type === "checkbox") return <CheckboxField key={f.name} label={f.label} name={f.name} hint={f.hint} defaultChecked={f.defaultValue === "on"} />;
-        return <TextField key={f.name} label={f.label} name={f.name} type={f.type ?? "text"} hint={f.hint} required={f.required} autoComplete={f.autoComplete} inputMode={f.inputMode} pattern={f.pattern} maxLength={f.maxLength} minLength={f.minLength} defaultValue={f.defaultValue} />;
+        return <TextField key={f.name} label={f.label} name={f.name} type={f.type ?? "text"} step={f.step} hint={f.hint} required={f.required} autoComplete={f.autoComplete} inputMode={f.inputMode} pattern={f.pattern} maxLength={f.maxLength} minLength={f.minLength} defaultValue={f.defaultValue} />;
       })}
       <div><Button type="submit" variant={variant} disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : submitLabel}</Button></div>
     </form>
