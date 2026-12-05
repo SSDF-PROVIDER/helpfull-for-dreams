@@ -72,6 +72,17 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     expect((await categoryHistory(db, categoryId)).map((v) => v.version)).toEqual([2, 1]);
   });
 
+  it("an edit that only adds or removes spaces around text changes nothing and is refused", async () => {
+    const { a, categoryId, data } = await created(fresh({ description: "Textbooks" }));
+    for (const spaces of [{ name: `${data.name} ` }, { name: `  ${data.name}` }, { group: ` ${data.group}  ` }, { description: "Textbooks   " }]) {
+      await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: spaces, reason: "tidy" }, new Date(), k), JSON.stringify(spaces)).rejects.toMatchObject({ code: "no_effect" });
+    }
+    // a real change next to a spaced one still counts, and is saved trimmed
+    const { b } = await sponsors().then(([x, y]) => ({ a: x, b: y }));
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { name: ` ${data.name} `, description: "Textbooks and notes " }, reason: "more words" }, new Date(), k);
+    await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k);
+    expect(await currentVersion(db, categoryId)).toMatchObject({ name: data.name, description: "Textbooks and notes", version: 2 });
+  });
   it("an edit that changes nothing is refused", async () => {
     const { a, categoryId, data } = await created();
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { name: data.name, claimTypes: ["reimbursement"] }, reason: "same" }, new Date(), k)).rejects.toMatchObject({ code: "no_effect" });
