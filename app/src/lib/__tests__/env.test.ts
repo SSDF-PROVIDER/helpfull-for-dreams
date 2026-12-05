@@ -38,16 +38,30 @@ describe("environment rules", () => {
   });
   it("requires real SMS, a remote database and https in production", () => {
     const problems = environmentProblems(parseEnv({ ...base, APP_ENV: "production" }));
-    expect(problems).toHaveLength(4);
+    expect(problems).toHaveLength(5); // fake SMS, localhost database, dev keys, no https, fake virus scanner
     const ok = parseEnv({
       APP_ENV: "production",
       DATABASE_URL: "postgres://u:p@db.internal:5432/ssdf",
       SMS_PROVIDER: "real",
+      SCAN_PROVIDER: "clamd",
       PUBLIC_BASE_URL: "https://ssdf.example.org",
       MASTER_KEY: Buffer.alloc(32, 7).toString("base64"),
       INDEX_KEY: Buffer.alloc(32, 9).toString("base64"),
     });
     expect(() => assertEnvironment(ok)).not.toThrow();
+  });
+  it("production must use the real virus scanner; development and staging may use the fake one", () => {
+    const prod = { ...base, APP_ENV: "production", DATABASE_URL: "postgres://u:p@db.internal:5432/ssdf", SMS_PROVIDER: "real", PUBLIC_BASE_URL: "https://ssdf.example.org", MASTER_KEY: Buffer.alloc(32, 7).toString("base64"), INDEX_KEY: Buffer.alloc(32, 9).toString("base64") };
+    expect(environmentProblems(parseEnv({ ...prod, SCAN_PROVIDER: "fake" }))).toEqual(["APP_ENV=production must use SCAN_PROVIDER=clamd (real virus scanning)"]);
+    expect(environmentProblems(parseEnv(prod))).toHaveLength(1); // not set means fake
+    expect(environmentProblems(parseEnv({ ...prod, SCAN_PROVIDER: "clamd" }))).toEqual([]);
+    expect(environmentProblems(parseEnv({ ...base, SCAN_PROVIDER: "clamd" }))).toEqual([]);
+  });
+  it("virus scanner settings have safe defaults and are checked", () => {
+    expect(parseEnv(base)).toMatchObject({ SCAN_PROVIDER: "fake", CLAMD_HOST: "127.0.0.1", CLAMD_PORT: 3310 });
+    expect(parseEnv({ ...base, SCAN_PROVIDER: "clamd", CLAMD_HOST: "clamav", CLAMD_PORT: "3311" })).toMatchObject({ CLAMD_HOST: "clamav", CLAMD_PORT: 3311 });
+    expect(() => parseEnv({ ...base, SCAN_PROVIDER: "other" })).toThrow(/SCAN_PROVIDER/);
+    expect(() => parseEnv({ ...base, CLAMD_PORT: "70000" })).toThrow(/CLAMD_PORT/);
   });
   it("refuses a database tagged for a different environment", () => {
     const env = parseEnv(base);

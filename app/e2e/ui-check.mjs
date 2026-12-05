@@ -76,6 +76,18 @@ await flow("owner cannot approve their own request", async () => {
   await c.close();
 });
 
+await flow("a proof still being virus-checked cannot be opened or approved", async () => {
+  const { c, p } = await newPage("admin");
+  await p.goto(base + "/staff/admin/fallback", { waitUntil: "networkidle" });
+  const q = p.locator("article", { hasText: S.quarantineStudentId });
+  ok(await text(q, "The file is being checked for viruses").first().isVisible(), "quarantine: the admin is told the file is being checked");
+  ok((await q.getByRole("button", { name: "Show the proof" }).count()) === 0, "quarantine: there is no way to open the picture");
+  ok((await q.getByRole("button", { name: /Approve: they can sign in/ }).count()) === 0, "quarantine: the sign-up cannot be approved yet");
+  ok((await q.getByRole("button", { name: "Reject" }).count()) === 1, "quarantine: it can still be rejected");
+  await p.screenshot({ path: OUT + "/shots/flow-admin-proof-checking.png", fullPage: true });
+  await c.close();
+});
+
 await flow("admin views a proof and approves it", async () => {
   const { c, p } = await newPage("admin");
   await p.goto(base + "/staff/admin/fallback", { waitUntil: "networkidle" });

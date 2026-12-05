@@ -1,5 +1,6 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db-types";
+import type { Scanner } from "./virus-scan";
 import type { OtpPurpose } from "./domain";
 import { MINUTE_MS } from "./time";
 import type { Keys } from "./crypto";
@@ -22,7 +23,7 @@ export class StudentAuthError extends DomainError {
   }
 }
 export type Ctx = RequestCtx;
-export interface Deps { delivery: Delivery; baseUrl?: string }
+export interface Deps { delivery: Delivery; baseUrl?: string; scanner?: Scanner }
 export { auditCtx };
 
 const otpHash = (keys: Keys, purpose: string, personId: string, code: string) =>

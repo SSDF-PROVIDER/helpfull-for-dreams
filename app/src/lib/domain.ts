@@ -15,3 +15,11 @@ export const PROOF_TYPES = ["id_card", "marksheet", "fee_receipt", "bonafide"] a
 export type ProofType = (typeof PROOF_TYPES)[number];
 
 export type OtpPurpose = "signup" | "reset" | "contact";
+
+/** What a stored document is for (plan section 14). Bank photos are the passbook or cancelled-cheque picture. */
+export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+/** pending = in quarantine (the scan has not passed yet), clean = safe to open, infected = refused after the fact and wiped. */
+export const SCAN_STATUSES = ["pending", "clean", "infected"] as const;
+export type ScanStatus = (typeof SCAN_STATUSES)[number];
