@@ -43,3 +43,37 @@ $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER category_versions_immutable BEFORE UPDATE OR DELETE ON category_versions
   FOR EACH ROW EXECUTE FUNCTION category_versions_immutable();
+-- TRUNCATE skips row triggers, so it needs its own: the history claims depend on cannot be wiped in one statement either.
+CREATE TRIGGER category_versions_no_truncate BEFORE TRUNCATE ON category_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION category_versions_immutable();
+CREATE TRIGGER categories_no_truncate BEFORE TRUNCATE ON categories
+  FOR EACH STATEMENT EXECUTE FUNCTION category_versions_immutable();
+
+-- A name belongs to one category at a time: capitals and spaces at the ends are ignored, and a retired category keeps its
+-- name. A trigger keeps this table in step with every new version, so no code path can get round it. Renaming a category
+-- gives its old name back.
+CREATE TABLE category_names (
+  category_id uuid PRIMARY KEY REFERENCES categories(id),
+  name_key    text NOT NULL UNIQUE
+);
+
+CREATE FUNCTION category_names_sync() RETURNS trigger AS $$
+BEGIN
+  INSERT INTO category_names (category_id, name_key) VALUES (NEW.category_id, lower(btrim(NEW.name)))
+  ON CONFLICT (category_id) DO UPDATE SET name_key = EXCLUDED.name_key;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER category_names_sync AFTER INSERT ON category_versions
+  FOR EACH ROW EXECUTE FUNCTION category_names_sync();
+
+-- The reservation list is maintained only by the trigger above: nobody deletes from it or empties it.
+CREATE FUNCTION category_names_protected() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'category_names is maintained automatically (% blocked)', TG_OP USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER category_names_no_delete BEFORE DELETE ON category_names FOR EACH ROW EXECUTE FUNCTION category_names_protected();
+CREATE TRIGGER category_names_no_truncate BEFORE TRUNCATE ON category_names FOR EACH STATEMENT EXECUTE FUNCTION category_names_protected();
