@@ -80,6 +80,12 @@ describe.skipIf(!hasDb)("versioned settings (#26)", () => {
     const v = (await currentRuleSet(db)).version;
     await expect(db.query("UPDATE rule_sets SET values = '{}' WHERE version = $1", [v])).rejects.toThrow(/immutable/);
     await expect(db.query("DELETE FROM rule_sets WHERE version = $1", [v])).rejects.toThrow(/immutable/);
+    // TRUNCATE skips row triggers, so it is refused on its own. Tried inside a transaction that is rolled back, so nothing is lost even if it were allowed.
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await expect(client.query("TRUNCATE rule_sets")).rejects.toThrow(/immutable/);
+    } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
   });
 
   it("two approved changes in a row both take effect", async () => {
