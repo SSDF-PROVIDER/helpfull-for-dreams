@@ -8,8 +8,9 @@ import { testKeys, uid } from "./helpers";
 
 export { PASSWORD, hours, mins } from "./helpers";
 import { PASSWORD } from "./helpers";
-let ipn = Math.floor(Math.random() * 60_000); // different on every run
-export const ip = () => `10.99.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
+// A different starting point in a large range on every run and in every test file, so rate-limit counters from other runs or files cannot interfere.
+let ipn = Math.floor(Math.random() * 250 * 250 * 200);
+export const ip = () => `10.${Math.floor(ipn / 62_500) % 250}.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
 
 /** Records messages instead of sending them. */
 export class Capture implements Delivery {

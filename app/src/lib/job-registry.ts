@@ -2,7 +2,9 @@ import { runClaimTimers } from "./claims";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
-import { purgeExpiredProofs } from "./fallback";
+import { rescanPending } from "./documents";
+import { summarizeRescans } from "./virus-scan";
+import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
 import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
@@ -25,6 +27,11 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
+    // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
+    { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
+      // Each scan runs even if the other fails; the job then fails so it is noticed.
+      return summarizeRescans(await Promise.allSettled([rescanPending(pool, {}, now), rescanPendingProofs(pool, {}, now)]));
+    } },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {

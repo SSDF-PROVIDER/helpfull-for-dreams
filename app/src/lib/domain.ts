@@ -23,3 +23,11 @@ export type SupportPeriod = (typeof SUPPORT_PERIODS)[number];
 /** Reimbursement is allowed in every category; advance and staged (courses) are chosen per category. */
 export const CLAIM_TYPES = ["reimbursement", "advance", "staged"] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
+
+/** What a stored document is for (plan section 14). Bank photos are the passbook or cancelled-cheque picture. */
+export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+/** pending = in quarantine (the scan has not passed yet), clean = safe to open, infected = refused after the fact and wiped. */
+export const SCAN_STATUSES = ["pending", "clean", "infected"] as const;
+export type ScanStatus = (typeof SCAN_STATUSES)[number];
