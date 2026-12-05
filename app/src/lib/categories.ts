@@ -50,7 +50,7 @@ export type CategoryOp = "create" | "edit" | "retire" | "restore";
 const OPS: readonly CategoryOp[] = ["create", "edit", "retire", "restore"];
 
 export class CategoryError extends DomainError {
-  declare code: "invalid" | "reason_required" | "unknown_category" | "retired" | "type_not_allowed" | "name_taken" | "no_effect" | "already_retired" | "not_retired";
+  declare code: "invalid" | "reason_required" | "unknown_category" | "retired" | "type_not_allowed" | "name_taken" | "no_effect" | "already_retired" | "not_retired" | "reopen_first";
   constructor(code: CategoryError["code"], message: string, public problems: string[] = []) {
     super(code, message, code === "unknown_category" ? 404 : code === "name_taken" ? 409 : 400, { problems });
   }
@@ -185,6 +185,7 @@ async function resolve(db: Db, payload: CategoryPayload): Promise<{ next: Catego
     await assertNameFree(db, base.name, current.categoryId);
     return { next: base, current, retired: false, changed: {} };
   }
+  if (retired) throw new CategoryError("reopen_first", "This category is retired. Reopen it first, then change it.");
   const changed = changedFields(base, payload.data ?? {});
   if (Object.keys(changed).length === 0) throw new CategoryError("no_effect", "Nothing is different from what is in force");
   const merged = clean({ ...base, ...changed });
@@ -230,18 +231,29 @@ export async function approveCategoryChange(pool: Pool, p: { id: string; approve
 
 export const rejectCategoryChange = (pool: Pool, p: { id: string; rejectedBy: string; reason?: string }, now = new Date(), keys: Keys = getKeys()) => rejectAction(pool, p, now, keys);
 
-/** A waiting request in plain words, for the approver's screen. */
+/** One value in plain words, for the approver's screen. */
+function showValue(key: keyof CategoryData, v: unknown): string {
+  if (key === "minPaise" || key === "typicalPaise" || key === "maxPaise") return formatRupees(v as number);
+  if (key === "claimTypes") return (v as string[]).join(", ");
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (key === "supportPeriod") return String(v).replaceAll("_", " ");
+  return v === "" ? "(empty)" : `"${String(v)}"`;
+}
+
+/** A waiting request in plain words, for the approver's screen: every changed field as "old to new". */
 export async function describeCategoryChange(db: Db, payload: CategoryPayload): Promise<string> {
   const cur = payload.categoryId ? await currentVersion(db, payload.categoryId) : null;
-  const money = (d: Partial<CategoryData>) => (d.minPaise !== undefined || d.typicalPaise !== undefined || d.maxPaise !== undefined ? ` (Min ${d.minPaise !== undefined ? formatRupees(d.minPaise) : "same"}, Typical ${d.typicalPaise !== undefined ? formatRupees(d.typicalPaise) : "same"}, Max ${d.maxPaise !== undefined ? formatRupees(d.maxPaise) : "same"})` : "");
   switch (payload.op) {
-    case "create": return `Add "${payload.data?.name ?? "?"}" in ${payload.data?.group ?? "?"}, ${payload.data?.supportPeriod ?? "?"}${money(payload.data ?? {})}`;
+    case "create": {
+      const d = payload.data ?? {};
+      return `Add "${d.name ?? "?"}" in ${d.group ?? "?"}, ${d.supportPeriod ? showValue("supportPeriod", d.supportPeriod) : "?"}: Min ${showValue("minPaise", d.minPaise ?? 0)}, Typical ${showValue("typicalPaise", d.typicalPaise ?? 0)}, Max ${showValue("maxPaise", d.maxPaise ?? 0)}; claim types ${(d.claimTypes ?? []).join(", ")}${d.health ? "; health" : ""}${d.emergency ? "; emergency" : ""}`;
+    }
     case "retire": return `Retire "${cur?.name ?? "?"}": it will take no new claims`;
     case "restore": return `Reopen "${cur?.name ?? "?"}" for new claims`;
     default: {
       const d = payload.data ?? {};
-      const parts = Object.keys(d).filter((k) => !["minPaise", "typicalPaise", "maxPaise"].includes(k)).map((k) => FIELD_LABELS[k as keyof CategoryData] ?? k);
-      return `Change "${cur?.name ?? "?"}": ${[...parts, ...(money(d) ? ["amounts" + money(d)] : [])].join(", ")}`;
+      const changes = DATA_KEYS.filter((k) => d[k] !== undefined).map((k) => `${FIELD_LABELS[k]}: ${cur ? showValue(k, cur[k]) : "?"} to ${showValue(k, d[k])}`);
+      return `Change "${cur?.name ?? "?"}": ${changes.join("; ")}`;
     }
   }
 }

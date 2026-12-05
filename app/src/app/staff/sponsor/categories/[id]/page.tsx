@@ -27,12 +27,14 @@ export default async function CategoryPage({ params }: { params: Promise<{ id: s
       <div className="stack">
         <p><LinkButton href="/staff/sponsor/categories" variant="ghost">{t("Back to all categories")}</LinkButton></p>
         {now.retired ? (
-          <Alert kind="warning" title={t("This category is retired.")}><p>{t("Students cannot start new claims in it. Claims already made are not affected.")}</p></Alert>
+          <Alert kind="warning" title={t("This category is retired.")}><p>{t("Students cannot start new claims in it. Claims already made are not affected. To change it, open it again first.")}</p></Alert>
         ) : null}
-        <Card title={t("Change it")}>
-          <ApiForm endpoint="/api/sponsor/categories/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second sponsor now has to approve it.")} reset={false}
-            fields={[{ name: "op", label: "op", type: "hidden", value: "edit" }, { name: "categoryId", label: "id", type: "hidden", value: now.categoryId }, ...categoryFields(now)]} />
-        </Card>
+        {now.retired ? null : (
+          <Card title={t("Change it")}>
+            <ApiForm endpoint="/api/sponsor/categories/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second sponsor now has to approve it.")} reset={false}
+              fields={[{ name: "op", label: "op", type: "hidden", value: "edit" }, { name: "categoryId", label: "id", type: "hidden", value: now.categoryId }, ...categoryFields(now)]} />
+          </Card>
+        )}
         <Card title={now.retired ? t("Open it again") : t("Retire it")}>
           <p className="muted">{now.retired ? t("It takes new claims again once a second sponsor approves.") : t("It takes no new claims once a second sponsor approves. Claims already made keep going.")}</p>
           <ActionButton endpoint="/api/sponsor/categories/propose" body={{ op: now.retired ? "restore" : "retire", categoryId: now.categoryId }} label={now.retired ? t("Ask to open it again") : t("Ask to retire it")}

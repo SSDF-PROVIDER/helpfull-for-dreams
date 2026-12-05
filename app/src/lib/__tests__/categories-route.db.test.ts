@@ -38,6 +38,15 @@ describe.skipIf(!hasDb)("POST /api/sponsor/categories/propose", () => {
     await approve((await res.json()).id);
     expect(await find(body.name as string)).toMatchObject({ minPaise: rupees(500), typicalPaise: 150050, maxPaise: rupees(3000), claimTypes: ["reimbursement", "advance"] });
   });
+  it("a description that was filled in can be cleared through the route", async () => {
+    await signedInAs("sponsor");
+    const body = form({ description: "Textbooks and notes" });
+    const created = await approve((await (await call(body)).json()).id);
+    const res = await call({ op: "edit", categoryId: created.categoryId, description: "", reason: "not needed" });
+    expect(res.status).toBe(200);
+    await approve((await res.json()).id);
+    expect(await find(body.name as string)).toMatchObject({ description: "", version: 2 });
+  });
   it("both extra claim types, and the flags", async () => {
     await signedInAs("sponsor");
     const body = form({ allowAdvance: true, allowStaged: true, health: true });
