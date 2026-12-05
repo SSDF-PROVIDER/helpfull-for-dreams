@@ -43,10 +43,10 @@ import type { Scanner } from "./virus-scan";
 
 export class PaymentError extends DomainError {
   constructor(
-    code: "invalid" | "not_found" | "not_ready" | "payee_hold" | "amount_mismatch" | "duplicate_utr" | "already_paid" | "not_unconfirmed" | "same_person",
+    code: "invalid" | "not_found" | "not_ready" | "payee_hold" | "amount_mismatch" | "duplicate_utr" | "already_paid" | "not_unconfirmed" | "same_person" | "not_returnable" | "not_returned",
     message: string, extra: Record<string, unknown> = {},
   ) {
-    super(code, message, { invalid: 400, not_found: 404, not_ready: 409, payee_hold: 409, amount_mismatch: 400, duplicate_utr: 409, already_paid: 409, not_unconfirmed: 409, same_person: 403 }[code], extra);
+    super(code, message, { invalid: 400, not_found: 404, not_ready: 409, payee_hold: 409, amount_mismatch: 400, duplicate_utr: 409, already_paid: 409, not_unconfirmed: 409, same_person: 403, not_returnable: 409, not_returned: 409 }[code], extra);
   }
 }
 
@@ -99,7 +99,7 @@ export async function readyToPay(db: Db, viewer: string, now = new Date(), keys:
 }
 
 /** The verified payee, or the reason there is none. */
-async function payeeOrThrow(db: Db, studentPersonId: string, now: Date, keys: Keys) {
+export async function payeeOrThrow(db: Db, studentPersonId: string, now: Date, keys: Keys) {
   const payee = await payeeFor(db, studentPersonId, now, keys);
   if (!payee.ok) throw new PaymentError("payee_hold", HOLD_WORDS[payee.reason], { reason: payee.reason, until: payee.until ?? null });
   return payee;

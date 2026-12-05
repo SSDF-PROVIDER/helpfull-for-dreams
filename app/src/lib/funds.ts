@@ -156,7 +156,8 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
   // Every recorded payment passes through payments_unconfirmed, so money entering it is what was paid.
   const paid = Number((await db.query<{ total: string | null }>(
     `SELECT sum(e.amount_paise) AS total FROM ledger_entries e JOIN ledger_transactions t ON t.id = e.transaction_id
-      WHERE e.account = 'payments_unconfirmed' AND e.amount_paise > 0 AND t.reverses IS NULL AND t.created_at > $1`,
+      WHERE e.account = 'payments_unconfirmed' AND e.amount_paise > 0 AND t.reverses IS NULL AND t.created_at > $1
+        AND NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.reverses = t.id)`, // a payment the bank returned was not paid
     [new Date(now.getTime() - AVERAGE_WINDOW_DAYS * DAY_MS)],
   )).rows[0]!.total ?? 0);
   const twoWeeks = Math.round((paid * 14) / AVERAGE_WINDOW_DAYS);

@@ -38,14 +38,16 @@ export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> 
   bill_overdue: ["bill_submitted", "returned", "adjusted", "written_off"],
   bill_submitted: ["bill_verified", "bill_overdue"],
   bill_verified: ["settled", "returned", "adjusted", "written_off"],
-  awaiting_completion_proof: ["proof_submitted", "proof_overdue"],
+  awaiting_completion_proof: ["proof_submitted", "proof_overdue", "payment_returned"],
   proof_submitted: ["ready_to_pay", "awaiting_completion_proof", "proof_overdue"],
   proof_overdue: ["proof_submitted", "returned", "adjusted", "written_off"],
-  settled: [], returned: [], adjusted: [], written_off: [], cancelled: [], expired: [],
+  // A bank can send the money back days after a payment was confirmed (#65), so SETTLED can still become PAYMENT RETURNED.
+  settled: ["payment_returned"], returned: [], adjusted: [], written_off: [], cancelled: [], expired: [],
 };
 
 export const canMove = (from: ClaimStatus, to: ClaimStatus): boolean => TRANSITIONS[from]?.includes(to) ?? false;
-export const isClosed = (s: ClaimStatus): boolean => TRANSITIONS[s].length === 0;
+/** Nothing more is expected (only a bank returning a settled payment can reopen it). */
+export const isClosed = (s: ClaimStatus): boolean => TRANSITIONS[s].every((to) => to === "payment_returned");
 
 /** "Student can CANCEL any time before a payment is recorded." */
 export const CANCELLABLE: readonly ClaimStatus[] = CLAIM_STATUSES.filter((s) => canMove(s, "cancelled"));
