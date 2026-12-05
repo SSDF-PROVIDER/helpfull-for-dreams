@@ -259,12 +259,6 @@ export async function confirmPaymentFromStatement(db: Db, p: { paymentId: string
   await markConfirmed(db, await lockUnconfirmed(db, p.paymentId), { by: null, statementLineId: p.statementLineId }, now, keys);
 }
 
-/** The unconfirmed payment with this UTR (for the statement import), or null. */
-export async function findUnconfirmedByUtr(db: Db, utr: string): Promise<{ id: string; amountPaise: number; paidOn: string } | null> {
-  const r = (await db.query<PaymentRow>(`SELECT ${PCOLS} FROM payments WHERE utr = $1 AND status = 'unconfirmed'`, [normaliseUtr(utr)])).rows[0];
-  return r ? { id: r.id, amountPaise: Number(r.amount_paise), paidOn: r.paid_on } : null;
-}
-
 export interface PaymentItem {
   id: string; ref: string; claimId: string; trancheNo: 1 | 2; amountPaise: number; mode: TransferMode; utr: string; paidOn: string; fromAccount: string;
   status: "unconfirmed" | "confirmed" | "returned"; paidBy: string; recordedAt: Date; confirmedVia: string | null; confirmedAt: Date | null; canConfirm: boolean;

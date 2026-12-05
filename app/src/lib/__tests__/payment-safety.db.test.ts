@@ -1,24 +1,18 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { approveResume, currentPause, dailyLimit, pausePayments, requestResume } from "../payment-safety";
+import { currentPause, dailyLimit, pausePayments, requestResume } from "../payment-safety";
 import { openForPayment, readyToPay, recordPayment, reviewAccountHold } from "../payments";
 import type { RecordInput } from "../payments";
 import { currentRuleSet } from "../settings";
 import { approvePending } from "../staff-admin";
 import { DAY_MS, istDate } from "../time";
 import { hasDb, k, testPool } from "./helpers";
-import { readyClaim, scanner, utr } from "./payments-helper";
+import { readyClaim, resumeIfPaused as resumePayments, scanner, utr } from "./payments-helper";
 import { makeStaff } from "./students-helper";
 import { expectTruncateRefused } from "./truncate-helper";
 
 describe.skipIf(!hasDb)("pause switch and payment limits (#67)", () => {
   const db = testPool();
-  /** Leaves payments running for the test files after this one, whatever happened here. */
-  async function resumeIfPaused() {
-    if (!(await currentPause(db))) return;
-    const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const pending = (await db.query<{ id: string }>("SELECT id FROM two_person_actions WHERE kind = 'payments.resume' AND status = 'pending'")).rows[0];
-    await approveResume(db, { id: pending?.id ?? await requestResume(db, { sponsorPersonId: a, reason: "test clean-up" }, new Date(), k), approvedBy: b }, new Date(), k);
-  }
+  const resumeIfPaused = () => resumePayments(db); // leaves payments running for the test files after this one
   afterAll(async () => { await resumeIfPaused(); await db.end(); });
 
   // Each test pays on its own day in the future, so today's totals and counts are its own; each run picks its own

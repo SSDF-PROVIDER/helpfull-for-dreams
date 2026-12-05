@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { cancelDonation, confirmDonation, confirmDonationFromStatement, donationReceipt, findUnconfirmedByReference, listDonations, recordDonation, validateDonation } from "../donations";
+import { cancelDonation, confirmDonation, confirmDonationFromStatement, donationReceipt, listDonations, recordDonation, validateDonation } from "../donations";
 import type { RecordInput } from "../donations";
 import { poolSummary, sourceBalances, verifyLedger } from "../ledger";
 import { destroyPersonData } from "../personal-data";
@@ -79,10 +79,8 @@ describe.skipIf(!hasDb)("donations: record, confirm and receipt (#59)", () => {
     const [a] = await sponsors();
     const ref = utr();
     const { id } = await recordDonation(db, input(a, { bankReference: ref }), NOW, k);
-    const found = await findUnconfirmedByReference(db, ref.toLowerCase());
-    expect(found).toEqual({ id, amountPaise: 25_000_00, receivedOn: "2026-12-04" });
-    await withTransaction(db, (c) => confirmDonationFromStatement(c, { id, statementLineId: "line-1" }, NOW, k));
-    expect(await findUnconfirmedByReference(db, ref)).toBeNull();
+    await withTransaction(db, (c) => confirmDonationFromStatement(c, { id, statementLineId: `line-${ref}` }, NOW, k));
+    expect((await db.query("SELECT status, confirmed_via FROM donations WHERE id = $1", [id])).rows[0]).toEqual({ status: "confirmed", confirmed_via: "statement" });
     await expect(confirmDonation(db, { id, confirmedBy: (await sponsors())[1] }, NOW, k)).rejects.toMatchObject({ code: "not_unconfirmed" });
   });
 

@@ -200,15 +200,6 @@ export async function listDonations(db: Db, viewer: string, opts: { status?: Don
   return out;
 }
 
-/** Unconfirmed donations that could match a credit line on the bank statement (#64). */
-export async function findUnconfirmedByReference(db: Db, bankReference: string): Promise<{ id: string; amountPaise: number; receivedOn: string } | null> {
-  const r = (await db.query<{ id: string; amount_paise: string; received_on: string }>(
-    "SELECT id, amount_paise, to_char(received_on, 'YYYY-MM-DD') AS received_on FROM donations WHERE bank_reference = $1 AND status = 'unconfirmed'",
-    [normaliseBankReference(bankReference)],
-  )).rows[0];
-  return r ? { id: r.id, amountPaise: Number(r.amount_paise), receivedOn: r.received_on } : null;
-}
-
 export interface Issuer { name: string; address?: string; pan?: string; registration80G?: string }
 
 const MODE_NAMES: Record<TransferMode, string> = { neft: "NEFT", rtgs: "RTGS", imps: "IMPS", upi: "UPI", cheque: "Cheque" };

@@ -13,4 +13,6 @@ export const ADVISORY_LOCKS = {
   fundsQueue: 72_024_004,
   /** Starting and recording payments: one at a time, so two sponsors cannot both pass the daily limit. */
   payments: 72_024_005,
+  /** Statement imports, matching and corrections: one at a time, so a line is matched once and reconciled in order. */
+  statements: 72_024_006,
 } as const;

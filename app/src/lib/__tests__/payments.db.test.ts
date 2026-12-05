@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { getClaim } from "../claims";
 import { sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
-import { alertUnconfirmedPayments, confirmPayment, confirmPaymentFromStatement, findUnconfirmedByUtr, listPayments, openForPayment, readyToPay, recordPayment } from "../payments";
+import { alertUnconfirmedPayments, confirmPayment, confirmPaymentFromStatement, listPayments, openForPayment, readyToPay, recordPayment } from "../payments";
 import type { RecordInput } from "../payments";
 import { currentRuleSet } from "../settings";
 import { DAY_MS, istDate } from "../time";
@@ -61,7 +61,6 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
     await pay(one.claim.id, sponsor, one.due, { utr: u });
     await expect(pay(two.claim.id, sponsor, two.due, { utr: u })).rejects.toMatchObject({ code: "duplicate_utr" });
     expect(await status(two.claim.id)).toBe("ready_to_pay");
-    expect(await findUnconfirmedByUtr(db, u.toLowerCase())).toMatchObject({ amountPaise: one.due });
   });
 
   it("a second payment for the same claim part is rejected, by the server and by the database", async () => {
@@ -117,7 +116,7 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
     const pct = (await currentRuleSet(db)).values.course_first_part_pct;
     expect(due).toBe(Math.floor(rupees(10_000) * pct / 100));
     const { paymentId } = await pay(claim.id, await makeStaff(db, "sponsor"), due);
-    await withTransaction(db, (c) => confirmPaymentFromStatement(c, { paymentId, statementLineId: "line-7" }, new Date(), k));
+    await withTransaction(db, (c) => confirmPaymentFromStatement(c, { paymentId, statementLineId: `line-${paymentId}` }, new Date(), k));
     expect(await status(claim.id)).toBe("awaiting_completion_proof");
     expect((await db.query("SELECT confirmed_via, tranche_no FROM payments WHERE id = $1", [paymentId])).rows[0]).toEqual({ confirmed_via: "statement", tranche_no: 1 });
   });

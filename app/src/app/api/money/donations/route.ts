@@ -5,6 +5,7 @@ import { DONATION_STATUSES, listDonations, recordDonation } from "@/lib/donation
 import { TRANSFER_MODES } from "@/lib/money";
 import { json } from "@/lib/http";
 import { domainErrorResponse } from "@/lib/route-errors";
+import { settleStatements } from "@/lib/statements";
 
 const body = z.object({
   donor: z.object({ name: z.string(), pan: z.string().nullish(), email: z.string().nullish(), address: z.string().nullish() }),
@@ -20,12 +21,16 @@ export const GET = withPermission("money.record_pay_confirm", async (req, { prin
   return json({ donations: await listDonations(getPool(), principal.personId, { status: (status ?? undefined) as (typeof DONATION_STATUSES)[number] | undefined }) });
 });
 
-// A sponsor records a donation. It is unconfirmed, and not in the pool, until a different person confirms it.
+// A sponsor records a donation. It is unconfirmed, and not in the pool, until a different person confirms it, or a
+// bank statement line already imported matches it ("record this donation" on an unmatched credit): that is tried at once.
 export const POST = withPermission("money.record_pay_confirm", async (req, { principal }) => {
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
   try {
-    return json(await recordDonation(getPool(), { recordedBy: principal.personId, ...parsed.data }), 201);
+    const pool = getPool();
+    const recorded = await recordDonation(pool, { recordedBy: principal.personId, ...parsed.data });
+    await settleStatements(pool).catch((e) => console.error("statement re-match after a donation failed", e)); // the next import does it
+    return json(recorded, 201);
   } catch (e) {
     return domainErrorResponse(e);
   }
