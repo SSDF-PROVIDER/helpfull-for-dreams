@@ -26,6 +26,7 @@ export function environmentProblems(env: Env): string[] {
     if (env.MASTER_KEY === DEV_MASTER_KEY || env.INDEX_KEY === DEV_INDEX_KEY) {
       problems.push("APP_ENV=production must not use the development encryption keys");
     }
+    if (env.SCAN_PROVIDER !== "clamd") problems.push("APP_ENV=production must use SCAN_PROVIDER=clamd (real virus scanning)");
     if (!env.PUBLIC_BASE_URL.startsWith("https://")) {
       problems.push("APP_ENV=production requires an https PUBLIC_BASE_URL");
     }

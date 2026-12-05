@@ -1,15 +1,21 @@
+import { UPLOAD, detectMime } from "../file-check";
+import { infectedJpeg, jpeg } from "./files";
+import { FakeScanner } from "../virus-scan";
+import type { Scanner } from "../virus-scan";
+import { sha256Hex } from "../file-check";
+import { destroyPersonData } from "../personal-data";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { FALLBACK, FallbackError, detectMime, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, purgeExpiredProofs } from "../fallback";
+import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
 import type { FallbackInput } from "../fallback";
-import { getField } from "../personal-data";
+import { findPersonByLookup, getField } from "../personal-data";
 import { resolveSession } from "../sessions";
 import { studentLogin } from "../student-auth";
 import { rolesOf } from "../users";
 import { hasDb, k, testPool, uid } from "./helpers";
 import { Capture, PASSWORD, freshMobile, hours, ip, makeAdmin, makeStudent, mins } from "./students-helper";
 
-const JPEG = (extra = "card") => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`JFIF-FAKE-IMAGE-${extra}-${Math.random()}`)]);
+const JPEG = jpeg;
 
 describe("file type detection", () => {
   it("reads the real type from the first bytes", () => {
@@ -28,11 +34,11 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
   const input = (over: Partial<FallbackInput> = {}): FallbackInput => ({
     studentId: uid(), name: "New Admission", passingYear: 2029, mobile: freshMobile(), email: undefined, password: PASSWORD, proofType: "id_card", file: JPEG(), ...over,
   });
-  async function submitted(over: Partial<FallbackInput> = {}) {
+  async function submitted(over: Partial<FallbackInput> = {}, scanner: FakeScanner = new FakeScanner()) {
     const d = new Capture();
     const i = input(over);
     const now = new Date();
-    const r = await fallbackStart(db, i, { ip: ip() }, now, { delivery: d }, k);
+    const r = await fallbackStart(db, i, { ip: ip() }, now, { delivery: d, scanner }, k);
     if (r.status !== "otp_sent") throw new Error(`start: ${r.status}`);
     const v = await fallbackVerify(db, { applicationToken: r.applicationToken, code: d.code("sms") }, {}, now, k);
     if (!v.ok) throw new Error("verify failed");
@@ -134,7 +140,7 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
     const start = (over: Partial<FallbackInput>) => fallbackStart(db, input(over), { ip: ip() }, new Date(), { delivery: d }, k);
     await expect(start({ file: Buffer.from("MZ not an image") })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(start({ file: Buffer.alloc(0) })).rejects.toMatchObject({ code: "invalid_input" });
-    await expect(start({ file: Buffer.concat([JPEG(), Buffer.alloc(FALLBACK.maxBytes)]) })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(start({ file: Buffer.concat([JPEG(), Buffer.alloc(UPLOAD.maxBytes)]) })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(start({ proofType: "passport" })).rejects.toMatchObject({ code: "invalid_input" });
     await expect(start({ password: "short" })).rejects.toMatchObject({ code: "invalid_input" });
     expect(d.messages).toHaveLength(0);
@@ -163,5 +169,104 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
   it("a second application for the same new student ID is refused while one exists", async () => {
     const { i } = await submitted();
     expect(await fallbackStart(db, { ...i, file: JPEG() }, { ip: ip() }, new Date(), { delivery: new Capture() }, k)).toEqual({ status: "already_submitted" });
+  });
+
+  describe("virus check on the proof picture", () => {
+    const adminView = async (item: { id: string }) => fallbackImage(db, { applicationId: item.id, adminId: await makeAdmin(db) }, {}, k);
+
+    it("an infected picture is refused, and nothing about the application is kept", async () => {
+      const i = input({ file: infectedJpeg() });
+      const err = await fallbackStart(db, i, { ip: ip() }, new Date(), { delivery: new Capture(), scanner: new FakeScanner() }, k).catch((e) => e);
+      expect(err).toMatchObject({ code: "invalid_input" });
+      expect(err.details.join(" ")).toContain("virus");
+      expect(await findPersonByLookup(db, "student_id", i.studentId, k)).toBeNull();
+    });
+    it("a clean picture is marked clean and opens", async () => {
+      const { item } = await submitted();
+      expect(item.scanStatus).toBe("clean");
+      expect((await adminView(item)).mime).toBe("image/jpeg");
+    });
+    it("scanner down: the application is accepted but the picture shows as 'checking' and cannot be opened or approved", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { item, now } = await submitted({}, down);
+      expect(item.scanStatus).toBe("pending");
+      await expect(adminView(item)).rejects.toMatchObject({ code: "not_scanned", status: 409 });
+      await expect(fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "approve" }, {}, now, k)).rejects.toMatchObject({ code: "not_scanned" });
+      expect(await rescanPendingProofs(db, { scanner: down }, now, k)).toMatchObject({ clean: 0, infected: 0 }); // still down: nothing changes
+      expect((await fallbackQueue(db, k)).find((q) => q.id === item.id)!.scanStatus).toBe("pending");
+    });
+    it("once the scanner is back the picture passes, opens, and the sign-up can be approved", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { item, now } = await submitted({}, down);
+      await rescanPendingProofs(db, { scanner: new FakeScanner() }, now, k);
+      expect((await fallbackQueue(db, k)).find((q) => q.id === item.id)!.scanStatus).toBe("clean");
+      expect((await adminView(item)).bytes.length).toBeGreaterThan(0);
+      await expect(fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "approve" }, {}, now, k)).resolves.toBeUndefined();
+    });
+    it("a virus found later wipes the picture and rejects the application with a reason, and the student can send a clean copy", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { i, item, token, now } = await submitted({ file: infectedJpeg() }, down);
+      await rescanPendingProofs(db, { scanner: new FakeScanner() }, now, k);
+      const row = (await db.query<{ status: string; scan_status: string; image_enc: Buffer | null; reject_reason: string }>("SELECT status, scan_status, image_enc, reject_reason FROM fallback_applications WHERE id = $1", [item.id])).rows[0]!;
+      expect(row).toMatchObject({ status: "rejected", scan_status: "infected", image_enc: null });
+      expect(row.reject_reason).toContain("virus");
+      expect((await fallbackQueue(db, k)).some((q) => q.id === item.id)).toBe(false);
+      const again = await fallbackResubmit(db, { ...i, applicationToken: token, file: jpeg("clean copy") }, {}, new Date(now.getTime() + 60_000), { delivery: new Capture(), scanner: new FakeScanner() }, k);
+      expect(again.status).toBe("pending_review");
+    });
+    it("a proof found infected BEFORE the mobile code was entered cannot be resubmitted without a code", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const d = new Capture();
+      const i = input({ file: infectedJpeg() });
+      const now = new Date();
+      const start = await fallbackStart(db, i, { ip: ip() }, now, { delivery: d, scanner: down }, k);
+      if (start.status !== "otp_sent") throw new Error("start");
+      await rescanPendingProofs(db, { scanner: new FakeScanner() }, now, k); // virus found; the code was never entered
+      const again = await fallbackResubmit(db, { ...i, applicationToken: start.applicationToken, file: jpeg("clean copy") }, {}, mins(now, 2), { delivery: d, scanner: new FakeScanner() }, k);
+      expect(again.status).toBe("otp_sent"); // a code is required: the number was never confirmed
+      expect((await fallbackQueue(db, k)).some((q) => q.entered.studentId === i.studentId)).toBe(false); // and nothing reaches the admin yet
+    });
+    it("a rescan changes only the picture it scanned: a new picture sent in the meantime is left alone", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { i, item, token, now } = await submitted({}, down);
+      const racing: Scanner = {
+        scan: async () => {
+          await fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "reject", reason: "blurry" }, {}, now, k);
+          await fallbackResubmit(db, { ...i, applicationToken: token, file: jpeg("second picture") }, {}, mins(now, 1), { delivery: new Capture(), scanner: down }, k);
+          return { status: "clean" };
+        },
+      };
+      await rescanPendingProofs(db, { scanner: racing }, mins(now, 2), k);
+      const row = (await db.query<{ scan_status: string; status: string }>("SELECT scan_status, status FROM fallback_applications WHERE id = $1", [item.id])).rows[0]!;
+      expect(row).toEqual({ scan_status: "pending", status: "pending_review" }); // the second picture was never scanned, so it is still waiting
+      await expect(fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "approve" }, {}, mins(now, 3), k)).rejects.toMatchObject({ code: "not_scanned" });
+    });
+    it("an infected sign-up proof is logged by its fingerprint, with the address it came from", async () => {
+      const bad = infectedJpeg(), address = ip();
+      await expect(fallbackStart(db, input({ file: bad }), { ip: address }, new Date(), { delivery: new Capture(), scanner: new FakeScanner() }, k)).rejects.toMatchObject({ code: "invalid_input" });
+      const rows = (await db.query<{ action: string; ip: string }>("SELECT action, ip FROM audit_events WHERE entity_id = $1", [sha256Hex(bad)])).rows;
+      expect(rows).toEqual([{ action: "fallback.refused_infected", ip: address }]);
+    });
+    it("a resubmission with an unknown token, or for an application that is not rejected, costs no virus scan", async () => {
+      const scanner = new FakeScanner();
+      const { i, token, now } = await submitted();
+      const before = scanner.scanned;
+      expect(await fallbackResubmit(db, { ...i, applicationToken: "no-such-token-" + uid(), file: jpeg() }, {}, now, { delivery: new Capture(), scanner }, k)).toEqual({ status: "unknown" });
+      expect(await fallbackResubmit(db, { ...i, applicationToken: token, file: jpeg() }, {}, now, { delivery: new Capture(), scanner }, k)).toEqual({ status: "not_rejected" });
+      expect(scanner.scanned).toBe(before);
+    });
+    it("a proof of an erased applicant does not block the rescan, and does not break or fill the admin queue", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { i, item } = await submitted({}, down);
+      await destroyPersonData(db, (await findPersonByLookup(db, "student_id", i.studentId, k))!);
+      expect(await rescanPendingProofs(db, { scanner: new FakeScanner() }, new Date(), k)).toMatchObject({ stillPending: 0, failed: 0 });
+      const queue = await fallbackQueue(db, k); // must not throw because one applicant was erased
+      expect(queue.some((q) => q.id === item.id)).toBe(false);
+    });
+    it("an infected resubmission is refused too", async () => {
+      const { i, item, token, now } = await submitted();
+      await fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "reject", reason: "blurry" }, {}, now, k);
+      await expect(fallbackResubmit(db, { ...i, applicationToken: token, file: infectedJpeg() }, {}, new Date(now.getTime() + 60_000), { delivery: new Capture(), scanner: new FakeScanner() }, k)).rejects.toMatchObject({ code: "invalid_input" });
+    });
   });
 });
