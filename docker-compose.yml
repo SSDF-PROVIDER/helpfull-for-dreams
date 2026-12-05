@@ -37,5 +37,11 @@ services:
       PUBLIC_BASE_URL: http://localhost:3000
       MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=   # development key only
       INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=    # development key only
+  # Real virus scanning, off by default (the image is large and the fake scanner is enough for development).
+  # Start it with: docker compose --profile scan up, then set SCAN_PROVIDER=clamd and CLAMD_HOST=clamav on app and worker.
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["scan"]
+    ports: ["3310:3310"]
 volumes:
   dbdata:

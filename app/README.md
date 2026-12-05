@@ -30,6 +30,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Scheduled jobs; notifications | `src/lib/jobs.ts`, `job-registry.ts`, `time.ts`, `notifications.ts`, `notification-templates.ts`, `delivery.ts`, `scripts/worker.ts`, migrations 0012 and 0013 | #27, #28 |
 | Student lifecycle: graduation, claim window, expiry | `src/lib/lifecycle.ts`, `src/app/api/admin/graduation/*`, `src/app/api/student/status`, migration 0014 | #31 |
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
+| File upload, virus scan and document versions | `src/lib/documents.ts`, `file-check.ts`, `virus-scan.ts`, `upload-limits.ts`, migration 0016 | #33 |
 | Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
 
 Rules for new code: wrap every API route in `withPermission(...)` (a test fails otherwise); call `appendAudit` inside the same transaction as the write it describes; never put personal values in logs or audit rows in clear (pass them as `changes` so they are encrypted).
@@ -81,6 +82,12 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Screens:** public: home, student sign-in, sign-up (and the proof upload with camera for students not on the list, with a status page), forgot password, staff sign-in, invite set-up with a QR code, the "Not you?" report page. Staff (menu depends on role): Waiting for you (approve or reject what needs a second person; a new sponsor's invite link is shown once), Audit log (owners and sponsors see all with an "is it intact?" check; admins see only their own actions), **Owner:** Team (add or deactivate sponsors and admins, each needing a second owner) and Global settings (academic year start, two owners), **Admin:** Students (find by ID, change ID/year/status with a reason; name changes need a second person; contact and bank details are never shown or editable), Graduation list, Roll list upload with preview, Sign-up proofs, Lost phone. Admins have no claims, money or reports. Student home shows status, claim window and messages.
 - **Every page checks who is signed in** (`requireStaff` / `requireStudent`; a test fails if one forgets) and sensitive actions ask for a fresh authenticator code in a dialog.
 - **Real-browser checks:** `e2e/` (see its README) opens every page at phone and desktop size with axe (including colour contrast) and tries the key flows and the offline behaviour.
+
+## File uploads and the virus scan (issue #33)
+- Every upload (claim documents, bills, completion proof, bank photos, sign-up proofs) goes through `file-check.ts` (the real type from the first bytes, JPEG/PNG/PDF only, up to 5 MB) and `virus-scan.ts`. An infected file is refused and nothing of it is kept; only its fingerprint is logged.
+- `uploadDocument()` stores each upload as a **new version** (SHA-256, uploader, time), encrypted under the owner's key; versions are never overwritten or deleted (the database refuses it). `readDocumentVersion()` opens one only after the scan passed, checks the fingerprint, and audits every opening; the caller says which roles may open that kind of document.
+- **Scanner down:** the file is accepted into quarantine (`pending`, shown as "checking"); nobody can open it, and a sign-up proof cannot be approved, until the `documents-rescan` job (every 5 minutes) scans it and it passes. A virus found later wipes the file.
+- `SCAN_PROVIDER=fake` (development, tests; flags the standard EICAR test string) or `clamd` (ClamAV on `CLAMD_HOST:CLAMD_PORT`). Production refuses `fake`. `docker compose --profile scan up` starts a ClamAV container.
 
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:

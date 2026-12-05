@@ -30,10 +30,14 @@ export default async function FallbackQueue() {
                     ? <Alert kind="warning" title={t("This ID is on the roll list")}><p>{t("The list says: {name}, passing year {year}.", { name: i.rollList.name ?? "?", year: i.rollList.passingYear ?? "?" })}</p></Alert>
                     : <Alert kind="info" title={t("This ID is not on the roll list")} />}
                 </div>
-                <div><h3>{t(PROOF[i.proofType] ?? i.proofType)}</h3><ProofImage id={i.id} /></div>
+                <div><h3>{t(PROOF[i.proofType] ?? i.proofType)}</h3>
+                  {i.scanStatus === "pending"
+                    ? <Alert kind="info" title={t("The file is being checked for viruses")}><p>{t("It can be opened, and the sign-up approved, once the check passes. This usually takes a few minutes. You can still reject it.")}</p></Alert>
+                    : <ProofImage id={i.id} />}
+                </div>
               </div>
               <div className="row" style={{ marginTop: "1rem" }}>
-                <ActionButton endpoint={`/api/admin/fallback/${i.id}/decision`} body={{ decision: "approve" }} label={t("Approve: they can sign in")} confirm={t("Approve this sign-up?")} successText={t("Approved.")} />
+                {i.scanStatus === "clean" ? <ActionButton endpoint={`/api/admin/fallback/${i.id}/decision`} body={{ decision: "approve" }} label={t("Approve: they can sign in")} confirm={t("Approve this sign-up?")} successText={t("Approved.")} /> : null}
                 <ActionButton endpoint={`/api/admin/fallback/${i.id}/decision`} body={{ decision: "reject" }} label={t("Reject")} variant="secondary" askReason reasonLabel={t("What should the student fix?")} successText={t("Rejected. They can fix it and send again.")} />
               </div>
             </Card>

@@ -1,0 +1,76 @@
+import { connect } from "node:net";
+import { FileError } from "./file-check";
+import { parseEnv } from "./env";
+
+/**
+ * Virus scanning (plan sections 11 and S5 #23). A file is scanned before it is kept. If the scanner cannot be
+ * reached the file is accepted into QUARANTINE: nobody can open it until a later scan passes.
+ */
+export type ScanResult = { status: "clean" } | { status: "infected"; signature: string } | { status: "unavailable"; reason: string };
+export interface Scanner { scan(bytes: Buffer): Promise<ScanResult> }
+
+/** ClamAV over its network port (clamd, INSTREAM). Any failure, timeout or odd answer counts as "unavailable", never as clean. */
+export class ClamdScanner implements Scanner {
+  constructor(private host: string, private port: number, private timeoutMs = 60_000, private chunk = 64 * 1024) {}
+  scan(bytes: Buffer): Promise<ScanResult> {
+    return new Promise((resolve) => {
+      let reply = "", done = false;
+      const finish = (r: ScanResult) => { if (!done) { done = true; socket.destroy(); resolve(r); } };
+      const socket = connect({ host: this.host, port: this.port });
+      socket.setTimeout(this.timeoutMs, () => finish({ status: "unavailable", reason: "timeout" }));
+      socket.on("error", (e) => finish({ status: "unavailable", reason: e.message }));
+      socket.on("close", () => finish({ status: "unavailable", reason: "connection closed" }));
+      socket.on("data", (d) => {
+        reply += d.toString("latin1");
+        if (!reply.includes("\0") && !reply.includes("\n")) return;
+        const text = reply.replace(/[\0\n]+$/, "").trim();
+        if (/^stream: OK$/.test(text)) return finish({ status: "clean" });
+        const found = /^stream: (.+) FOUND$/.exec(text);
+        if (found) return finish({ status: "infected", signature: found[1]! });
+        finish({ status: "unavailable", reason: text.slice(0, 120) });
+      });
+      socket.on("connect", () => {
+        socket.write("zINSTREAM\0");
+        for (let i = 0; i < bytes.length; i += this.chunk) {
+          const part = bytes.subarray(i, i + this.chunk);
+          const len = Buffer.alloc(4); len.writeUInt32BE(part.length);
+          socket.write(len); socket.write(part);
+        }
+        socket.write(Buffer.alloc(4)); // a zero-length chunk ends the stream
+      });
+    });
+  }
+}
+
+/** The standard anti-virus test string. Every real scanner flags it, and it is harmless. */
+export const EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+
+/** For development and tests: flags the EICAR test string, and can be switched to "down". */
+export class FakeScanner implements Scanner {
+  down = false;
+  scanned = 0;
+  async scan(bytes: Buffer): Promise<ScanResult> {
+    if (this.down) return { status: "unavailable", reason: "fake scanner is down" };
+    this.scanned++;
+    return bytes.includes(EICAR) ? { status: "infected", signature: "Eicar-Test-Signature" } : { status: "clean" };
+  }
+}
+
+let shared: Scanner | undefined;
+/** The scanner the environment asks for: ClamAV (CLAMD_HOST, CLAMD_PORT) or the fake one. */
+export function getScanner(): Scanner {
+  if (shared) return shared;
+  const env = parseEnv();
+  shared = env.SCAN_PROVIDER === "clamd" ? new ClamdScanner(env.CLAMD_HOST, env.CLAMD_PORT) : new FakeScanner();
+  return shared;
+}
+
+/**
+ * Decides what happens to a file about to be stored: "clean" (scan passed) or "pending" (scanner down, kept in
+ * quarantine and scanned again later). An infected file throws and must not be kept.
+ */
+export async function screenFile(scanner: Scanner, bytes: Buffer): Promise<"clean" | "pending"> {
+  const r = await scanner.scan(bytes);
+  if (r.status === "infected") throw new FileError("infected", "The file was blocked by the virus check. Please send a clean copy.");
+  return r.status === "clean" ? "clean" : "pending";
+}
