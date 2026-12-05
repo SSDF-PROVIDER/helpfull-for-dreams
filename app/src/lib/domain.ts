@@ -14,7 +14,7 @@ export type AdminStatus = (typeof ADMIN_STATUSES)[number];
 export const PROOF_TYPES = ["id_card", "marksheet", "fee_receipt", "bonafide"] as const;
 export type ProofType = (typeof PROOF_TYPES)[number];
 
-export type OtpPurpose = "signup" | "reset" | "contact";
+export type OtpPurpose = "signup" | "reset" | "contact" | "bank";
 
 /** What a stored document is for (plan section 14). Bank photos are the passbook or cancelled-cheque picture. */
 export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof"] as const;
