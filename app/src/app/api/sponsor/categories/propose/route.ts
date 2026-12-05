@@ -10,11 +10,12 @@ import { parseRupees } from "@/lib/money";
 
 // The form speaks rupees and tick boxes; the function speaks paise and a list of claim types.
 const money = z.number().optional();
+const text = z.string().max(1000).optional(); // the real length limits are checked, in words, by the category rules
 const body = z.object({
   op: z.enum(["create", "edit", "retire", "restore"]),
   categoryId: z.string().uuid().optional(),
   reason: z.string().max(500),
-  name: z.string().max(200).optional(), group: z.string().max(200).optional(), description: z.string().max(1000).optional(),
+  name: text, group: text, description: text,
   supportPeriod: z.enum(SUPPORT_PERIODS).optional(),
   min: money, typical: money, max: money,
   allowAdvance: z.boolean().optional(), allowStaged: z.boolean().optional(), health: z.boolean().optional(), emergency: z.boolean().optional(),
@@ -25,11 +26,14 @@ export const POST = withPermission("rules.manage", async (req, { principal }) =>
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
   const { op, categoryId, reason, min, typical, max, allowAdvance, allowStaged, ...rest } = parsed.data;
-  const paise = { minPaise: min, typicalPaise: typical, maxPaise: max };
-  const bad = Object.entries(paise).filter(([, v]) => v !== undefined && parseRupees(v) === null).map(([k]) => k.replace("Paise", ""));
-  if (bad.length > 0) return json({ error: "invalid", problems: [`${bad.join(", ")}: enter an amount in rupees, at most two decimals`] }, 400);
   const data: Partial<CategoryData> = { ...rest };
-  for (const [k, v] of Object.entries(paise)) if (v !== undefined) (data as Record<string, unknown>)[k] = parseRupees(v);
+  const bad: string[] = [];
+  for (const [field, key, rupees] of [["Min", "minPaise", min], ["Typical", "typicalPaise", typical], ["Max", "maxPaise", max]] as const) {
+    if (rupees === undefined) continue;
+    const paise = parseRupees(rupees);
+    if (paise === null) bad.push(field); else data[key] = paise;
+  }
+  if (bad.length > 0) return json({ error: "invalid", problems: [`${bad.join(", ")}: enter an amount in rupees, at most two decimals`] }, 400);
   if (allowAdvance !== undefined || allowStaged !== undefined) data.claimTypes = CLAIM_TYPES.filter((t) => t === "reimbursement" || (t === "advance" && allowAdvance) || (t === "staged" && allowStaged));
   try {
     return json({ id: await proposeCategoryChange(getPool(), { proposedBy: principal.personId, op, categoryId, reason, data }) });
