@@ -9,7 +9,7 @@ import { rupees } from "../money";
 import { DEFAULTS, ruleSetVersion } from "../settings";
 import { DAY_MS, istDate } from "../time";
 import { FakeScanner } from "../virus-scan";
-import { categoryWith, courseEnd } from "./claim-flow-helper";
+import { categoryWith, courseEnd, uniqueBill } from "./claim-flow-helper";
 import { approveCategoryChange, proposeCategoryChange } from "../categories";
 import { makeCategory } from "./claims-helper";
 import { infectedJpeg, jpeg, pdf, png } from "./files";
@@ -28,7 +28,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
     const view = await saveDraft(db, { studentPersonId: student, categoryId: await makeCategory(db, kind), claimType, ...over }, new Date(), k);
     return { student, id: view.claim.id, view };
   }
-  const reimbursement = (today = istDate(new Date())): DraftInput => ({ amountPaise: rupees(1500), purpose: "Textbooks for the semester", billNumber: "INV-1", vendor: "College Store", billDate: today });
+  const reimbursement = (today = istDate(new Date())): DraftInput => ({ amountPaise: rupees(1500), purpose: "Textbooks for the semester", billNumber: uniqueBill(), vendor: "College Store", billDate: today });
   const bill = (student: string, claimId: string, file = png(), scanner = new FakeScanner()) => attachDocument(db, { studentPersonId: student, claimId, file }, {}, new Date(), { scanner }, k);
   const save = (student: string, claimId: string, over: DraftInput) => saveDraft(db, { studentPersonId: student, claimId, ...over }, new Date(), k);
   const submit = (student: string, claimId: string, over: Partial<Parameters<typeof submitDraft>[1]> = {}, at = new Date()) => submitDraft(db, { claimId, studentPersonId: student, ...accept, ...over }, at, k);
@@ -43,14 +43,14 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
     it("starts a draft under the category's current version, and saves what was typed", async () => {
       const { view } = await start("normal", { ...reimbursement(), items: [{ description: "Physics", amountPaise: rupees(700) }, { description: "Maths", amountPaise: rupees(800) }] });
       expect(view.claim).toMatchObject({ status: "draft", claimType: "reimbursement", amountRequestedPaise: rupees(1500) });
-      expect(view.details).toMatchObject({ purpose: "Textbooks for the semester", billNumber: "INV-1", vendor: "College Store", declarationVersion: null, declarationAt: null });
+      expect(view.details).toMatchObject({ purpose: "Textbooks for the semester", billNumber: expect.stringMatching(/^INV-/), vendor: "College Store", declarationVersion: null, declarationAt: null });
       expect(view.details.items).toEqual([{ description: "Physics", amountPaise: rupees(700) }, { description: "Maths", amountPaise: rupees(800) }]);
       expect(view.claim.categoryVersionId).toBe(view.category.id);
     });
     it("saving again changes only what is sent and keeps the rest", async () => {
       const { student, id } = await start("normal", reimbursement());
       const v2 = await save(student, id, { purpose: "A different purpose" });
-      expect(v2.details).toMatchObject({ purpose: "A different purpose", billNumber: "INV-1", vendor: "College Store" });
+      expect(v2.details).toMatchObject({ purpose: "A different purpose", billNumber: expect.stringMatching(/^INV-/), vendor: "College Store" });
       expect(v2.claim.amountRequestedPaise).toBe(rupees(1500));
       const v3 = await save(student, id, { billDate: "" }); // an empty value clears a field
       expect(v3.details.billDate).toBeNull();
@@ -128,7 +128,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       expect(await missing()).toEqual(["the amount", "what the claim is for", "the bill number", "who sold it (the seller)", "the date on the bill", "a photo or PDF of the bill"]);
       await save(student, id, { amountPaise: rupees(900) });
       await save(student, id, { purpose: "Books" });
-      await save(student, id, { billNumber: "B-7", vendor: "Store" });
+      await save(student, id, { billNumber: uniqueBill(), vendor: "Store" });
       expect(await missing()).toEqual(["the date on the bill", "a photo or PDF of the bill"]);
       await save(student, id, { billDate: istDate(new Date()) });
       expect(await missing()).toEqual(["a photo or PDF of the bill"]);

@@ -13,6 +13,9 @@ fs.mkdirSync(OUT + "/shots", { recursive: true });
 const S = JSON.parse(fs.readFileSync(process.env.E2E_SESSION ?? "./e2e-out/session.json", "utf8"));
 const base = process.env.E2E_BASE ?? "http://127.0.0.1:3300";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"); // a tiny real picture to upload
+// Every upload needs its own bytes: the same file on a second claim is flagged as a duplicate.
+const uniquePng = () => Buffer.concat([PNG, Buffer.from(String(Math.random()))]);
+let firstBill = "", firstRef = ""; // the first claim made below, which a later flow reuses
 const results = { pass: 0, fail: 0, lines: [] };
 const ok = (cond, msg) => { cond ? results.pass++ : results.fail++; results.lines.push(`${cond ? "PASS" : "FAIL"}  ${msg}`); };
 
@@ -186,7 +189,7 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   await p.getByRole("heading", { name: "The details" }).waitFor({ timeout: 8000 });
   await p.getByLabel(/^What is this claim for/).fill("Textbooks for the semester");
   await p.getByLabel(/^Amount/).fill("1500.5"); // paise: the browser must accept it
-  await p.getByLabel(/^Bill number/).fill("INV-" + Date.now().toString(36));
+  await p.getByLabel(/^Bill number/).fill((firstBill = "INV-" + Date.now().toString(36)));
   await p.getByLabel(/^Who sold it/).fill("College Store");
   await p.getByLabel(/^Date on the bill/).fill(new Date().toISOString().slice(0, 10));
   await scan(p, "claim form step: details");
@@ -199,7 +202,7 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   ok(await p.getByRole("button", { name: "Submit the claim" }).isDisabled(), "claim form: submit is off while the bill is missing and the declaration is not accepted");
   ok(await text(p, "Your bill is missing.").first().isVisible(), "claim form: a missing bill is called out on the review step");
   await p.getByRole("button", { name: "Back" }).click();
-  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: PNG });
+  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: uniquePng() });
   await p.getByRole("button", { name: "Upload" }).click();
   await text(p, "Added").first().waitFor({ timeout: 8000 });
   ok(true, "claim form: the bill is uploaded and shown");
@@ -213,7 +216,37 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   await p.waitForURL(base + "/student", { timeout: 8000 });
   await p.getByText("Submitted", { exact: true }).first().waitFor({ timeout: 8000 });
   ok(true, "claim form: after submitting, My claims shows the claim as Submitted");
+  firstRef = ((await p.getByRole("link", { name: /^Open SSDF-/ }).first().textContent()) ?? "").replace("Open ", "").trim();
   await p.screenshot({ path: OUT + "/shots/flow-claim-submitted.png", fullPage: true });
+  await c.close();
+});
+
+await flow("a bill used on an earlier claim flags the new one, and the student is told only that it is being checked", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + `/student/claims/new?category=${S.fraudCategoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  await p.getByLabel("I have already paid").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/^What is this claim for/).fill("The same bill again");
+  await p.getByLabel(/^Amount/).fill("1500.5");
+  await p.getByLabel(/^Bill number/).fill(firstBill.toLowerCase().replace("-", " ")); // written differently: capitals and punctuation do not matter
+  await p.getByLabel(/^Who sold it/).fill("college store.");
+  await p.getByLabel(/^Date on the bill/).fill(new Date().toISOString().slice(0, 10));
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Your documents" }).waitFor({ timeout: 8000 });
+  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "other.png", mimeType: "image/png", buffer: uniquePng() }); // a different file: the match is on the bill details
+  await p.getByRole("button", { name: "Upload" }).click();
+  await text(p, "Added").first().waitFor({ timeout: 8000 });
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  const row = p.locator("li", { hasText: S.fraudCategoryName });
+  ok(await row.getByText("Being checked").isVisible(), "fraud: the repeated bill puts the claim under 'Being checked'");
+  await row.getByRole("link", { name: /^Open SSDF-/ }).click();
+  await p.getByRole("heading", { name: /^Claim SSDF-/ }).waitFor({ timeout: 8000 });
+  ok(firstRef.startsWith("SSDF-") && !(await p.content()).includes(firstRef), "fraud: the claim page says nothing about the earlier claim it matched");
+  await scan(p, "claim detail: a claim being checked");
   await c.close();
 });
 
@@ -326,7 +359,7 @@ await flow("the whole claim on a slow phone (3G, CPU four times slower) is done 
   await p.getByLabel(/^Date on the bill/).fill(new Date().toISOString().slice(0, 10));
   await p.getByRole("button", { name: "Next" }).click();
   await p.getByRole("heading", { name: "Your documents" }).waitFor();
-  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: PNG });
+  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: uniquePng() });
   await p.getByRole("button", { name: "Upload" }).click();
   await text(p, "Added").first().waitFor();
   await p.getByRole("button", { name: "Next" }).click();
