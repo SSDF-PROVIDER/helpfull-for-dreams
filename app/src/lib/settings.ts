@@ -48,6 +48,7 @@ export const SETTINGS = {
   info_requested_expiry_days: { kind: "int", default: 14, min: 1, max: 90, unit: "days", description: "Time a student has to answer a request for information" },
   partly_approved_reply_days: { kind: "int", default: 7, min: 1, max: 60, unit: "days", description: "Time to accept or cancel a part-approved claim" },
   appeal_window_days: { kind: "int", default: 7, min: 1, max: 60, unit: "days", description: "Time to appeal a rejection" },
+  queue_protect_days: { kind: "int", default: 14, min: 0, max: 60, unit: "days", description: "A claim waiting for funds this long is paid before anyone behind it (0 = strict order: nobody is ever passed over)" },
   waiting_for_funds_expiry_days: { kind: "int", default: 60, min: 1, max: 365, unit: "days", description: "A claim waiting for funds expires after" },
   unconfirmed_alert_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Alert when a payment is unconfirmed this long" },
   not_received_after_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "The student 'Not received' button appears after" },
