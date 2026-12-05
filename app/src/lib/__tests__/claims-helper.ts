@@ -26,8 +26,8 @@ export async function makeCategory(db: Pool, kind: CategoryKind = "normal"): Pro
 }
 
 /** A new student's draft claim. */
-export async function draftClaim(db: Pool, opts: { amountRupees?: number | null; kind?: CategoryKind; at?: Date } = {}): Promise<Claim & { student: string }> {
-  const s = await makeStudent(db);
+export async function draftClaim(db: Pool, opts: { amountRupees?: number | null; kind?: CategoryKind; at?: Date; student?: string } = {}): Promise<Claim & { student: string }> {
+  const s = opts.student ? { personId: opts.student } : await makeStudent(db);
   const kind = opts.kind ?? "normal";
   const c = await createDraft(db, {
     studentPersonId: s.personId, categoryId: await makeCategory(db, kind), claimType: kind === "course" ? "staged" : "reimbursement",
@@ -37,7 +37,7 @@ export async function draftClaim(db: Pool, opts: { amountRupees?: number | null;
 }
 
 /** A claim an approver has just approved (submitted, routed, approved), not yet funded. */
-export async function approvedClaim(db: Pool, opts: { amountRupees?: number; kind?: CategoryKind; at?: Date } = {}): Promise<Claim & { student: string }> {
+export async function approvedClaim(db: Pool, opts: { amountRupees?: number; kind?: CategoryKind; at?: Date; student?: string } = {}): Promise<Claim & { student: string }> {
   const at = opts.at ?? new Date();
   const c = await draftClaim(db, opts);
   await submitClaim(db, { claimId: c.id, studentPersonId: c.student }, at, k);

@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { CLAIM_STATUSES } from "../claim-status";
 import { ADMIN_STATUSES, CLAIM_TYPES, DOCUMENT_KINDS, FLAG_KINDS, LIFECYCLE_STATUSES, PROOF_TYPES, SCAN_STATUSES, STUDENT_FLAG_REASONS, STUDENT_STATUSES, SUPPORT_PERIODS } from "../domain";
+import { DONATION_STATUSES } from "../donations";
+import { TRANSFER_MODES } from "../money";
 import { hasDb, testPool } from "./helpers";
 
 const sorted = (a: readonly string[]) => [...a].sort();
@@ -31,6 +33,11 @@ describe.skipIf(!hasDb)("the lists in the code are the same as the lists in the 
   it("support periods", async () => expect(await allowed("category_versions", "support_period")).toEqual(sorted(SUPPORT_PERIODS)));
   it("claim types", async () => expect(await allowed("category_versions", "claim_types")).toEqual(sorted(CLAIM_TYPES)));
   it("claim statuses", async () => expect((await allowed("claims", "status")).filter((v) => !["reimbursement", "advance", "staged"].includes(v))).toEqual(sorted(CLAIM_STATUSES)));
+  it("donation statuses and modes", async () => {
+    expect((await allowed("donations", "status")).filter((v) => !["person", "statement"].includes(v))).toEqual(sorted(DONATION_STATUSES));
+    expect(await allowed("donations", "mode")).toEqual(sorted(TRANSFER_MODES));
+    expect(await allowed("payments", "mode")).toEqual(sorted(TRANSFER_MODES));
+  });
   it("the statuses an admin sets and the ones the dates set together cover every status", () => {
     expect(sorted([...new Set<string>([...ADMIN_STATUSES, ...LIFECYCLE_STATUSES])])).toEqual(sorted(STUDENT_STATUSES));
   });
