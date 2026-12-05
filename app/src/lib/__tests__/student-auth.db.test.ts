@@ -1,8 +1,8 @@
 import { RATE } from "../limits";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import type { Delivery, Message } from "../delivery";
 import { DeliveryNotConfigured } from "../delivery";
+import type { Delivery } from "../delivery";
 import { findPersonByLookup, getField } from "../personal-data";
 import { createPerson } from "../personal-data";
 import { confirmImport, previewImport } from "../roll-list";
@@ -10,22 +10,8 @@ import { resolveSession } from "../sessions";
 import { OTP, forgotReset, forgotStart, signupStart, signupVerify, studentLogin } from "../student-auth";
 import type { SignupInput } from "../student-auth";
 import { rolesOf } from "../users";
+import { Capture, ip } from "./students-helper";
 import { PASSWORD, hasDb, k, mins, testPool, uid } from "./helpers";
-
-let ipn = Math.floor(Math.random() * 60_000); // different on every run, so rate-limit counters from earlier runs cannot interfere
-const ip = () => `10.77.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
-
-class Capture implements Delivery {
-  messages: Message[] = [];
-  failSms = false;
-  failEmail = false;
-  async send(m: Message) {
-    if (m.channel === "sms" && this.failSms) throw new Error("sms down");
-    if (m.channel === "email" && this.failEmail) throw new Error("email down");
-    this.messages.push(m);
-  }
-  last(channel: "sms" | "email") { return this.messages.filter((m) => m.channel === channel).at(-1)?.body.slice(0, 6) ?? ""; }
-}
 
 describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
   const db = testPool();
@@ -52,7 +38,7 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const now = new Date();
     const r = await start(input, d, now);
     if (r.status !== "otp_sent") throw new Error("start failed");
-    const v = await signupVerify(db, { signupToken: r.signupToken, code: d.last("sms") }, {}, now, k);
+    const v = await signupVerify(db, { signupToken: r.signupToken, code: d.code("sms") }, {}, now, k);
     if (!v.ok) throw new Error("verify failed");
     return { id, input, d, now, personId: v.personId, token: v.token };
   }
@@ -63,9 +49,9 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const now = new Date();
     const r = await start(input, d, now);
     expect(r).toMatchObject({ status: "otp_sent", channels: ["sms", "email"] });
-    expect(d.last("sms")).toBe(d.last("email")); // one code, both channels
+    expect(d.code("sms")).toBe(d.code("email")); // one code, both channels
     if (r.status !== "otp_sent") return;
-    const v = await signupVerify(db, { signupToken: r.signupToken, code: d.last("sms") }, {}, now, k);
+    const v = await signupVerify(db, { signupToken: r.signupToken, code: d.code("sms") }, {}, now, k);
     expect(v.ok).toBe(true);
     if (!v.ok) return;
     expect(await rolesOf(db, v.personId)).toEqual(["student"]);
@@ -83,7 +69,7 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     expect(d.messages).toHaveLength(0);
     const ok = await start(input, d);
     if (ok.status !== "otp_sent") throw new Error("expected otp");
-    const v = await signupVerify(db, { signupToken: ok.signupToken, code: d.last("sms") }, {}, new Date(), k);
+    const v = await signupVerify(db, { signupToken: ok.signupToken, code: d.code("sms") }, {}, new Date(), k);
     if (!v.ok) throw new Error("verify");
     expect((await db.query("SELECT passing_year FROM students WHERE person_id = $1", [v.personId])).rows[0].passing_year).toBe(2027);
   });
@@ -131,7 +117,7 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const now = new Date();
     const r = await start(input, d, now);
     if (r.status !== "otp_sent") throw new Error("expected otp");
-    const code = d.last("sms");
+    const code = d.code("sms");
     expect((await signupVerify(db, { signupToken: r.signupToken, code }, {}, mins(now, 11), k)).ok).toBe(false); // expired
     for (let i = 0; i < OTP.maxAttempts; i++) expect((await signupVerify(db, { signupToken: r.signupToken, code: "000000" }, {}, now, k)).ok).toBe(false);
     expect((await signupVerify(db, { signupToken: r.signupToken, code }, {}, now, k)).ok).toBe(false); // right code, but already burned
@@ -142,11 +128,11 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const { input } = await onRollList();
     const now = new Date();
     const a = await start(input, d, now);
-    const first = d.last("sms");
+    const first = d.code("sms");
     const b = await start(input, d, mins(now, 1));
     if (a.status !== "otp_sent" || b.status !== "otp_sent") throw new Error("expected otp");
     expect((await signupVerify(db, { signupToken: a.signupToken, code: first }, {}, mins(now, 2), k)).ok).toBe(false); // old token and code
-    expect((await signupVerify(db, { signupToken: b.signupToken, code: d.last("sms") }, {}, mins(now, 2), k)).ok).toBe(true);
+    expect((await signupVerify(db, { signupToken: b.signupToken, code: d.code("sms") }, {}, mins(now, 2), k)).ok).toBe(true);
   });
 
   it("falls back to email when SMS is down, and says so when nothing can be sent", async () => {
@@ -206,7 +192,7 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const t = mins(now, 2);
     await forgotStart(db, { studentId: id }, { ip: ip() }, t, { delivery: d }, k);
     expect(d.messages.map((m) => m.channel).sort()).toEqual(["email", "sms"]);
-    const code = d.last("sms");
+    const code = d.code("sms");
     expect(await forgotReset(db, { studentId: id, code: "000000", newPassword: "a brand new passphrase" }, {}, t, k)).toBe(false);
     await expect(forgotReset(db, { studentId: id, code, newPassword: "short" }, {}, t, k)).rejects.toMatchObject({ code: "invalid_input" });
     expect(await forgotReset(db, { studentId: id, code, newPassword: "a brand new passphrase" }, {}, t, k)).toBe(true);
