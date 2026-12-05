@@ -181,6 +181,11 @@ describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
     await fund(c.id);
     const pct = (await currentRuleSet(db)).values.course_first_part_pct; // 60 by default
     expect(await reserved(c.id)).toBe(Math.floor(rupees(10_000) * pct / 100));
+    // The share the claim was submitted with decides it (the 40% option), not the rules in force now.
+    const forty = await approved(10_000, t(0), "course");
+    await db.query("UPDATE claims SET first_part_pct = 40, proof_due_at = now() + interval '90 days' WHERE id = $1", [forty.id]);
+    await fund(forty.id);
+    expect(await reserved(forty.id)).toBe(rupees(4_000));
   });
 
   it("only an approved claim can be funded", async () => {
