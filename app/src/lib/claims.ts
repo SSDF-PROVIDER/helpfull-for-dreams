@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { versionForNewClaim } from "./categories";
 import { CANCELLABLE, STATUS_LABELS, TIMERS, actorMayMove, canMove, isTimed } from "./claim-status";
-import type { ActorKind, ClaimStatus } from "./claim-status";
+import type { ClaimStatus } from "./claim-status";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
@@ -103,7 +103,7 @@ export async function transition(
   if (p.actor.kind === "student" && c.studentPersonId !== p.actor.personId) throw new ClaimError("not_found", "Unknown claim"); // never reveal another student's claim
   if (p.expectFrom && c.status !== p.expectFrom) throw new ClaimError("illegal_move", `This claim is now "${STATUS_LABELS[c.status]}"`);
   if (!canMove(c.status, p.to)) throw new ClaimError("illegal_move", `A claim cannot go from "${STATUS_LABELS[c.status]}" to "${STATUS_LABELS[p.to]}"`);
-  if (!actorMayMove(p.actor.kind as ActorKind, c.status, p.to)) throw new ClaimError("not_your_move", p.actor.kind === "student" ? "Only the fund can make this change" : "Only the student can make this change");
+  if (!actorMayMove(p.actor.kind, c.status, p.to)) throw new ClaimError("not_your_move", p.actor.kind === "student" ? "Only the fund can make this change" : "Only the student can make this change");
 
   let ruleVersion = c.ruleVersion;
   const sets: string[] = ["status = $2", "status_changed_at = $3"];
