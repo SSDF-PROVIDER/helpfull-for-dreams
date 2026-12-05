@@ -1,3 +1,4 @@
+// Checkboxes and radio buttons are small by nature; what a person taps is their label row (".check label"), so that is what is measured.
 // Real-browser checks: opens every page at phone and desktop size and runs the accessibility scan (axe, including colour
 // contrast), checks for sideways scrolling and small tap targets, then tries the key flows and the installable-app behaviour.
 // See e2e/README.md for how to run it.
@@ -11,6 +12,7 @@ const OUT = process.env.E2E_OUT ?? "./e2e-out";
 fs.mkdirSync(OUT + "/shots", { recursive: true });
 const S = JSON.parse(fs.readFileSync(process.env.E2E_SESSION ?? "./e2e-out/session.json", "utf8"));
 const base = process.env.E2E_BASE ?? "http://127.0.0.1:3300";
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"); // a tiny real picture to upload
 const results = { pass: 0, fail: 0, lines: [] };
 const ok = (cond, msg) => { cond ? results.pass++ : results.fail++; results.lines.push(`${cond ? "PASS" : "FAIL"}  ${msg}`); };
 
@@ -29,15 +31,21 @@ const PAGES = [
   ["student-fallback", "/student/signup/fallback", null], ["student-forgot", "/student/forgot", null], ["offline", "/offline", null], ["report", "/report/sometoken", null],
   ["staff-accept", "/staff/accept?token=abcdefghijklmnop", null],
   ["owner-home", "/staff", "ownerB"], ["owner-team", "/staff/owner/team", "ownerB"], ["owner-settings", "/staff/owner/settings", "ownerB"], ["owner-approvals", "/staff/approvals", "ownerB"], ["owner-audit", "/staff/audit", "ownerB"],
-  ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.studentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
+  ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.editStudentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
-  ["student-home", "/student", "student"],
+  ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"],
 ];
 
 // ---------- interaction tests ----------
 async function flow(name, fn) { try { await fn(); } catch (e) { ok(false, `${name}: ${String(e).split("\n")[0]}`); } }
 const newPage = async (cookie, viewport = { width: 390, height: 800 }) => { const c = await ctxFor(cookie, viewport); const p = await c.newPage(); return { c, p }; };
+/** The accessibility scan (axe, including colour contrast) on whatever the page shows right now. */
+const scan = async (p, label) => {
+  await p.addScriptTag({ content: axeSource });
+  const v = await p.evaluate(async () => (await window.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] } })).violations.map((x) => ({ id: x.id, n: x.nodes.length, sample: x.nodes[0]?.html.slice(0, 120) })));
+  ok(v.length === 0, `${label}: no accessibility violations${v.length ? " -> " + JSON.stringify(v) : ""}`);
+};
 const text = (p, t, o = {}) => p.getByText(t, { exact: false, ...o });
 
 await flow("staff sign in with an authenticator code", async () => {
@@ -162,6 +170,75 @@ await flow("a sponsor retires a category from its page", async () => {
   await c.close();
 });
 
+await flow("a student makes a claim: category, details with paise, a bill, the declaration, submit", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + "/student", { waitUntil: "networkidle" });
+  ok(await text(p, S.categoryName).first().isVisible(), "claim form: the home page lists the categories with how much can be claimed");
+  await p.getByRole("link", { name: `Claim for ${S.categoryName}` }).click();
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  await scan(p, "claim form step: kind of claim");
+  await p.getByRole("button", { name: "Next" }).click();
+  await text(p, "Choose the kind of claim.").first().waitFor({ timeout: 4000 });
+  ok(true, "claim form: going on without choosing says what to do");
+  await p.getByLabel("I have already paid").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "The details" }).waitFor({ timeout: 8000 });
+  await p.getByLabel(/^What is this claim for/).fill("Textbooks for the semester");
+  await p.getByLabel(/^Amount/).fill("1500.5"); // paise: the browser must accept it
+  await p.getByLabel(/^Bill number/).fill("INV-" + Date.now().toString(36));
+  await p.getByLabel(/^Who sold it/).fill("College Store");
+  await p.getByLabel(/^Date on the bill/).fill(new Date().toISOString().slice(0, 10));
+  await scan(p, "claim form step: details");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Your bill" }).waitFor({ timeout: 8000 });
+  await text(p, "Your draft is kept until").first().waitFor({ timeout: 4000 });
+  ok(true, "claim form: the draft is saved and says how long it is kept");
+  await scan(p, "claim form step: bill");
+  await p.getByRole("button", { name: "Next" }).click();
+  ok(await p.getByRole("button", { name: "Submit the claim" }).isDisabled(), "claim form: submit is off while the bill is missing and the declaration is not accepted");
+  ok(await text(p, "Your bill is missing.").first().isVisible(), "claim form: a missing bill is called out on the review step");
+  await p.getByRole("button", { name: "Back" }).click();
+  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: PNG });
+  await p.getByRole("button", { name: "Upload" }).click();
+  await text(p, "Added").first().waitFor({ timeout: 8000 });
+  ok(true, "claim form: the bill is uploaded and shown");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Check and send" }).waitFor({ timeout: 8000 });
+  ok(await text(p, "₹1,500.5").first().isVisible(), "claim form: the review shows the amount with paise");
+  ok(await p.getByRole("button", { name: "Submit the claim" }).isDisabled(), "claim form: submit stays off until the declaration is accepted");
+  await scan(p, "claim form step: review and declaration");
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  await p.getByText("Submitted", { exact: true }).first().waitFor({ timeout: 8000 });
+  ok(true, "claim form: after submitting, My claims shows the claim as Submitted");
+  await p.screenshot({ path: OUT + "/shots/flow-claim-submitted.png", fullPage: true });
+  await c.close();
+});
+
+await flow("a student leaves a draft and carries on later", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + `/student/claims/new?category=${S.categoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  await p.getByLabel(/I have not paid yet/).check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/^What is this claim for/).fill("Hostel fee for the next term");
+  await p.getByLabel(/^Amount/).fill("2000");
+  await p.getByRole("button", { name: "Add an item" }).click();
+  await p.getByLabel("Item 1").fill("Hostel fee"); await p.getByLabel(/^Price 1/).fill("1250.75");
+  ok(await p.getByLabel(/^Amount/).inputValue() === "1250.75", "claim form: with items, the amount becomes their total");
+  await p.getByRole("button", { name: "Save the draft and leave" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  const draft = p.getByRole("link", { name: /^Continue SSDF-/ }).first();
+  ok(await draft.isVisible(), "claim form: a draft shows in My claims with a Continue link");
+  await draft.click();
+  await p.getByRole("heading", { name: "The details" }).waitFor({ timeout: 8000 });
+  ok((await p.getByLabel(/^What is this claim for/).inputValue()) === "Hostel fee for the next term", "claim form: carrying on shows what was saved");
+  ok((await p.getByLabel("Item 1").inputValue()) === "Hostel fee", "claim form: the items are kept too");
+  await scan(p, "claim form: a continued draft");
+  await c.close();
+});
+
 await flow("student sees messages and marks one read", async () => {
   const { c, p } = await newPage("student");
   await p.goto(base + "/student", { waitUntil: "networkidle" });
@@ -175,7 +252,7 @@ await flow("student sees messages and marks one read", async () => {
 
 await flow("admin edits a student, and cannot touch contact details", async () => {
   const { c, p } = await newPage("admin");
-  await p.goto(base + `/staff/admin/students?studentId=${S.studentId}`, { waitUntil: "networkidle" });
+  await p.goto(base + `/staff/admin/students?studentId=${S.editStudentId}`, { waitUntil: "networkidle" });
   ok(await text(p, "You cannot see or change these").first().isVisible(), "students: contact and bank details are clearly off limits");
   await p.getByLabel("Status", { exact: true }).selectOption("suspended");
   await p.getByRole("button", { name: "Save the change" }).click();
@@ -227,7 +304,7 @@ for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["desk
     const axe = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] } })).violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, n: v.nodes.length, sample: v.nodes[0]?.html.slice(0, 140) })));
     const facts = await page.evaluate(() => {
       const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
-      const small = [...document.querySelectorAll("a[href], button, input:not([type=hidden]):not([type=checkbox]), select, textarea, summary")].filter(vis).filter((el) => { const r = el.getBoundingClientRect(); return r.height < 44 && !(el.tagName === "A" && el.closest("p, li") && getComputedStyle(el).display === "inline"); })
+      const small = [...document.querySelectorAll("a[href], button, input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea, summary, .check label")].filter(vis).filter((el) => { const r = el.getBoundingClientRect(); return r.height < 44 && !(el.tagName === "A" && el.closest("p, li") && getComputedStyle(el).display === "inline"); })
         .map((el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)} "${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
       return { overflow: document.documentElement.scrollWidth - window.innerWidth, h1: document.querySelectorAll("h1").length, title: document.title, lang: document.documentElement.lang, main: !!document.querySelector("main"), small };
     });
