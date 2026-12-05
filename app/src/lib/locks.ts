@@ -13,6 +13,8 @@ export const ADVISORY_LOCKS = {
   studentClaims: 72_024_004,
   /** Reservations and the waiting-for-funds queue: one decision at a time, so the queue order holds. */
   fundsQueue: 72_024_005,
+  /** Starting and recording payments: one at a time, so two sponsors cannot both pass the daily limit. */
+  payments: 72_024_006,
   /** One file or one bill at a time: two claims with the same file or the same bill details, submitted at once, take turns so the second one sees the first. (Paired with a number made from the file hash or bill key.) */
   fraudKeys: 72_024_010,
 } as const;
