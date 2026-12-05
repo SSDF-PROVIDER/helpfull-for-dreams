@@ -288,6 +288,18 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       await expect(db.query("DELETE FROM documents WHERE id = $1", [b.documentId])).rejects.toThrow(/never deleted/);
       expect(await listVersions(db, b.documentId)).toHaveLength(1);
     });
+    it("the whole record cannot be wiped in one statement either (TRUNCATE), tried inside a transaction that is rolled back", async () => {
+      const b = await bill();
+      const client = await db.connect();
+      try {
+        for (const statement of ["TRUNCATE document_versions", "TRUNCATE documents CASCADE"]) {
+          await client.query("BEGIN");
+          await expect(client.query(statement), statement).rejects.toThrow(/cannot be truncated/);
+          await client.query("ROLLBACK");
+        }
+      } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
+      expect(await listVersions(db, b.documentId)).toHaveLength(1);
+    });
     it("an infected version can never keep its bytes, whether it is inserted that way or marked that way later", async () => {
       const down = new FakeScanner(); down.down = true;
       const student = await createPerson(db, k);
