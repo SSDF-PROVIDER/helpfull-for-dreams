@@ -9,13 +9,17 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { uploadDocument } from "./documents";
 import { DomainError } from "./domain-error";
+import { inPaymentOrder } from "./funds";
 import { move, sourceBalances } from "./ledger";
+import { TRANSFER_MODES, rupeesText } from "./money";
+import type { TransferMode } from "./money";
 import { notify, notifyRole } from "./notifications";
 import { auditCtx } from "./request-context";
 import type { RequestCtx } from "./request-context";
+import { uniqueViolation } from "./pg-errors";
 import { nextReference } from "./references";
 import { currentRuleSet } from "./settings";
-import { DAY_MS, istDate } from "./time";
+import { DAY_MS, pastDateProblem } from "./time";
 import { withTransaction } from "./tx";
 import type { Scanner } from "./virus-scan";
 
@@ -33,8 +37,6 @@ import type { Scanner } from "./virus-scan";
  *   payments_unconfirmed → paid_to_students; a reimbursement is then settled and a course goes on to its proof.
  *   Payments unconfirmed for more than 3 days are reported to sponsors daily.
  */
-export const PAYMENT_MODES = ["neft", "rtgs", "imps", "upi", "cheque"] as const;
-export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
 export class PaymentError extends DomainError {
   constructor(
@@ -46,7 +48,6 @@ export class PaymentError extends DomainError {
 }
 
 export const normaliseUtr = (s: string) => s.replace(/\s+/g, "").toUpperCase();
-const rupees = (paise: number) => (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 const HOLD_WORDS: Record<Exclude<Payee, { ok: true }>["reason"], string> = {
   no_bank_details: "The student has not entered bank details",
   not_verified: "The student's bank details are not verified yet",
@@ -72,14 +73,11 @@ export interface ReadyItem {
 
 /** The ready-to-pay list: Emergency pinned to the top, then oldest approval. */
 export async function readyToPay(db: Db, viewer: string, now = new Date(), keys: Keys = getKeys()): Promise<ReadyItem[]> {
-  const { rows } = await db.query<{ id: string; emergency: boolean; opened_by: string | null; opened_at: Date | null }>(
-    `SELECT c.id, v.emergency, o.opened_by, o.opened_at,
-            (SELECT min(e.occurred_at) FROM claim_events e WHERE e.claim_id = c.id AND e.to_status IN ('approved', 'auto_approved')) AS approved_at
-       FROM claims c JOIN category_versions v ON v.id = c.category_version_id LEFT JOIN payment_openings o ON o.claim_id = c.id
-      WHERE c.status = 'ready_to_pay' ORDER BY v.emergency DESC, approved_at, c.ref`,
-  );
+  const opened = new Map((await db.query<{ claim_id: string; opened_by: string; opened_at: Date }>("SELECT claim_id, opened_by, opened_at FROM payment_openings")).rows.map((o) => [o.claim_id, o]));
   const out: ReadyItem[] = [];
-  for (const r of rows) {
+  for (const w of await inPaymentOrder(db, "ready_to_pay")) {
+    const o = opened.get(w.id);
+    const r = { id: w.id, emergency: w.emergency, opened_by: o?.opened_by ?? null, opened_at: o?.opened_at ?? null };
     const c = (await getClaim(db, r.id))!;
     const payee = await payeeFor(db, c.studentPersonId, now, keys);
     out.push({
@@ -107,23 +105,23 @@ export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPe
 }
 
 export interface RecordInput {
-  claimId: string; paidBy: string; utr: string; mode: PaymentMode; paidOn: string; amountPaise: number; fromAccount: string;
+  claimId: string; paidBy: string; utr: string; mode: TransferMode; paidOn: string; amountPaise: number; fromAccount: string;
   screenshot?: Buffer | null;
 }
 
 export function paymentProblems(p: Omit<RecordInput, "claimId" | "paidBy">, now = new Date()): string[] {
   const problems: string[] = [];
   if (!/^[A-Z0-9]{6,30}$/.test(normaliseUtr(p.utr ?? ""))) problems.push("UTR: 6 to 30 letters and digits, as shown by the bank");
-  if (!PAYMENT_MODES.includes(p.mode)) problems.push(`mode: one of ${PAYMENT_MODES.join(", ")}`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.paidOn ?? "") || Number.isNaN(Date.parse(`${p.paidOn}T00:00:00Z`))) problems.push("date paid: YYYY-MM-DD");
-  else if (p.paidOn > istDate(now)) problems.push("date paid: cannot be in the future");
+  if (!TRANSFER_MODES.includes(p.mode)) problems.push(`mode: one of ${TRANSFER_MODES.join(", ")}`);
+  const date = pastDateProblem("date paid", p.paidOn, now);
+  if (date) problems.push(date);
   if (!Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0) problems.push("amount: a positive amount in paise");
   const from = p.fromAccount?.trim() ?? "";
   if (from.length < 2 || from.length > 60) problems.push("from account: which trust account it was paid from");
   return problems;
 }
 
-const uniqueViolation = (e: unknown) => ((e as { code?: string }).code === "23505" ? (e as { constraint?: string }).constraint : undefined);
+const notReady = (status: string) => new PaymentError("not_ready", status === "paid_unconfirmed" || status === "paid" ? "This claim has already been paid" : "This claim is not ready to pay");
 
 /** Records a payment the sponsor has made. One locked step; see the module comment. */
 export async function recordPayment(
@@ -134,6 +132,7 @@ export async function recordPayment(
   const utr = normaliseUtr(p.utr);
   const before = await getClaim(pool, p.claimId);
   if (!before) throw new PaymentError("not_found", "Unknown claim");
+  if (before.status !== "ready_to_pay") throw notReady(before.status); // before the screenshot is stored, so a refused payment leaves no file
   // The screenshot is checked and scanned before the payment's transaction (it is encrypted under the student's key).
   const shot = p.screenshot
     ? await uploadDocument(pool, { ownerPersonId: before.studentPersonId, uploadedBy: p.paidBy, file: p.screenshot, kind: "payment_proof", subjectType: "claim", subjectId: before.id }, ctx, now, deps, keys)
@@ -141,11 +140,11 @@ export async function recordPayment(
 
   return withTransaction(pool, async (db) => {
     const c = (await getClaim(db, p.claimId, { lock: true }))!; // two sponsors at once: the second waits here, then finds it paid
-    if (c.status !== "ready_to_pay") throw new PaymentError("not_ready", c.status === "paid_unconfirmed" || c.status === "paid" ? "This claim has already been paid" : "This claim is not ready to pay");
+    if (c.status !== "ready_to_pay") throw notReady(c.status);
     const payee = await payeeFor(db, c.studentPersonId, now, keys);
     if (!payee.ok) throw new PaymentError("payee_hold", HOLD_WORDS[payee.reason], { reason: payee.reason, until: payee.until ?? null });
     const due = await reservedFor(db, c.id);
-    if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupees(due)}`, { duePaise: due });
+    if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupeesText(due)}`, { duePaise: due });
     const tranche = await trancheFor(db, c);
     const ref = await nextReference(db, "payment", now);
     let paymentId: string;
@@ -165,14 +164,14 @@ export async function recordPayment(
     await db.query("DELETE FROM payment_openings WHERE claim_id = $1", [c.id]);
     await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
     // Queued now, sent by the dispatcher only after this transaction commits.
-    await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupees(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
+    await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
     // Phase 5 (#71): an advance's bill clock starts here.
     return { paymentId, ref };
   });
 }
 
 interface PaymentRow {
-  id: string; ref: string; claim_id: string; tranche_no: 1 | 2; amount_paise: string; mode: PaymentMode; utr: string; paid_on: string;
+  id: string; ref: string; claim_id: string; tranche_no: 1 | 2; amount_paise: string; mode: TransferMode; utr: string; paid_on: string;
   from_account: string; status: "unconfirmed" | "confirmed" | "returned"; paid_by: string; recorded_at: Date; confirmed_via: string | null; confirmed_by: string | null; confirmed_at: Date | null;
 }
 const PCOLS = "id, ref, claim_id, tranche_no, amount_paise, mode, utr, to_char(paid_on, 'YYYY-MM-DD') AS paid_on, from_account, status, paid_by, recorded_at, confirmed_via, confirmed_by, confirmed_at";
@@ -221,7 +220,7 @@ export async function findUnconfirmedByUtr(db: Db, utr: string): Promise<{ id: s
 }
 
 export interface PaymentItem {
-  id: string; ref: string; claimId: string; trancheNo: 1 | 2; amountPaise: number; mode: PaymentMode; utr: string; paidOn: string; fromAccount: string;
+  id: string; ref: string; claimId: string; trancheNo: 1 | 2; amountPaise: number; mode: TransferMode; utr: string; paidOn: string; fromAccount: string;
   status: "unconfirmed" | "confirmed" | "returned"; paidBy: string; recordedAt: Date; confirmedVia: string | null; confirmedAt: Date | null; canConfirm: boolean;
 }
 

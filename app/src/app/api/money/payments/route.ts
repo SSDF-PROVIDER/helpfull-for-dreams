@@ -2,11 +2,12 @@ import { z } from "zod";
 import { withPermission } from "@/lib/authz";
 import { getPool } from "@/lib/db";
 import { json, requestCtx } from "@/lib/http";
-import { PAYMENT_MODES, listPayments, recordPayment } from "@/lib/payments";
+import { TRANSFER_MODES } from "@/lib/money";
+import { listPayments, recordPayment } from "@/lib/payments";
 import { domainErrorResponse } from "@/lib/route-errors";
 
 const fields = z.object({
-  claimId: z.string().uuid(), utr: z.string().max(40), mode: z.enum(PAYMENT_MODES), paidOn: z.string().max(10),
+  claimId: z.string().uuid(), utr: z.string().max(40), mode: z.enum(TRANSFER_MODES), paidOn: z.string().max(10),
   amountPaise: z.coerce.number().int(), fromAccount: z.string().max(60),
 });
 

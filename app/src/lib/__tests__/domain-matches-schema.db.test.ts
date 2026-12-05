@@ -27,6 +27,7 @@ describe.skipIf(!hasDb)("the lists in the code are the same as the lists in the 
   it("donation statuses and modes", async () => {
     expect((await allowed("donations", "status")).filter((v) => !["person", "statement"].includes(v))).toEqual(sorted(DONATION_STATUSES));
     expect(await allowed("donations", "mode")).toEqual(sorted(TRANSFER_MODES));
+    expect(await allowed("payments", "mode")).toEqual(sorted(TRANSFER_MODES));
   });
   it("the statuses an admin sets and the ones the dates set together cover every status", () => {
     expect(sorted([...new Set<string>([...ADMIN_STATUSES, ...LIFECYCLE_STATUSES])])).toEqual(sorted(STUDENT_STATUSES));

@@ -1,20 +1,20 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { checkBankDetails, submitBankDetails } from "../bank";
-import { approveCategoryChange, proposeCategoryChange } from "../categories";
-import { createDraft, getClaim, moveClaim, submitClaim } from "../claims";
+import { getClaim } from "../claims";
 import type { Actor } from "../claims";
 import { fundApprovedClaim } from "../funds";
-import { post, sourceBalances, verifyLedger } from "../ledger";
+import { sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
 import { alertUnconfirmedPayments, confirmPayment, confirmPaymentFromStatement, findUnconfirmedByUtr, listPayments, openForPayment, readyToPay, recordPayment } from "../payments";
 import type { RecordInput } from "../payments";
 import { currentRuleSet } from "../settings";
-import { DAY_MS } from "../time";
+import { DAY_MS, istDate } from "../time";
 import { withTransaction } from "../tx";
 import { FakeScanner } from "../virus-scan";
 import { jpeg } from "./files";
 import { hasDb, k, testPool } from "./helpers";
+import { approvedClaim } from "./claims-helper";
+import { addToPool } from "./money-helper";
 import { Capture, makeStaff, makeStudent } from "./students-helper";
 
 describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63)", () => {
@@ -23,16 +23,6 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
   const system: Actor = { kind: "system" };
   const scanner = new FakeScanner();
   const deps = () => ({ delivery: new Capture(), baseUrl: "https://ssdf.example", scanner });
-  const cats: Record<string, string> = {};
-  async function category(kind: "normal" | "emergency" | "course") {
-    if (cats[kind]) return cats[kind];
-    const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
-      name: `${kind} ${randomUUID().slice(0, 8)}`, group: "Test", description: "", supportPeriod: "per_incident", minPaise: rupees(100), typicalPaise: rupees(1000), maxPaise: rupees(100_000),
-      claimTypes: kind === "course" ? ["reimbursement", "staged"] : ["reimbursement"], health: false, emergency: kind === "emergency",
-    } }, new Date(), k);
-    return (cats[kind] = (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId);
-  }
   /** A student with verified bank details and a claim that is READY TO PAY (money set aside). */
   async function readyClaim(amountRupees = 1500, kind: "normal" | "emergency" | "course" = "normal", opts: { verify?: boolean } = {}) {
     const s = await makeStudent(db);
@@ -42,11 +32,8 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
       const v = (await db.query<{ id: string }>("SELECT id FROM bank_account_versions WHERE student_person_id = $1 AND status = 'pending_check'", [s.personId])).rows[0]!.id;
       await checkBankDetails(db, { versionId: v, sponsorPersonId: checker, nameMatches: true }, new Date(), k);
     }
-    await withTransaction(db, (c) => post(c, { kind: "test.fund", createdBy: null, lines: [{ account: "trust_bank", amountPaise: rupees(amountRupees) }, { account: "sponsor_funds", amountPaise: -rupees(amountRupees) }] }));
-    const claim = await createDraft(db, { studentPersonId: s.personId, categoryId: await category(kind), claimType: kind === "course" ? "staged" : "reimbursement", amountRequestedPaise: rupees(amountRupees) }, new Date(), k);
-    await submitClaim(db, { claimId: claim.id, studentPersonId: s.personId }, new Date(), k);
-    await moveClaim(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, new Date(), k);
-    await moveClaim(db, { claimId: claim.id, to: "approved", actor: { kind: "staff", personId: await makeStaff(db, "approver"), role: "approver" } }, new Date(), k);
+    await addToPool(db, rupees(amountRupees));
+    const claim = await approvedClaim(db, { amountRupees, kind, student: s.personId });
     // Anything left waiting by other test files would hold this claim in the queue; fund it directly.
     await db.query("UPDATE claims SET status = 'cancelled' WHERE status = 'waiting_for_funds'").catch(() => undefined);
     expect(await withTransaction(db, (c) => fundApprovedClaim(c, { claimId: claim.id, actor: system }, new Date(), k))).toBe("ready_to_pay");
@@ -56,7 +43,7 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
   let n = 0;
   const utr = () => `UTR${Date.now().toString(36).toUpperCase()}${n++}`;
   const pay = (claimId: string, paidBy: string, amountPaise: number, over: Partial<RecordInput> = {}) =>
-    recordPayment(db, { claimId, paidBy, utr: utr(), mode: "imps", paidOn: "2026-12-05", amountPaise, fromAccount: "Trust SB ...4321", ...over }, {}, new Date("2026-12-05T09:00:00Z"), { scanner }, k);
+    recordPayment(db, { claimId, paidBy, utr: utr(), mode: "imps", paidOn: istDate(new Date()), amountPaise, fromAccount: "Trust SB ...4321", ...over }, {}, new Date(), { scanner }, k); // the real clock: the payee became payable just now
   const status = async (id: string) => (await getClaim(db, id))!.status;
 
   it("the ready-to-pay list pins Emergency first and shows the verified payee; opening marks 'being paid by'", async () => {
@@ -105,7 +92,10 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
     const { claim, due } = await readyClaim(600);
     const sponsor = await makeStaff(db, "sponsor");
     const { paymentId } = await pay(claim.id, sponsor, due);
-    await expect(pay(claim.id, sponsor, due)).rejects.toMatchObject({ code: "not_ready", message: "This claim has already been paid" });
+    const docs = async () => (await db.query("SELECT 1 FROM documents WHERE subject_type = 'claim' AND subject_id = $1", [claim.id])).rows.length;
+    const before = await docs();
+    await expect(pay(claim.id, sponsor, due, { screenshot: jpeg("second screenshot") })).rejects.toMatchObject({ code: "not_ready", message: "This claim has already been paid" });
+    expect(await docs()).toBe(before); // refused before the screenshot is stored
     await expect(db.query(
       `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, amount_paise, mode, utr, paid_on, from_account, paid_by, recorded_at)
        SELECT 'PAY-X-' || gen_random_uuid(), claim_id, tranche_no, bank_account_version_id, amount_paise, mode, 'OTHER' || utr, paid_on, from_account, paid_by, now() FROM payments WHERE id = $1`, [paymentId],
