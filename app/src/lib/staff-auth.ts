@@ -1,0 +1,208 @@
+import type { Pool } from "pg";
+import type { Db } from "./db-types";
+import { AUTH } from "./auth-config";
+import { appendAudit } from "./audit";
+import { getKeys } from "./crypto";
+import type { Keys } from "./crypto";
+import { dummyHash, hashPassword, passwordProblems, verifyPassword } from "./password";
+import { createPerson, findPersonByLookup, getField, setField } from "./personal-data";
+import type { Role } from "./permissions";
+import { createSession, hashToken, markStepUp, newToken, revokeSession } from "./sessions";
+import { newTotpSecret, otpauthUri, verifyTotp } from "./totp";
+import { withTransaction } from "./tx";
+import { assignRole } from "./users";
+
+export class AuthError extends Error {
+  constructor(public code: "invalid_invite" | "weak_password" | "invalid_code" | "account_exists" | "bad_roles", message: string, public details: string[] = []) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export interface RequestCtx { ip?: string | null; device?: string | null; requestId?: string | null }
+
+const STAFF_ROLES: Role[] = ["approver", "sponsor", "admin", "owner"];
+const loginFail = { ok: false as const, error: "invalid" as const };
+export type LoginResult = typeof loginFail | { ok: true; token: string; personId: string; roles: Role[] };
+
+const auditCtx = (c: RequestCtx) => ({ ip: c.ip ?? null, device: c.device ?? null, requestId: c.requestId ?? null });
+
+/** Creates an invite. Roles are granted only when the person finishes setting up (password + authenticator). */
+export async function createStaffInvite(
+  pool: Pool,
+  p: { invitedBy: string | null; name: string; email: string; roles: Role[] },
+  ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<{ token: string; personId: string; expiresAt: Date }> {
+  if (p.roles.length === 0 || p.roles.some((r) => !STAFF_ROLES.includes(r))) {
+    throw new AuthError("bad_roles", "Invites are for staff roles only");
+  }
+  return withTransaction(pool, async (db) => {
+    let personId = await findPersonByLookup(db, "email", p.email, keys);
+    if (personId) {
+      const done = await db.query("SELECT 1 FROM staff_credentials WHERE person_id = $1 AND totp_enabled_at IS NOT NULL", [personId]);
+      if (done.rows.length > 0) throw new AuthError("account_exists", "This person already has an account");
+    } else {
+      personId = await createPerson(db, keys);
+      await setField(db, personId, "name", p.name, {}, keys);
+      await setField(db, personId, "email", p.email, { lookup: true }, keys);
+    }
+    const token = newToken();
+    const expiresAt = new Date(now.getTime() + AUTH.inviteTtlMs);
+    const inv = await db.query<{ id: string }>(
+      "INSERT INTO staff_invites (person_id, token_hash, roles, invited_by, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [personId, hashToken(token), p.roles, p.invitedBy, expiresAt, now],
+    );
+    await appendAudit(db, { actorPersonId: p.invitedBy, action: "staff.invite", entityType: "staff_invite", entityId: inv.rows[0]!.id, subjectPersonId: personId, reason: p.roles.join(","), ...auditCtx(ctx) }, keys);
+    return { token, personId, expiresAt };
+  });
+}
+
+async function liveInvite(db: Db, token: string, now: Date) {
+  const { rows } = await db.query<{ id: string; person_id: string; roles: Role[] }>(
+    "SELECT id, person_id, roles::text[] AS roles FROM staff_invites WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > $2 FOR UPDATE",
+    [hashToken(token), now],
+  );
+  if (!rows[0]) throw new AuthError("invalid_invite", "This invite is invalid or has expired");
+  return rows[0];
+}
+
+/** Step 1 of setup: choose a password. Returns the authenticator secret to enrol. */
+export async function acceptInvite(
+  pool: Pool, p: { token: string; password: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<{ secret: string; uri: string }> {
+  const problems = passwordProblems(p.password);
+  if (problems.length > 0) throw new AuthError("weak_password", "Password is not strong enough", problems);
+  const hash = await hashPassword(p.password);
+  return withTransaction(pool, async (db) => {
+    const inv = await liveInvite(db, p.token, now);
+    const secret = newTotpSecret();
+    await db.query(
+      `INSERT INTO staff_credentials (person_id, password_hash, updated_at) VALUES ($1, $2, $3)
+       ON CONFLICT (person_id) DO UPDATE SET password_hash = $2, totp_enabled_at = NULL, totp_last_step = NULL,
+         failed_attempts = 0, locked_until = NULL, updated_at = $3`,
+      [inv.person_id, hash, now],
+    );
+    await setField(db, inv.person_id, "totp_secret", secret, {}, keys);
+    const email = (await getField(db, inv.person_id, "email", keys)) ?? "staff";
+    await appendAudit(db, { actorPersonId: inv.person_id, action: "staff.password_set", entityType: "staff_invite", entityId: inv.id, ...auditCtx(ctx) }, keys);
+    return { secret, uri: otpauthUri(secret, email) };
+  });
+}
+
+/** Step 2 of setup: prove the authenticator works. Only now are the roles granted. */
+export async function confirmTotp(
+  pool: Pool, p: { token: string; code: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<{ personId: string; roles: Role[] }> {
+  let failed = false;
+  const out = await withTransaction(pool, async (db) => {
+    const inv = await liveInvite(db, p.token, now);
+    const secret = await getField(db, inv.person_id, "totp_secret", keys);
+    const cred = await db.query("SELECT 1 FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [inv.person_id]);
+    if (!secret || cred.rows.length === 0) throw new AuthError("invalid_invite", "Set a password first");
+    const r = verifyTotp(secret, p.code, now.getTime(), null);
+    if (!r.ok) {
+      await registerFailure(db, inv.person_id, now, ctx, keys);
+      failed = true;
+      return null;
+    }
+    await db.query("UPDATE staff_credentials SET totp_enabled_at = $2, totp_last_step = $3, updated_at = $2 WHERE person_id = $1", [inv.person_id, now, r.step]);
+    await db.query("UPDATE staff_invites SET accepted_at = $2 WHERE id = $1", [inv.id, now]);
+    for (const role of inv.roles) await assignRole(db, inv.person_id, role);
+    await appendAudit(db, { actorPersonId: inv.person_id, action: "staff.activated", entityType: "staff", entityId: inv.person_id, reason: inv.roles.join(","), ...auditCtx(ctx) }, keys);
+    return { personId: inv.person_id, roles: inv.roles };
+  });
+  if (failed || !out) throw new AuthError("invalid_code", "That code is not correct");
+  return out;
+}
+
+/** Counts a failed attempt against the account and locks it after too many. */
+async function registerFailure(db: Db, personId: string, now: Date, ctx: RequestCtx, keys: Keys) {
+  const { rows } = await db.query<{ failed_attempts: number }>(
+    "UPDATE staff_credentials SET failed_attempts = failed_attempts + 1 WHERE person_id = $1 RETURNING failed_attempts", [personId],
+  );
+  if ((rows[0]?.failed_attempts ?? 0) >= AUTH.lockAfterFailures) {
+    await db.query("UPDATE staff_credentials SET failed_attempts = 0, locked_until = $2 WHERE person_id = $1", [personId, new Date(now.getTime() + AUTH.lockMs)]);
+    await appendAudit(db, { actorPersonId: null, action: "staff.locked", entityType: "staff", entityId: personId, ...auditCtx(ctx) }, keys);
+  }
+}
+
+const recordAttempt = (db: Db, ip: string, ok: boolean, now: Date) =>
+  db.query("INSERT INTO auth_attempts (ip, at, ok) VALUES ($1, $2, $3)", [ip, now, ok]);
+
+/**
+ * Sign in with password AND authenticator code. Every failure returns the same
+ * answer, so the response never reveals whether an account exists or is locked.
+ */
+export async function login(
+  pool: Pool, p: { email: string; password: string; totp: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<LoginResult> {
+  const ip = ctx.ip ?? "unknown";
+  const since = new Date(now.getTime() - AUTH.ipWindowMs);
+  const recent = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM auth_attempts WHERE ip = $1 AND ok = false AND at > $2", [ip, since]);
+  if ((recent.rows[0]?.n ?? 0) >= AUTH.ipFailureLimit) return loginFail;
+
+  return withTransaction(pool, async (db): Promise<LoginResult> => {
+    const personId = await findPersonByLookup(db, "email", p.email, keys);
+    const cred = personId
+      ? (await db.query<{ password_hash: string; totp_enabled_at: Date | null; totp_last_step: string | null; locked_until: Date | null }>(
+          "SELECT password_hash, totp_enabled_at, totp_last_step, locked_until FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [personId])).rows[0]
+      : undefined;
+
+    const fail = async (reason: string): Promise<LoginResult> => {
+      await recordAttempt(db, ip, false, now);
+      await appendAudit(db, { actorPersonId: null, action: "staff.login_failed", entityType: "staff", entityId: personId ?? "unknown", reason, ...auditCtx(ctx) }, keys);
+      return loginFail;
+    };
+
+    if (!personId || !cred || !cred.totp_enabled_at) {
+      await verifyPassword(p.password, await dummyHash()); // same time as a real account
+      return fail("unknown_or_inactive");
+    }
+    if (cred.locked_until && cred.locked_until > now) return fail("locked");
+
+    const secret = await getField(db, personId, "totp_secret", keys);
+    const passOk = await verifyPassword(p.password, cred.password_hash);
+    const totp = secret ? verifyTotp(secret, p.totp, now.getTime(), cred.totp_last_step === null ? null : Number(cred.totp_last_step)) : ({ ok: false } as const);
+    const roles = await db.query<{ role: Role }>("SELECT role FROM users WHERE person_id = $1 AND status = 'active' ORDER BY role", [personId]);
+
+    if (!passOk || !totp.ok || roles.rows.length === 0) {
+      const res = await fail(!passOk ? "bad_password" : !totp.ok ? "bad_code" : "no_active_role");
+      await registerFailure(db, personId, now, ctx, keys);
+      return res;
+    }
+
+    await db.query("UPDATE staff_credentials SET failed_attempts = 0, locked_until = NULL, last_login_at = $2, totp_last_step = $3 WHERE person_id = $1", [personId, now, totp.step]);
+    const { token, sessionId } = await createSession(db, personId, ctx, now);
+    await markStepUp(db, sessionId, now); // signing in counts as a fresh check
+    await recordAttempt(db, ip, true, now);
+    await appendAudit(db, { actorPersonId: personId, actorRole: roles.rows.map((r) => r.role).join(","), action: "staff.login", entityType: "session", entityId: sessionId, ...auditCtx(ctx) }, keys);
+    return { ok: true, token, personId, roles: roles.rows.map((r) => r.role) };
+  });
+}
+
+/** A fresh authenticator code, required again before sensitive actions after 10 minutes. */
+export async function stepUp(
+  pool: Pool, p: { sessionId: string; personId: string; code: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<boolean> {
+  return withTransaction(pool, async (db) => {
+    const { rows } = await db.query<{ totp_last_step: string | null }>("SELECT totp_last_step FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [p.personId]);
+    const secret = await getField(db, p.personId, "totp_secret", keys);
+    const r = secret && rows[0] ? verifyTotp(secret, p.code, now.getTime(), rows[0].totp_last_step === null ? null : Number(rows[0].totp_last_step)) : ({ ok: false } as const);
+    if (!r.ok) {
+      await registerFailure(db, p.personId, now, ctx, keys);
+      await appendAudit(db, { actorPersonId: p.personId, action: "staff.step_up_failed", entityType: "session", entityId: p.sessionId, ...auditCtx(ctx) }, keys);
+      return false;
+    }
+    await db.query("UPDATE staff_credentials SET totp_last_step = $2, failed_attempts = 0 WHERE person_id = $1", [p.personId, r.step]);
+    await markStepUp(db, p.sessionId, now);
+    await appendAudit(db, { actorPersonId: p.personId, action: "staff.step_up", entityType: "session", entityId: p.sessionId, ...auditCtx(ctx) }, keys);
+    return true;
+  });
+}
+
+export async function logout(pool: Pool, sessionId: string, personId: string, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys()) {
+  await withTransaction(pool, async (db) => {
+    await revokeSession(db, sessionId, now);
+    await appendAudit(db, { actorPersonId: personId, action: "staff.logout", entityType: "session", entityId: sessionId, ...auditCtx(ctx) }, keys);
+  });
+}

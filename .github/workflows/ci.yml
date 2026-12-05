@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main, plan-v3, phase-1]
+  pull_request:
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: app }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: ssdf, POSTGRES_PASSWORD: ssdf, POSTGRES_DB: ssdf }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ssdf" --health-interval 3s --health-retries 20
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgres://ssdf:ssdf@localhost:5432/ssdf
+      SMS_PROVIDER: fake
+      PUBLIC_BASE_URL: http://localhost:3000
+      MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+      INDEX_KEY: AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run migrate
+      - run: npm test
+      - run: npm run build

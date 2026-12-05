@@ -1,0 +1,79 @@
+# SSDF app (plan v0)
+
+Next.js (App Router, TypeScript) on a normal Node server, with PostgreSQL. See `plan-v0/ssdf-plan-v0.md` section 15.
+
+## Run locally
+```bash
+docker compose up --build        # app on :3000, PostgreSQL on :5432 (podman compose works too)
+docker compose exec app node scripts/migrate.mjs
+curl localhost:3000/api/health   # {"status":"ok"}
+```
+Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm install && npm run migrate && npm run dev`.
+
+## Commands (in `app/`)
+| Command | What it does |
+|---|---|
+| `npm run typecheck` | TypeScript check |
+| `npm test` | Unit tests (Vitest) |
+| `npm run migrate` | Applies `db/migrations/*.sql` in order, once each, in a transaction |
+| `npm run build` | Production build (standalone server) |
+
+## Foundations built so far (Phase 1)
+| Area | Where | Issue |
+|---|---|---|
+| Encrypted personal-data store, one key per person, blind lookup | `src/lib/crypto.ts`, `src/lib/personal-data.ts`, migration 0002 | #17 |
+| Roles, permission matrix, route guard | `src/lib/permissions.ts`, `src/lib/authz.ts`, `src/lib/users.ts`, migration 0003 | #18 |
+| Write-once hash-chained audit log | `src/lib/audit.ts`, migration 0004 | #24 |
+| Roll-list import; student sign-up, sign-in, password reset | `src/lib/roll-list.ts`, `student-auth.ts`, `identity.ts`, `delivery.ts`, `src/app/api/admin/rolllist/*`, `src/app/api/auth/student/*`, migration 0006 | #21, #20 |
+| Fallback sign-up; contact change and lost-phone recovery | `src/lib/fallback.ts`, `contact.ts`, `otp.ts`, `src/app/api/admin/fallback/*`, `src/app/api/admin/recovery/*`, `src/app/api/account/contact/*`, migrations 0007 and 0008 | #93, #22 |
+| Two-person actions; reference numbers; versioned settings | `src/lib/two-person.ts`, `references.ts`, `settings.ts`, `src/app/api/settings/*`, migrations 0009 to 0011 | #23, #25, #26 |
+| Scheduled jobs; notifications | `src/lib/jobs.ts`, `job-registry.ts`, `time.ts`, `notifications.ts`, `notification-templates.ts`, `delivery.ts`, `scripts/worker.ts`, migrations 0012 and 0013 | #27, #28 |
+| Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
+
+Rules for new code: wrap every API route in `withPermission(...)` (a test fails otherwise); call `appendAudit` inside the same transaction as the write it describes; never put personal values in logs or audit rows in clear (pass them as `changes` so they are encrypted).
+
+Tests that touch the database need `APP_ENV=test` and a migrated database (`npm run migrate` first); they are skipped otherwise.
+
+## Staff sign-in (issue #19)
+- **Invite-only.** Setup: `invite/accept` (choose a password, get the authenticator secret) then `invite/confirm` (enter a code). Roles are granted only after the code is confirmed.
+- **Sign in needs password AND authenticator code.** Every failure gets the same answer. 5 failures lock the account for 15 minutes; 20 failures from one address in 15 minutes blocks that address. A code cannot be used twice.
+- **Sessions:** HttpOnly, SameSite=Lax, Secure in production; 30 minutes idle, 12 hours absolute.
+- **Step-up:** signing in counts as a fresh check; after 10 minutes sensitive routes answer 403 `step_up_required` until `POST /api/auth/step-up` with a new code. Use `withPermission(action, handler, { stepUp: true })`.
+- **First owner:** run once from a shell with the app's settings: `npm run bootstrap-owner -- "Full Name" email owner,sponsor`. It prints a one-time token (needs the dev tools, so run it from a checkout or the build stage, not the slim runtime image).
+- Not built yet: the sign-in screens and the owner's screen for inviting staff (#29), sending the invite by email, and student sign-in (#20).
+
+## Roll list and student sign-up (issues #21 and #20)
+- **Roll-list import (admin):** `POST /api/admin/rolllist/preview` with the CSV as the request body, then `POST /api/admin/rolllist/confirm {batchId, reason?}`. Columns: `student_id`, `name`, `passing_year` (required) and `dob` / `admission_number` (the second secret), `mobile`, `email` (optional). The preview applies nothing and lists every row that cannot be used; confirm creates or updates students and audits each change. A changed passing year needs a reason. The staged file is encrypted and removed after confirm; reports and audit rows never hold student details in clear.
+- **Student sign-up:** `signup/start` (student ID, name, passing year, second secret, mobile, optional email, password) checks the roll list, sends one code by SMS and email, then `signup/verify` makes the account ACTIVE immediately. Any wrong detail gives the same `not_matched` answer and sends nothing. Passing year is stored from the roll list. A student whose row has no second secret cannot sign up automatically.
+- **Student sign-in:** student ID + password, 5 failures lock for 15 minutes. **Forgot password:** `forgot/start` and `forgot/reset` with a code by SMS and email; a reset ends all sessions.
+- **Delivery:** development and staging write messages to the `fake_outbox` table. A real SMS (TRAI DLT) and email provider is not wired yet (issue #28), so production sign-up and password reset cannot send codes until it is.
+- Not built yet: the fallback upload for students who do not match (#93), lost or changed phone (#22), and the screens.
+
+## Fallback sign-up and contact changes (issues #93 and #22)
+- **Fallback sign-up (#93):** a student who does not match the roll list sends the details plus a JPEG, PNG or PDF proof (ID card, marksheet, fee receipt or bonafide) to `POST /api/auth/student/fallback/start` (multipart), confirms their mobile with a code (`.../verify`), and only then appears in the admin queue (`GET /api/admin/fallback`, which also shows what the roll list says for that ID). The admin opens the image (`.../[id]/image`, only while pending, every view audited) and approves or rejects with a reason (`.../[id]/decision`). Approve makes the account ACTIVE at once. A rejected student sees the reason at `.../status` and can resubmit (`.../resubmit`) up to 3 times; the fourth is refused with "contact the fund". Images are encrypted and deleted 90 days after the decision. Virus scanning is not built yet (Phase 2 upload issue).
+- **Contact changes (#22):** `POST /api/account/contact/change` then `.../verify` (a code to the NEW mobile or email) starts a 48 hour wait and alerts the OLD mobile and email with a report link; `POST /api/account/contact/report` ("Not you?") cancels it, signs the account out and forces a password reset. The database itself refuses any other edit or delete of a verified mobile or email (migration 0008), so no screen can change them.
+- **Lost phone:** `POST /api/auth/student/recovery/request` (always answers the same) puts the student in an admin queue (`GET /api/admin/recovery`, no contact details shown); the admin approves after checking identity in person (`.../[id]/decision` with `identityChecked: true`), which starts the 48 hour wait and alerts the old contacts. After 48 hours the new number is used, everyone is signed out, and the student sets a new password with "Forgot password".
+- **Due jobs:** The worker (below) applies changes and recoveries whose 48 hours are over and deletes old proof images; `npm run jobs:once` does the same once, for cron or a manual catch-up.
+
+## Two-person rule, reference numbers and versioned settings (issues #23, #25, #26)
+- **Two-person actions (`src/lib/two-person.ts`):** `requestAction` (one person asks) then `approveAndExecute` (a DIFFERENT person approves and the action runs in the same transaction, once). "Different" is the person id, so two roles or two accounts on one person count once, and the database also refuses an approval by the person who asked. Kinds are listed in `KINDS` (create sponsor/admin, approver create/limit/deactivate, rules change, daily limit, write-off, refund, reconciliation sign-off, resume payments); a test keeps them in step with the permission matrix. For "the confirmer is not the person who recorded it" use `assertDistinctPersons`. Requests expire after 7 days.
+- **Reference numbers (`src/lib/references.ts`):** `nextReference(db, kind)` inside the transaction that stores the record gives SSDF-2026-000123, PAY-, TOP-, RET-, WO-. One counter per kind and Indian calendar year; the database refuses any counter going down or being deleted.
+- **Versioned settings (`src/lib/settings.ts`):** every plan default (money in paise) is in a catalogue with limits. A sponsor proposes (`POST /api/settings/propose`), a different sponsor approves (`POST /api/settings/{id}/approve`), and that creates a new immutable version. A claim stores `stampRuleVersion(db)` when submitted and is always judged by `ruleSetVersion(db, thatVersion)`, so changing a cap never touches claims in flight.
+
+## Scheduled jobs and notifications (issues #27 and #28)
+- **Worker:** `npm run worker` (docker compose starts one beside the app) runs every job that is due, every 15 seconds, and sends queued notifications on each pass. `npm run jobs:once` runs what is due once and exits. Jobs are listed in `src/lib/job-registry.ts`; a job does "everything due as of now", so a second run changes nothing. One row per job and schedule slot is kept in `job_runs`: a slot never runs twice (even with several workers), missed slots after downtime run once (or one by one for jobs that need it) and the skipped ones stay visible, a failed run is retried up to 5 times, and a run stuck mid-way is taken again after 10 minutes. Schedules are on India time. Feature issues add their jobs to the registry.
+- **Time helpers (`src/lib/time.ts`):** deadlines and quiet hours use the Indian calendar: `deadlineAfterDays(from, 14)` ends at midnight India time, not 5:30 AM. Instants are stored as `timestamptz`.
+- **Notifications:** `notify(db, {personId, template, vars})` inside the transaction that does the work: it creates the in-app message and queues email then SMS, so nothing is sent for work that rolled back. SMS only for OTPs, payments, blocks, Emergency and account security. Reminders wait out quiet hours (9 PM to 8 AM). Contact details are looked up when sending and never stored with the message. Failed deliveries are retried (5, 10, 20, 40 minutes), then marked failed. Every message is defined in `src/lib/notification-templates.ts`; `npm run dlt-templates -- --md` prints the SMS list for TRAI DLT, and a test keeps `plan-v0/phase-0/sms-dlt-templates.md` identical to the code. Inbox routes: `GET /api/notifications`, `POST /api/notifications/{id}/read`. `recordConsent` / `latestConsent` keep what a person agreed to and which version.
+- **Providers:** email is real when `SMTP_URL` is set (any SMTP server; optional `EMAIL_FROM`). A real SMS provider needs the TRAI DLT registration and a vendor, so production cannot send SMS yet and one-time codes go by email; put the registered ids in `DLT_TEMPLATE_IDS` (JSON: template key to id). Development and staging use the fake provider.
+
+## Environment safety
+`APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
+- required settings are missing or invalid;
+- staging or development use real SMS, or production uses fake SMS, a localhost database or a non-https base URL;
+- production uses the development encryption keys (`MASTER_KEY` / `INDEX_KEY`; generate real ones with `openssl rand -base64 32`);
+- the database was created for a different `APP_ENV` (the migrate script tags the database on first run).
+
+Secrets belong in an encrypted env file on the server, never in git.
+
+## Conventions (from the plan)
+Money in whole paise (integers) · deadlines in Asia/Kolkata · every write creates an audit row · each feature adds its own migration.

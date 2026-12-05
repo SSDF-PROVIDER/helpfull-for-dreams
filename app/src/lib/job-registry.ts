@@ -1,0 +1,41 @@
+import { applyDueContactChanges, applyDueRecoveries } from "./contact";
+import { getDelivery } from "./delivery";
+import type { Delivery } from "./delivery";
+import { purgeExpiredProofs } from "./fallback";
+import { dailyAt, every } from "./jobs";
+import type { JobDef } from "./jobs";
+import { dispatchQueued } from "./notifications";
+import { expireStaleActions } from "./two-person";
+
+/**
+ * Every scheduled job the app runs. Each does "everything due as of now", so a second run changes nothing.
+ * Feature issues add their own jobs here (bill reminders, expiries, the June rollover, the bank statement alert).
+ * Times are India time.
+ */
+export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
+  const delivery = () => deps.delivery ?? getDelivery();
+  return [
+    { name: "notifications-dispatch", schedule: every(1), catchUp: "once", run: async ({ pool, now }) => ({ ...(await dispatchQueued(pool, now, { delivery: delivery() })) }) },
+    { name: "contact-changes-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueContactChanges(pool, now, { delivery: delivery() }) }) },
+    { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
+    { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
+    { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
+    {
+      name: "housekeeping", schedule: dailyAt("03:20"), catchUp: "once",
+      // Old rate-limit counters, finished one-time codes, ended sessions and test messages are removed.
+      run: async ({ pool, now }) => {
+        const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+        const del = async (sql: string, p: unknown[]) => (await pool.query(sql, p)).rowCount ?? 0;
+        return {
+          rateEvents: await del("DELETE FROM rate_events WHERE at < $1", [ago(2)]),
+          authAttempts: await del("DELETE FROM auth_attempts WHERE at < $1", [ago(7)]),
+          otpCodes: await del("DELETE FROM otp_codes WHERE created_at < $1", [ago(30)]),
+          sessions: await del("DELETE FROM sessions WHERE COALESCE(revoked_at, last_seen_at) < $1", [ago(30)]),
+          signups: await del("DELETE FROM student_signups WHERE expires_at < $1", [ago(30)]),
+          fakeOutbox: await del("DELETE FROM fake_outbox WHERE created_at < $1", [ago(7)]),
+          jobRuns: await del("DELETE FROM job_runs WHERE started_at < $1", [ago(180)]),
+        };
+      },
+    },
+  ];
+}
