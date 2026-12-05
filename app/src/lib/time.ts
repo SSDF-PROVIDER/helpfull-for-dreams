@@ -11,6 +11,13 @@ export const IST_OFFSET_MS = 330 * MINUTE_MS;
 /** The Indian calendar date, as yyyy-mm-dd. */
 export const istDate = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 
+/** A YYYY-MM-DD date a person typed for something that already happened (money received, a payment made). */
+export function pastDateProblem(label: string, value: string, now: Date): string | null {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(value ?? "") ? new Date(`${value}T00:00:00Z`) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) return `${label}: YYYY-MM-DD`;
+  return value > istDate(now) ? `${label}: cannot be in the future` : null;
+}
+
 /** Midnight at the start of the Indian calendar day containing d. */
 export function startOfIstDay(d: Date): Date {
   const shifted = new Date(d.getTime() + IST_OFFSET_MS);

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@/i18n";
 import { Alert, Badge, Button, CheckboxField, FileField, TextAreaField, TextField } from "@/components/ui";
 import type { ClaimType } from "@/lib/domain";
+import { formatRupees, rupees } from "@/lib/money";
 import { lastDayBefore } from "@/lib/time";
 import { useApi } from "./api";
 import { errorText } from "./messages";
@@ -26,7 +27,8 @@ export interface WizardDeclaration { version: string; paragraphs: readonly strin
 export interface WizardCourseTerms { firstPartPct: number; proofDays: number }
 
 type Step = "category" | "type" | "details" | "documents" | "review";
-const rupeesText = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+/** Amounts in the form are rupees. */
+const rupeesText = (n: number) => formatRupees(rupees(n));
 
 /**
  * The claim form: category, kind of claim, details, documents, then the declaration and submit. The draft is saved as the
