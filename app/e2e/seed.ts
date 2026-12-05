@@ -9,6 +9,7 @@ import { FakeDelivery } from "../src/lib/delivery";
 import { confirmImport, previewImport } from "../src/lib/roll-list";
 import { signupStart, signupVerify } from "../src/lib/student-auth";
 import { fallbackStart, fallbackVerify } from "../src/lib/fallback";
+import { FakeScanner } from "../src/lib/virus-scan";
 import { requestRecovery } from "../src/lib/contact";
 import { notify } from "../src/lib/notifications";
 import { approveCategoryChange, proposeCategoryChange } from "../src/lib/categories";
@@ -66,6 +67,13 @@ const fb = await fallbackStart(db, { studentId: `24CS0999${tag.slice(-2)}`, name
 if (fb.status !== "otp_sent") throw new Error("fallback " + fb.status);
 const fbCode = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [fbMobile])).rows[0].body.slice(0, 6);
 await fallbackVerify(db, { applicationToken: fb.applicationToken, code: fbCode });
+// a second proof that arrived while the virus scanner was down: it waits in quarantine and shows as "being checked"
+const down = new FakeScanner(); down.down = true;
+const qMobile = `9${((Date.now() + 7) % 1e9).toString().padStart(9, "4")}`;
+const quarantined = await fallbackStart(db, { studentId: `24CS0888${tag.slice(-2)}`, name: "Quarantine Kumar", passingYear: Y + 3, mobile: qMobile, password: "correct horse battery staple", proofType: "marksheet", file: PNG }, { ip: "10.1.1.4" }, new Date(), { delivery: fd, scanner: down });
+if (quarantined.status !== "otp_sent") throw new Error("fallback " + quarantined.status);
+const qCode = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [qMobile])).rows[0].body.slice(0, 6);
+await fallbackVerify(db, { applicationToken: quarantined.applicationToken, code: qCode });
 await requestRecovery(db, { studentId: sid, name: "Priya Sharma", newMobile: `9000000${tag.slice(-3).replace(/\D/g, "2").padStart(3, "2")}` }, { ip: "10.1.1.3" });
 
 // requests waiting: a new sponsor (for owner B), a deactivation, a name change
@@ -74,6 +82,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}` , quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();

@@ -36,6 +36,14 @@ const BY_CODE: Record<string, string> = {
   already_retired: tr("This category is already retired."),
   not_retired: tr("This category is not retired."),
   no_effect: tr("Nothing is different from what is in force."),
+  empty: tr("That file is empty."),
+  too_large: tr("That file is too large."),
+  bad_type: tr("The file must be a JPEG, PNG or PDF."),
+  infected: tr("This file was blocked by the virus check."),
+  not_scanned: tr("This file is still being checked. Please try again in a few minutes."),
+  corrupt: tr("This file does not match its fingerprint and cannot be shown."),
+  unknown_document: tr("We could not find that document."),
+  not_allowed: tr("You are not allowed to open that."),
   "Sign-in failed": tr("Sign-in failed. Check your email, password and code, then try again."),
 };
 

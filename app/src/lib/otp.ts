@@ -1,5 +1,6 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db-types";
+import type { Scanner } from "./virus-scan";
 import type { OtpPurpose } from "./domain";
 import { MINUTE_MS } from "./time";
 import type { Keys } from "./crypto";
@@ -22,7 +23,7 @@ export class StudentAuthError extends DomainError {
   }
 }
 export type Ctx = RequestCtx;
-export interface Deps { delivery: Delivery; baseUrl?: string }
+export interface Deps { delivery: Delivery; baseUrl?: string; scanner?: Scanner }
 export { auditCtx };
 
 const otpHash = (keys: Keys, purpose: string, personId: string, code: string) =>
@@ -33,7 +34,7 @@ const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEq
 export async function issueOtp(
   db: Db, deps: Deps, keys: Keys, personId: string, purpose: OtpPurpose, mobile: string | null, email: string | null, now: Date,
 ): Promise<{ sent: ("sms" | "email")[] }> {
-  const template: TemplateKey = purpose === "contact" ? "otp.contact_change" : "otp.verification";
+  const template: TemplateKey = purpose === "contact" || purpose === "bank" ? "otp.contact_change" : "otp.verification";
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.query("UPDATE otp_codes SET used_at = $3 WHERE person_id = $1 AND purpose = $2 AND used_at IS NULL", [personId, purpose, now]); // older codes stop working
   await db.query(

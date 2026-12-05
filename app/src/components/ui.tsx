@@ -1,3 +1,4 @@
+import { UPLOAD, UPLOAD_MAX_MB } from "@/lib/upload-limits";
 import type { ComponentProps, ReactNode } from "react";
 import { useId } from "react";
 import Link from "next/link";
@@ -79,9 +80,9 @@ export function CheckboxField({ label, name, hint, ...rest }: { label: string; n
 }
 
 /** Choose a file or, on a phone, take a photo with the camera (capture="environment" opens the rear camera). */
-export function FileField({ label, name, hint, error, required, camera = true, accept = "image/jpeg,image/png,application/pdf" }: { label: string; name: string; hint?: string; error?: string; required?: boolean; camera?: boolean; accept?: string }) {
+export function FileField({ label, name, hint, error, required, camera = true, accept = UPLOAD.mimeTypes.join(",") }: { label: string; name: string; hint?: string; error?: string; required?: boolean; camera?: boolean; accept?: string }) {
   const id = useId();
-  const shownHint = hint ?? t("A photo or a PDF, up to 5 MB.");
+  const shownHint = hint ?? t("A photo or a PDF, up to {mb} MB.", { mb: UPLOAD_MAX_MB });
   return (
     <FieldShell id={id} label={label} hint={shownHint} error={error} required={required}>
       <input id={id} name={name} type="file" accept={accept} capture={camera ? "environment" : undefined} required={required} className="input" aria-invalid={error ? true : undefined} aria-describedby={describedBy(id, shownHint, error)} />

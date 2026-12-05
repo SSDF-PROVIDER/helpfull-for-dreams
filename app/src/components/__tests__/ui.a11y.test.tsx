@@ -2,6 +2,7 @@
 import axe from "axe-core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UPLOAD, UPLOAD_MAX_MB } from "@/lib/upload-limits";
 import { Alert, Badge, Button, Card, CheckboxField, DataTable, EmptyState, FileField, LinkButton, PageHeader, SelectField, SkipLink, Spinner, Stat, TextAreaField, TextField } from "../ui";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/staff" }));
@@ -74,8 +75,12 @@ describe("the details that make them accessible", () => {
     render(<FileField label="Proof" name="f" />);
     const input = screen.getByLabelText(/Proof/);
     expect(input.getAttribute("capture")).toBe("environment");
-    expect(input.getAttribute("accept")).toBe("image/jpeg,image/png,application/pdf");
+    expect(input.getAttribute("accept")).toBe(UPLOAD.mimeTypes.join(",")); // exactly what the server accepts
     expect(input.getAttribute("type")).toBe("file");
+  });
+  it("the file field tells people the real size limit", () => {
+    render(<FileField label="Proof" name="f" />);
+    expect(screen.getByText(`A photo or a PDF, up to ${UPLOAD_MAX_MB} MB.`)).toBeTruthy();
   });
   it("tables have a caption and column headers; an empty table says so", () => {
     const { container } = render(<DataTable caption="Staff" rows={[{ a: 1 }]} rowKey={(r) => String(r.a)} columns={[{ header: "A", cell: (r) => r.a }]} />);

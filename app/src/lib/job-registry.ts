@@ -1,9 +1,11 @@
 import { runClaimTimers } from "./claims";
 import { alertIfPoolLow, processFundsQueue } from "./funds";
+import { closeFinishedBankChanges } from "./bank";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
-import { purgeExpiredProofs } from "./fallback";
+import { rescanPending } from "./documents";
+import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
 import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
@@ -21,6 +23,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
   return [
     { name: "notifications-dispatch", schedule: every(1), catchUp: "once", run: async ({ pool, now }) => ({ ...(await dispatchQueued(pool, now, { delivery: delivery() })) }) },
     { name: "contact-changes-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueContactChanges(pool, now, { delivery: delivery() }) }) },
+    { name: "bank-changes-close", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ closed: await closeFinishedBankChanges(pool, now) }) },
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
@@ -29,6 +32,11 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
     { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
     { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
+    // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
+    { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
+      const [documents, proofs] = [await rescanPending(pool, {}, now), await rescanPendingProofs(pool, {}, now)];
+      return { clean: documents.clean + proofs.clean, infected: documents.infected + proofs.infected, stillPending: documents.stillPending + proofs.stillPending };
+    } },
     { name: "proof-images-purge", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ deleted: await purgeExpiredProofs(pool, now) }) },
     { name: "two-person-expire", schedule: dailyAt("03:10"), catchUp: "once", run: async ({ pool, now }) => ({ expired: await expireStaleActions(pool, now) }) },
     {

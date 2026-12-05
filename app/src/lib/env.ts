@@ -10,6 +10,10 @@ const schema = z.object({
   DATABASE_URL: z.string().url(),
   SMS_PROVIDER: z.enum(["fake", "real"]),
   PUBLIC_BASE_URL: z.string().url(),
+  // Virus scanning: ClamAV over its network port, or a fake scanner for development and tests. Production refuses the fake one.
+  SCAN_PROVIDER: z.enum(["fake", "clamd"]).default("fake"),
+  CLAMD_HOST: z.string().min(1).default("127.0.0.1"),
+  CLAMD_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
   // Optional. SMTP_URL turns on real email; DLT_TEMPLATE_IDS maps template keys to registered DLT ids (JSON).
   SMTP_URL: z.string().url().optional(),
   EMAIL_FROM: z.string().max(200).optional(),
@@ -27,6 +31,8 @@ const schema = z.object({
 });
 
 export type Env = z.infer<typeof schema>;
+/** Every setting the app reads, so a test can check that each one is documented. */
+export const ENV_KEYS = Object.keys(schema.shape);
 
 export function parseEnv(source: Record<string, string | undefined> = process.env): Env {
   const result = schema.safeParse(source);
