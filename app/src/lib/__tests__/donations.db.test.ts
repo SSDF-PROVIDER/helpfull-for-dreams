@@ -6,6 +6,7 @@ import { poolSummary, sourceBalances, verifyLedger } from "../ledger";
 import { destroyPersonData } from "../personal-data";
 import { withTransaction } from "../tx";
 import { hasDb, k, testPool } from "./helpers";
+import { expectTruncateRefused } from "./truncate-helper";
 import { makeStaff } from "./students-helper";
 
 let n = 0;
@@ -55,7 +56,7 @@ describe.skipIf(!hasDb)("donations: record, confirm and receipt (#59)", () => {
     // What was received never changes, and a donation is never deleted, not even all at once.
     await expect(db.query("UPDATE donations SET amount_paise = amount_paise + 1 WHERE id = $1", [id])).rejects.toThrow(/cannot be changed/);
     await expect(db.query("DELETE FROM donations WHERE id = $1", [id])).rejects.toThrow(/never deleted/);
-    await expect(db.query("TRUNCATE donations CASCADE")).rejects.toThrow(/never deleted/);
+    await expectTruncateRefused(db, "donations");
   });
 
   it("the same bank reference twice is rejected, whatever the case or spaces", async () => {

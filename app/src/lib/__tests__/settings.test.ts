@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
 import { DEFAULTS, SETTINGS, SETTING_KEYS, SettingsError, approveRuleChange, currentRuleSet, proposeRuleChange, rejectRuleChange, ruleSetVersion, stampRuleVersion, validateChanges } from "../settings";
 import { hasDb, testKeys, testPool } from "./helpers";
+import { expectTruncateRefused } from "./truncate-helper";
 import { makeStaff } from "./students-helper";
 
 describe("settings catalogue", () => {
@@ -80,6 +81,8 @@ describe.skipIf(!hasDb)("versioned settings (#26)", () => {
     const v = (await currentRuleSet(db)).version;
     await expect(db.query("UPDATE rule_sets SET values = '{}' WHERE version = $1", [v])).rejects.toThrow(/immutable/);
     await expect(db.query("DELETE FROM rule_sets WHERE version = $1", [v])).rejects.toThrow(/immutable/);
+    // TRUNCATE skips row triggers, so it is refused on its own. Tried inside a transaction that is rolled back, so nothing is lost even if it were allowed.
+    await expectTruncateRefused(db, "rule_sets");
   });
 
   it("two approved changes in a row both take effect", async () => {
