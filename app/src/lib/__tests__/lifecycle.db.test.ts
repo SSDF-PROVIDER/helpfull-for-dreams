@@ -6,10 +6,9 @@ import { listInbox } from "../notifications";
 import { destroyPersonData, findPersonByLookup, getField } from "../personal-data";
 import { confirmImport, previewImport } from "../roll-list";
 import { studentLogin } from "../student-auth";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { hasDb, k, testPool } from "./helpers";
 import { Capture, ip, makeAdmin, makeStudent, PASSWORD } from "./students-helper";
 
-const k = testKeys;
 const DAY = 86_400_000;
 // Passing years far in the future (the import accepts up to 2200), a different set on each run, so the lists
 // and notices of earlier runs on the same database do not interfere. Yearly markers are cleared first.

@@ -1,24 +1,29 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { Db } from "./db-types";
+import type { OtpPurpose } from "./domain";
+import { MINUTE_MS } from "./time";
 import type { Keys } from "./crypto";
 import { DeliveryNotConfigured } from "./delivery";
+import { DomainError } from "./domain-error";
+import { auditCtx } from "./request-context";
+import type { RequestCtx } from "./request-context";
 import type { Delivery } from "./delivery";
 import { renderEmail, renderSms } from "./notification-templates";
 import type { TemplateKey } from "./notification-templates";
 
 /** One-time codes for student sign-up, password reset and contact changes. */
-export const OTP = { ttlMs: 10 * 60_000, maxAttempts: 5, sendsPerPersonPerHour: 5, startsPerIpPerHour: 30, loginPerIpPer15Min: 30 } as const;
-export type OtpPurpose = "signup" | "reset" | "contact";
+export const OTP = { ttlMs: 10 * MINUTE_MS, maxAttempts: 5 } as const;
+export type { OtpPurpose };
 
-export class StudentAuthError extends Error {
-  constructor(public code: "invalid_input" | "delivery_failed", message: string, public details: string[] = []) {
-    super(message);
-    this.name = "StudentAuthError";
+export class StudentAuthError extends DomainError {
+  declare code: "invalid_input" | "delivery_failed";
+  constructor(code: StudentAuthError["code"], message: string, public details: string[] = []) {
+    super(code, message, code === "delivery_failed" ? 503 : 400, { details });
   }
 }
-export interface Ctx { ip?: string | null; device?: string | null; requestId?: string | null }
+export type Ctx = RequestCtx;
 export interface Deps { delivery: Delivery; baseUrl?: string }
-export const auditCtx = (c: Ctx) => ({ ip: c.ip ?? null, device: c.device ?? null, requestId: c.requestId ?? null });
+export { auditCtx };
 
 const otpHash = (keys: Keys, purpose: string, personId: string, code: string) =>
   createHmac("sha256", keys.index).update(`otp:${purpose}:${personId}:${code}`).digest("hex");

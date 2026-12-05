@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { academicYearEnd, academicYearLabel, academicYearStart, desiredStatus } from "../lifecycle";
+import { z } from "./helpers";
 
-const z = (s: string) => new Date(s);
 
 describe("academic year (named by the year it ends)", () => {
   it("year correct across the June boundary, on the Indian calendar", () => {

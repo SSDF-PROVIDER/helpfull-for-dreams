@@ -6,10 +6,9 @@ import { resolveSession } from "../sessions";
 import { destroyPersonData } from "../personal-data";
 import { studentLogin } from "../student-auth";
 import { ADMIN_STATUSES, StudentAdminError, adminSummary, approveNameChange, editStudent, findStudent, proposeNameChange } from "../students-admin";
-import { hasDb, testKeys, testPool, uid } from "./helpers";
+import { hasDb, k, testPool, uid } from "./helpers";
 import { PASSWORD, ip, makeStaff, makeStudent, mins } from "./students-helper";
 
-const k = testKeys;
 const Y = 2101 + Math.floor(Math.random() * 20);
 
 describe.skipIf(!hasDb)("admin student screens (#30)", () => {

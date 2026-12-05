@@ -119,7 +119,7 @@ export function PageHeader({ title, subtitle }: { title: string; subtitle?: stri
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="card"><h3>{title}</h3>{children ? <div className="muted">{children}</div> : null}</div>;
+  return <div className="card"><p><strong>{title}</strong></p>{children ? <div className="muted">{children}</div> : null}</div>;
 }
 
 export interface Column<T> { header: string; cell: (row: T) => ReactNode }

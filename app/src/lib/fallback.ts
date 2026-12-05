@@ -1,3 +1,5 @@
+import { PROOF_TYPES } from "./domain";
+import type { ProofType } from "./domain";
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
@@ -5,14 +7,15 @@ import { appendAudit, logView } from "./audit";
 import { decryptBytes, encryptBytes, getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import { isEmail, normalizeEmail, normalizeMobile } from "./identity";
-import { OTP, StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
+import { StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
 import type { Ctx, Deps } from "./otp";
 import { getDelivery } from "./delivery";
 import { passwordProblems, hashPassword } from "./password";
 import { createPerson, dataKey, findPersonByLookup, getField, setField } from "./personal-data";
-import { allow } from "./rate-limit";
+import { allowRate, ipSubject } from "./rate-limit";
 import { hashToken, newToken } from "./sessions";
 import { activateStudent } from "./student-auth";
+import { DAY_MS } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -23,9 +26,9 @@ import { withTransaction } from "./tx";
  * Virus scanning and the shared file service arrive with the Phase 2 upload issue; until then the
  * file is checked by type and size only (scan_status stays "not_scanned").
  */
-export const FALLBACK = { maxBytes: 5 * 1024 * 1024, maxResubmissions: 3, imageKeepMs: 90 * 24 * 3_600_000, startsPerIpPerHour: 10 } as const;
-export const PROOF_TYPES = ["id_card", "marksheet", "fee_receipt", "bonafide"] as const;
-export type ProofType = (typeof PROOF_TYPES)[number];
+export const FALLBACK = { maxBytes: 5 * 1024 * 1024, maxResubmissions: 3, imageKeepMs: 90 * DAY_MS } as const;
+export { PROOF_TYPES };
+export type { ProofType };
 
 export class FallbackError extends Error {
   constructor(public code: "not_viewable" | "unknown_application" | "not_pending" | "reason_required", message: string) {
@@ -83,7 +86,7 @@ export async function fallbackStart(
   pool: Pool, i: FallbackInput, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<FallbackStart> {
   const v = validate(i);
-  if (!(await allow(pool, `fallback:ip:${ctx.ip ?? "unknown"}`, FALLBACK.startsPerIpPerHour, 3_600_000, now))) return { status: "rate_limited" };
+  if (!(await allowRate(pool, "fallbackStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
   const hash = await hashPassword(i.password);
   return withTransaction(pool, async (db): Promise<FallbackStart> => {
     let personId = await findPersonByLookup(db, "student_id", i.studentId, keys);
@@ -94,7 +97,7 @@ export async function fallbackStart(
       personId = await createPerson(db, keys);
       await setField(db, personId, "student_id", i.studentId, { lookup: true }, keys);
     }
-    if (!(await allow(db, `otp:person:${personId}`, OTP.sendsPerPersonPerHour, 3_600_000, now))) return { status: "rate_limited" };
+    if (!(await allowRate(db, "otpPerPerson", personId, now))) return { status: "rate_limited" };
     const { enc, sha } = await storeSubmission(db, keys, personId, i, v);
     const token = newToken();
     const app = await db.query<{ id: string }>(

@@ -40,6 +40,10 @@ describe("base components pass automatic WCAG checks", () => {
     const rows = [{ id: "1", name: "Priya" }, { id: "2", name: "Ravi" }];
     expect(await violations(page(<DataTable caption="Students" rows={rows} rowKey={(r) => r.id} columns={[{ header: "Name", cell: (r) => r.name }, { header: "ID", cell: (r) => r.id }]} />))).toEqual([]);
   });
+  it("an empty list keeps the heading order (no skipped level under the page title)", async () => {
+    const c = render(<main><PageHeader title="Students" /><DataTable caption="Students" rows={[]} rowKey={() => "x"} columns={[]} /><EmptyState title="Nothing yet" /></main>).container;
+    expect(await violations(c)).toEqual([]);
+  });
   it("the skip link", async () => {
     const c = render(<><SkipLink /><main id="main"><h1>Page</h1></main></>).container;
     expect(await violations(c)).toEqual([]);

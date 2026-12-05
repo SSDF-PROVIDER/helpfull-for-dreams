@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
 import { createPerson, getField } from "../personal-data";
@@ -8,11 +9,9 @@ import { acceptInvite, confirmTotp, login } from "../staff-auth";
 import { totpAtStep, STEP_MS } from "../totp";
 import { rolesOf } from "../users";
 import { assignRole } from "../users";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { PASSWORD, hasDb, k, testPool } from "./helpers";
 import { Capture, ip, makeStaff, makeStudent, mins } from "./students-helper";
 
-const k = testKeys;
-const PASSWORD = "correct horse battery staple";
 let n = 0;
 const email = () => `staff${Date.now()}${n++}@example.org`;
 const tokenOf = (link: string) => new URL(link).searchParams.get("token")!;
@@ -146,23 +145,24 @@ describe.skipIf(!hasDb)("owner functions (#29)", () => {
   it("the audit log: owners see everything, admins and approvers only their own actions, and no value is shown", async () => {
     const owner = await makeStaff(db, "owner"), admin = await makeStaff(db, "admin");
     const subject = await createPerson(db, k);
+    const [e1, e2] = [randomUUID(), randomUUID()]; // fresh ids, so rows left by earlier runs never match
     await db.query("BEGIN");
     const { appendAudit } = await import("../audit");
-    await appendAudit(db, { actorPersonId: owner, actorRole: "owner", action: "test.owner_action", entityType: "t", entityId: "e1", reason: "by owner" }, k);
-    await appendAudit(db, { actorPersonId: admin, actorRole: "admin", action: "test.admin_action", entityType: "t", entityId: "e2", subjectPersonId: subject, changes: { name: { before: "Secret Old", after: "Secret New" } }, reason: "by admin" }, k);
+    await appendAudit(db, { actorPersonId: owner, actorRole: "owner", action: "test.owner_action", entityType: "t", entityId: e1, reason: "by owner" }, k);
+    await appendAudit(db, { actorPersonId: admin, actorRole: "admin", action: "test.admin_action", entityType: "t", entityId: e2, subjectPersonId: subject, changes: { name: { before: "Secret Old", after: "Secret New" } }, reason: "by admin" }, k);
     await db.query("COMMIT");
 
     const asOwner = await listAudit(db, { personId: owner, roles: ["owner"] }, { action: "test.", limit: 200 }, k);
     expect(asOwner.scope).toBe("all");
     expect(asOwner.rows.map((r) => r.action)).toEqual(expect.arrayContaining(["test.owner_action", "test.admin_action"]));
     expect(JSON.stringify(asOwner.rows)).not.toContain("Secret");
-    expect(asOwner.rows.find((r) => r.action === "test.admin_action")).toMatchObject({ fieldNames: ["name"], entityId: "e2", actorRole: "admin" });
+    expect(asOwner.rows.find((r) => r.action === "test.admin_action")).toMatchObject({ fieldNames: ["name"], entityId: e2, actorRole: "admin" });
 
     const asAdmin = await listAudit(db, { personId: admin, roles: ["admin"] }, { limit: 200 }, k);
     expect(asAdmin.scope).toBe("own");
     expect(asAdmin.rows.every((r) => r.actor === admin)).toBe(true);
     expect(asAdmin.rows.map((r) => r.action)).toContain("test.admin_action");
-    expect((await listAudit(db, { personId: owner, roles: ["owner"] }, { entityId: "e1" }, k)).rows).toHaveLength(1);
+    expect((await listAudit(db, { personId: owner, roles: ["owner"] }, { entityId: e1 }, k)).rows).toHaveLength(1);
   });
 
   it("the audit log pages and checks that the chain is intact", async () => {

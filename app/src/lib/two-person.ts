@@ -4,6 +4,7 @@ import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Action, Role } from "./permissions";
+import { DAY_MS } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -39,7 +40,7 @@ export const KINDS = {
 export type Kind = keyof typeof KINDS;
 
 /** A request left unanswered for this long expires and must be asked again. */
-export const PENDING_TTL_MS = 7 * 24 * 3_600_000;
+export const PENDING_TTL_MS = 7 * DAY_MS;
 
 export class TwoPersonError extends Error {
   constructor(

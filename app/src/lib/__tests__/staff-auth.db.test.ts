@@ -6,11 +6,9 @@ import { resolveSession, stepUpValid } from "../sessions";
 import { AuthError, acceptInvite, confirmTotp, createStaffInvite, login, logout, stepUp } from "../staff-auth";
 import { STEP_MS, totpAtStep } from "../totp";
 import { rolesOf } from "../users";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { PASSWORD, hasDb, mins, testKeys, testPool } from "./helpers";
 
-const PASSWORD = "correct horse battery staple";
 const code = (secret: string, at: Date, off = 0) => totpAtStep(secret, Math.floor(at.getTime() / STEP_MS) + off);
-const minutes = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 
 describe.skipIf(!hasDb)("staff authentication (#19)", () => {
   const db = testPool();
@@ -27,7 +25,7 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     return { email, secret, personId: invite.personId, token: invite.token };
   }
   // a fresh time well after the setup code, so the single-use rule does not interfere
-  const later = (at: Date) => minutes(at, 5);
+  const later = (at: Date) => mins(at, 5);
 
   it("invite → password → authenticator → sign in → session with roles", async () => {
     const t0 = new Date();
@@ -111,9 +109,9 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     const t1 = later(t0);
     const r = await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, t1) }, { ip: "9.9.9.5" }, t1, k);
     if (!r.ok) throw new Error("login failed");
-    expect(await resolveSession(db, r.token, minutes(t1, 29))).not.toBeNull();
-    expect(await resolveSession(db, r.token, minutes(t1, 29 + 29))).not.toBeNull(); // extended by the use at +29
-    expect(await resolveSession(db, r.token, minutes(t1, 29 + 29 + 31))).toBeNull(); // idle for 31 minutes
+    expect(await resolveSession(db, r.token, mins(t1, 29))).not.toBeNull();
+    expect(await resolveSession(db, r.token, mins(t1, 29 + 29))).not.toBeNull(); // extended by the use at +29
+    expect(await resolveSession(db, r.token, mins(t1, 29 + 29 + 31))).toBeNull(); // idle for 31 minutes
   });
 
   it("sessions end at the absolute limit even when active", async () => {
@@ -124,7 +122,7 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     if (!r.ok) throw new Error("login failed");
     let t = t1;
     while (t.getTime() - t1.getTime() < AUTH.sessionMaxMs - 20 * 60_000) {
-      t = minutes(t, 20);
+      t = mins(t, 20);
       expect(await resolveSession(db, r.token, t)).not.toBeNull();
     }
     expect(await resolveSession(db, r.token, new Date(t1.getTime() + AUTH.sessionMaxMs + 1000))).toBeNull();
@@ -137,8 +135,8 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     const r = await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, t1) }, { ip: "9.9.9.7" }, t1, k);
     if (!r.ok) throw new Error("login failed");
     const at = async (when: Date) => (await resolveSession(db, r.token, when))!;
-    expect(stepUpValid((await at(minutes(t1, 5))).stepUpAt, minutes(t1, 5))).toBe(true);
-    const t2 = minutes(t1, 11);
+    expect(stepUpValid((await at(mins(t1, 5))).stepUpAt, mins(t1, 5))).toBe(true);
+    const t2 = mins(t1, 11);
     const stale = await at(t2);
     expect(stepUpValid(stale.stepUpAt, t2)).toBe(false);
     // a wrong code does not renew it
@@ -168,7 +166,7 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     if (!r.ok) throw new Error("login failed");
     await db.query("UPDATE users SET status = 'deactivated' WHERE person_id = $1", [s.personId]);
     expect(await resolveSession(db, r.token, t1)).toBeNull();
-    const t2 = minutes(t1, 1);
+    const t2 = mins(t1, 1);
     expect((await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, t2) }, { ip: "9.9.9.10" }, t2, k)).ok).toBe(false);
   });
 
@@ -207,7 +205,7 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     const s = await newStaff(["approver"], t0);
     const t1 = later(t0);
     await login(db, { email: s.email, password: "wrong password here", totp: "000000" }, { ip: "9.9.7.1" }, t1, k);
-    await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, minutes(t1, 1)) }, { ip: "9.9.7.1" }, minutes(t1, 1), k);
+    await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, mins(t1, 1)) }, { ip: "9.9.7.1" }, mins(t1, 1), k);
     const actions = (await db.query<{ action: string }>("SELECT action FROM audit_events WHERE entity_id = $1::text OR subject_person_id = $1::uuid OR actor_person_id = $1::uuid", [s.personId])).rows.map((r) => r.action);
     for (const a of ["staff.invite", "staff.password_set", "staff.activated", "staff.login_failed", "staff.login"]) expect(actions).toContain(a);
     expect(await verifyChain(db)).toMatchObject({ ok: true });

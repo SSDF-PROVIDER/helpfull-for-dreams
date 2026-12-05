@@ -6,10 +6,9 @@ import { getField } from "../personal-data";
 import { resolveSession } from "../sessions";
 import { studentLogin } from "../student-auth";
 import { rolesOf } from "../users";
-import { hasDb, testKeys, testPool, uid } from "./helpers";
+import { hasDb, k, testPool, uid } from "./helpers";
 import { Capture, PASSWORD, freshMobile, hours, ip, makeAdmin, makeStudent, mins } from "./students-helper";
 
-const k = testKeys;
 const JPEG = (extra = "card") => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(`JFIF-FAKE-IMAGE-${extra}-${Math.random()}`)]);
 
 describe("file type detection", () => {

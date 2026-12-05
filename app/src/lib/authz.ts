@@ -1,6 +1,6 @@
 import { AUTH } from "./auth-config";
 import { getPool } from "./db";
-import { readCookie } from "./http";
+import { readCookie, sameOrigin } from "./http";
 import { authorize } from "./permissions";
 import type { Action, Decision, Role } from "./permissions";
 import { resolveSession, stepUpValid } from "./sessions";
@@ -12,6 +12,10 @@ export interface Principal {
   /** When the person last proved their authenticator code (step-up). */
   stepUpAt?: Date | null;
 }
+
+/** A browser sending a change from another website is refused, on top of the SameSite cookie. Reading is allowed. */
+const crossSiteWrite = (req: Request): boolean => req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req, process.env.PUBLIC_BASE_URL ?? req.url);
+const FORBIDDEN = () => Response.json({ error: "forbidden" }, { status: 403 });
 
 type Resolver = (req: Request) => Promise<Principal | null>;
 
@@ -44,10 +48,11 @@ export function withPermission<Ctx = unknown>(
   opts: { stepUp?: boolean } = {},
 ) {
   return async (req: Request, routeCtx: Ctx): Promise<Response> => {
+    if (crossSiteWrite(req)) return FORBIDDEN();
     const principal = await resolver(req);
     if (!principal) return Response.json({ error: "unauthenticated" }, { status: 401 });
     const decision = authorize(principal.roles, action);
-    if (!decision.allowed) return Response.json({ error: "forbidden" }, { status: 403 });
+    if (!decision.allowed) return FORBIDDEN();
     // Approving, recording money and changing records need a fresh authenticator check (10 minutes).
     if (opts.stepUp && !stepUpValid(principal.stepUpAt ?? null)) {
       return Response.json({ error: "step_up_required" }, { status: 403 });
@@ -61,6 +66,7 @@ export function withSession<Ctx = unknown>(
   handler: (req: Request, principal: Principal, routeCtx: Ctx) => Response | Promise<Response>,
 ) {
   return async (req: Request, routeCtx: Ctx): Promise<Response> => {
+    if (crossSiteWrite(req)) return FORBIDDEN();
     const principal = await resolver(req);
     if (!principal) return Response.json({ error: "unauthenticated" }, { status: 401 });
     return handler(req, principal, routeCtx);

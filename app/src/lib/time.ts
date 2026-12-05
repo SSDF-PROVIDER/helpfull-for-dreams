@@ -3,8 +3,10 @@
  * calendar, not UTC, otherwise "day 14" would end at 5:30 AM. India has no daylight saving, so a
  * fixed +05:30 offset is exact. Instants are always stored as timestamptz (an absolute moment).
  */
-export const IST_OFFSET_MS = 330 * 60_000;
-export const DAY_MS = 86_400_000;
+export const MINUTE_MS = 60_000;
+export const HOUR_MS = 60 * MINUTE_MS;
+export const DAY_MS = 24 * HOUR_MS;
+export const IST_OFFSET_MS = 330 * MINUTE_MS;
 
 /** The Indian calendar date, as yyyy-mm-dd. */
 export const istDate = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
@@ -37,6 +39,6 @@ export const isQuietHours = (d: Date): boolean => istHour(d) >= QUIET_START_HOUR
 /** The next 8:00 AM India time at or after d (d itself if it is not in quiet hours). */
 export function nextQuietEnd(d: Date): Date {
   if (!isQuietHours(d)) return d;
-  const eight = new Date(startOfIstDay(d).getTime() + QUIET_END_HOUR * 3_600_000);
+  const eight = new Date(startOfIstDay(d).getTime() + QUIET_END_HOUR * HOUR_MS);
   return eight > d ? eight : new Date(eight.getTime() + DAY_MS);
 }

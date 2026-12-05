@@ -11,7 +11,7 @@ import { statusFor } from "./lifecycle";
 import { isEmail, nameKey, normalizeEmail, normalizeMobile, normalizeSecret } from "./identity";
 import { dummyHash, hashPassword, passwordProblems, verifyPassword } from "./password";
 import { findPersonByLookup, getField, getFields, setField } from "./personal-data";
-import { allow } from "./rate-limit";
+import { allowRate, ipSubject } from "./rate-limit";
 import { createSession, hashToken, newToken, revokeAllSessions } from "./sessions";
 import { withTransaction } from "./tx";
 import { assignRole } from "./users";
@@ -19,7 +19,6 @@ import { assignRole } from "./users";
 /** Student sign-up, sign-in and password reset (issue #20). Staff sign-in is in staff-auth.ts. */
 export { OTP, StudentAuthError } from "./otp";
 export type { Ctx, Deps } from "./otp";
-const hourMs = 3_600_000;
 
 /**
  * Turns a verified person into an ACTIVE student. Shared by the normal sign-up and the fallback
@@ -66,7 +65,7 @@ export async function signupStart(
   if (email && !isEmail(email)) problems.push("email is not valid");
   if (problems.length > 0) throw new StudentAuthError("invalid_input", "Some details are not valid", problems);
 
-  if (!(await allow(pool, `signup:ip:${ctx.ip ?? "unknown"}`, OTP.startsPerIpPerHour, hourMs, now))) return { status: "rate_limited" };
+  if (!(await allowRate(pool, "signupStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
 
   const personId = await findPersonByLookup(pool, "student_id", i.studentId, keys);
   const entry = personId ? (await pool.query<{ passing_year: number; has_second_secret: boolean }>("SELECT passing_year, has_second_secret FROM roll_list_entries WHERE person_id = $1", [personId])).rows[0] : undefined;
@@ -86,7 +85,7 @@ export async function signupStart(
 
   const registered = await pool.query("SELECT 1 FROM students WHERE person_id = $1", [personId]);
   if (registered.rows.length > 0) return { status: "already_registered" };
-  if (!(await allow(pool, `otp:person:${personId}`, OTP.sendsPerPersonPerHour, hourMs, now))) return { status: "rate_limited" };
+  if (!(await allowRate(pool, "otpPerPerson", personId, now))) return { status: "rate_limited" };
 
   const hash = await hashPassword(i.password);
   return withTransaction(pool, async (db): Promise<StartResult> => {
@@ -135,7 +134,7 @@ export type StudentLogin = { ok: false } | { ok: true; token: string; personId: 
 export async function studentLogin(
   pool: Pool, p: { studentId: string; password: string }, ctx: Ctx = {}, now = new Date(), keys: Keys = getKeys(),
 ): Promise<StudentLogin> {
-  if (!(await allow(pool, `student_login:ip:${ctx.ip ?? "unknown"}`, OTP.loginPerIpPer15Min, 15 * 60_000, now))) return { ok: false };
+  if (!(await allowRate(pool, "studentLoginPerIp", ipSubject(ctx), now))) return { ok: false };
   return withTransaction(pool, async (db): Promise<StudentLogin> => {
     const personId = await findPersonByLookup(db, "student_id", p.studentId, keys);
     const row = personId
@@ -174,12 +173,12 @@ export async function studentLogin(
 export async function forgotStart(
   pool: Pool, p: { studentId: string }, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<void> {
-  if (!(await allow(pool, `reset:ip:${ctx.ip ?? "unknown"}`, OTP.startsPerIpPerHour, hourMs, now))) return;
+  if (!(await allowRate(pool, "resetStartPerIp", ipSubject(ctx), now))) return;
   const personId = await findPersonByLookup(pool, "student_id", p.studentId, keys);
   if (!personId) return;
   const active = await pool.query("SELECT 1 FROM students s JOIN student_credentials c USING (person_id) WHERE s.person_id = $1 AND s.status <> 'suspended'", [personId]);
   if (active.rows.length === 0) return;
-  if (!(await allow(pool, `otp:person:${personId}`, OTP.sendsPerPersonPerHour, hourMs, now))) return;
+  if (!(await allowRate(pool, "otpPerPerson", personId, now))) return;
   const f = await getFields(pool, personId, ["mobile", "email"], keys);
   try {
     await withTransaction(pool, async (db) => {

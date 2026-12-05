@@ -1,3 +1,5 @@
+import { ADMIN_STATUSES } from "./domain";
+import type { AdminStatus } from "./domain";
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
@@ -27,8 +29,8 @@ export class StudentAdminError extends Error {
 }
 
 /** Statuses an admin can set by hand. GRADUATED and EXPIRED follow the dates (student lifecycle). */
-export const ADMIN_STATUSES = ["active", "suspended", "dropped_out"] as const;
-export type AdminStatus = (typeof ADMIN_STATUSES)[number];
+export { ADMIN_STATUSES };
+export type { AdminStatus };
 const CONTACT_FIELDS = ["mobile", "email", "bank", "bank_account", "ifsc", "upi", "phone", "contact"];
 
 export interface StudentRecord {

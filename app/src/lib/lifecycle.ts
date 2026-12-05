@@ -3,6 +3,7 @@ import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
+import { LIFECYCLE_STATUSES } from "./domain";
 import { notify, notifyRole } from "./notifications";
 import { getFields } from "./personal-data";
 import { currentRuleSet } from "./settings";
@@ -20,8 +21,10 @@ import { withTransaction } from "./tx";
  * the rollover. Suspended and dropped-out students are never changed by the lifecycle.
  * Status follows the dates, so a year-back (a later passing year) brings a graduate back to ACTIVE.
  */
-export type LifecycleStatus = "active" | "graduated" | "expired";
-const MANAGED = ["active", "graduated", "expired"];
+export type LifecycleStatus = (typeof LIFECYCLE_STATUSES)[number];
+const MANAGED: readonly string[] = LIFECYCLE_STATUSES;
+/** The "allowances reset" notice goes out only this soon after a rollover, so switching on mid-year announces nothing. */
+export const ALLOWANCE_NOTICE_DAYS = 30;
 
 /** The academic year containing this moment, named by the year it ends (Indian calendar). */
 export function academicYearEnd(now: Date, startMonth = 6): number {
@@ -223,7 +226,7 @@ export async function sendLifecycleNotices(pool: Pool, now = new Date()): Promis
 
   // Only shortly after a rollover, so switching the app on in the middle of a year does not announce a reset.
   const started = academicYearStart(E, r.academic_year_start_month);
-  if (now.getTime() - started.getTime() <= 30 * DAY_MS) {
+  if (now.getTime() - started.getTime() <= ALLOWANCE_NOTICE_DAYS * DAY_MS) {
     await withTransaction(pool, async (db) => {
       if (!(await once(db, `allowance-reset-${E}`, now))) return;
       const { rows } = await db.query<{ person_id: string }>("SELECT person_id FROM students WHERE status IN ('active', 'graduated')");

@@ -3,13 +3,11 @@ import { buildJobs } from "../job-registry";
 import { applyDueContactChanges, requestContactChange, verifyContactChange } from "../contact";
 import { dailyAt, every, runDueJobs } from "../jobs";
 import type { JobDef } from "../jobs";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { hasDb, k, testPool, z } from "./helpers";
 import { Capture, freshMobile, hours, makeStudent, mins } from "./students-helper";
 
 let n = 0;
 const name = () => `job-${Date.now().toString(36)}-${n++}`;
-const k = testKeys;
-const z = (s: string) => new Date(s);
 
 describe.skipIf(!hasDb)("scheduled jobs (#27)", () => {
   const db = testPool();

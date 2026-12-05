@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { DAY_MS, IST_OFFSET_MS, istWeekday, startOfIstDay } from "./time";
+import { DAY_MS, MINUTE_MS, istWeekday, startOfIstDay } from "./time";
 
 /**
  * Scheduled jobs (issue #27). A job is a function that does "everything that is due as of now", so
@@ -21,13 +21,13 @@ export const weeklyOn = (day: number, at: string): Schedule => ({ kind: "weekly"
 const hm = (at: string): number => {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(at);
   if (!m) throw new Error(`Bad time "${at}", use HH:MM`);
-  return (Number(m[1]) * 60 + Number(m[2])) * 60_000;
+  return (Number(m[1]) * 60 + Number(m[2])) * MINUTE_MS;
 };
 
 /** The latest slot boundary at or before `now`. */
 export function latestSlot(s: Schedule, now: Date): Date {
   if (s.kind === "every") {
-    const step = s.minutes * 60_000;
+    const step = s.minutes * MINUTE_MS;
     return new Date(Math.floor(now.getTime() / step) * step);
   }
   if (s.kind === "daily") {
@@ -41,7 +41,7 @@ export function latestSlot(s: Schedule, now: Date): Date {
 }
 
 const previousSlot = (s: Schedule, slot: Date): Date =>
-  s.kind === "every" ? new Date(slot.getTime() - s.minutes * 60_000) : latestSlot(s, new Date(slot.getTime() - 1));
+  s.kind === "every" ? new Date(slot.getTime() - s.minutes * MINUTE_MS) : latestSlot(s, new Date(slot.getTime() - 1));
 
 /** Slots after `after` (exclusive) up to now, oldest first, at most `max` of the most recent ones. */
 export function slotsAfter(s: Schedule, after: Date, now: Date, max = 1000): Date[] {
@@ -71,7 +71,7 @@ export async function runDueJobs(pool: Pool, jobs: readonly JobDef[], now = new 
   const reports: RunReport[] = [];
   for (const job of jobs) {
     const maxAttempts = job.maxAttempts ?? 5;
-    const timeoutMs = job.timeoutMs ?? 10 * 60_000;
+    const timeoutMs = job.timeoutMs ?? 10 * MINUTE_MS;
     const last = (await pool.query<{ slot_at: Date }>("SELECT max(slot_at) AS slot_at FROM job_runs WHERE job = $1", [job.name])).rows[0]?.slot_at ?? null;
 
     // new slots: only the latest the very first time (no back-filling history)
@@ -114,4 +114,3 @@ export async function runDueJobs(pool: Pool, jobs: readonly JobDef[], now = new 
   return reports;
 }
 
-export const IST_NOTE = IST_OFFSET_MS; // schedules are written in India time

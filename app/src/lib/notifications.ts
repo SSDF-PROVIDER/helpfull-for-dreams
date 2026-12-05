@@ -8,7 +8,7 @@ import { SMS_CATEGORIES, TEMPLATES, dltTemplateId, renderEmail, renderSms, requi
 import type { Template, TemplateKey } from "./notification-templates";
 import { getFields } from "./personal-data";
 import type { Role } from "./permissions";
-import { isQuietHours, nextQuietEnd } from "./time";
+import { MINUTE_MS, isQuietHours, nextQuietEnd } from "./time";
 
 /**
  * Notifications (issue #28). Channel order is in-app, then email, then SMS. SMS is only for the
@@ -19,7 +19,7 @@ import { isQuietHours, nextQuietEnd } from "./time";
  */
 export type Vars = Record<string, string | number>;
 export const CHANNEL_ORDER = { email: 2, sms: 3 } as const;
-export const RETRY = { maxAttempts: 5, baseDelayMs: 5 * 60_000 } as const;
+export const RETRY = { maxAttempts: 5, baseDelayMs: 5 * MINUTE_MS } as const;
 
 export class NotificationError extends Error {
   constructor(message: string) { super(message); this.name = "NotificationError"; }

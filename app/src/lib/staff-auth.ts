@@ -1,33 +1,35 @@
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { AUTH } from "./auth-config";
+import { DomainError } from "./domain-error";
+import { auditCtx } from "./request-context";
+import type { RequestCtx } from "./request-context";
 import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import { dummyHash, hashPassword, passwordProblems, verifyPassword } from "./password";
 import { createPerson, findPersonByLookup, getField, setField } from "./personal-data";
+import { STAFF_ROLES } from "./permissions";
 import type { Role } from "./permissions";
 import { createSession, hashToken, markStepUp, newToken, revokeSession } from "./sessions";
 import { newTotpSecret, otpauthUri, verifyTotp } from "./totp";
 import { withTransaction } from "./tx";
 import { assignRole } from "./users";
 
-export class AuthError extends Error {
-  constructor(public code: "invalid_invite" | "weak_password" | "invalid_code" | "account_exists" | "bad_roles", message: string, public details: string[] = []) {
-    super(message);
-    this.name = "AuthError";
+export class AuthError extends DomainError {
+  declare code: "invalid_invite" | "weak_password" | "invalid_code" | "account_exists" | "bad_roles";
+  constructor(code: AuthError["code"], message: string, public details: string[] = []) {
+    super(code, message, 400, { details });
   }
 }
 
-export interface RequestCtx { ip?: string | null; device?: string | null; requestId?: string | null }
+export type { RequestCtx };
 
-const STAFF_ROLES: Role[] = ["approver", "sponsor", "admin", "owner"];
 const loginFail = { ok: false as const, error: "invalid" as const };
 export type LoginResult = typeof loginFail | { ok: true; token: string; personId: string; roles: Role[] };
 
-const auditCtx = (c: RequestCtx) => ({ ip: c.ip ?? null, device: c.device ?? null, requestId: c.requestId ?? null });
 
-const isStaffRoles = (roles: Role[]) => roles.length > 0 && roles.every((r) => STAFF_ROLES.includes(r));
+const isStaffRoles = (roles: Role[]) => roles.length > 0 && roles.every((r) => (STAFF_ROLES as Role[]).includes(r));
 
 /**
  * Finds or creates the person behind a staff invite and stores their name and email (encrypted). Nothing is
