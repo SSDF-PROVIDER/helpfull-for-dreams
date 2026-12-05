@@ -1,3 +1,4 @@
+import { closeFinishedBankChanges } from "./bank";
 import { runClaimTimers } from "./claims";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
@@ -22,6 +23,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
   return [
     { name: "notifications-dispatch", schedule: every(1), catchUp: "once", run: async ({ pool, now }) => ({ ...(await dispatchQueued(pool, now, { delivery: delivery() })) }) },
     { name: "contact-changes-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueContactChanges(pool, now, { delivery: delivery() }) }) },
+    { name: "bank-changes-close", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ closed: await closeFinishedBankChanges(pool, now) }) },
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },

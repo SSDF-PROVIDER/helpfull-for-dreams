@@ -116,6 +116,12 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Clocks:** draft (30 days), information requested (14), part approval with no reply (7, then cancelled), waiting for funds (60). The deadline is stored on the claim from the claim's own rule version; the `claim-timers` job (every 10 minutes) moves what is due, catches up after downtime, and a second run changes nothing.
 - **Student:** `POST /api/student/claims/{id}/cancel` (any time before a payment is recorded), `GET /api/student/claims/{id}/timeline` (staff shown as "Approver"). Another student's claim answers "not found".
 
+## Bank details (Phase 4, issue #60)
+- `src/lib/bank.ts`. The student enters holder name, account number, IFSC, optional UPI id and a photo of the passbook page or a cancelled cheque (`POST /api/student/bank`, multipart). Every entry is a new version; the name, number and UPI id are encrypted under the student's key (only the last 4 digits and the IFSC are in clear), and the database refuses edits and deletes.
+- A sponsor opens the photo (`GET /api/money/bank-checks/{id}/photo`, audited, only after the virus scan), adds the beneficiary in net banking and ticks "name matches" (`POST /api/money/bank-checks/{id}`). A mismatch goes to manual review, where a sponsor verifies with a note or rejects with a reason (`.../reject`); the student is told.
+- A **change** reuses the contact-change mechanism (field `bank`): a code to the registered mobile and email (`POST /api/student/bank/verify`), a new photo, a sponsor check, 48 hours of cooling-off, and an alert to the old contacts with "Not you? Report" (which throws the new details away).
+- `payeeFor(db, student)` is the only way to find where a payment may go: nothing before verification, nothing while a change is checked, nothing to a changed account until its 48 hours are over. Payments store the version id as the payee snapshot (`bankVersion` reads it back).
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;
