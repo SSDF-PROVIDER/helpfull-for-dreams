@@ -156,6 +156,9 @@ export async function cancelClaim(pool: Pool, p: { claimId: string; studentPerso
     const c = await getClaim(db, p.claimId, { lock: true });
     if (!c || c.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
     if (!CANCELLABLE.includes(c.status)) throw new ClaimError("illegal_move", "This claim can no longer be cancelled: a payment has been recorded or it is closed");
+    // In a bank batch (#68) the money may already be on its way.
+    const inBatch = await db.query("SELECT 1 FROM payment_batch_items WHERE claim_id = $1 AND status = 'exported'", [c.id]);
+    if (inBatch.rows.length > 0) throw new ClaimError("illegal_move", "This claim is being paid and can no longer be cancelled");
     return (await transition(db, { claimId: c.id, to: "cancelled", actor: { kind: "student", personId: p.studentPersonId }, reason: p.reason?.trim().slice(0, 500) || null }, now, keys)).claim;
   });
 }

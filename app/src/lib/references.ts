@@ -14,6 +14,7 @@ export const REFERENCE_KINDS = {
   return: { prefix: "RET", width: 4 },
   writeoff: { prefix: "WO", width: 4 },
   refund: { prefix: "REF", width: 4 },
+  batch: { prefix: "BAT", width: 4 },
 } as const;
 export type ReferenceKind = keyof typeof REFERENCE_KINDS;
 

@@ -14,6 +14,7 @@ import { approveResume, currentPause, openPause } from "./payment-safety";
 import { markReturned } from "./payment-returns";
 import { confirmPaymentFromStatement, normaliseUtr, utrProblem } from "./payments";
 import { confirmReturnFromStatement } from "./student-returns";
+import { recordFromStatement } from "./payment-batches";
 import { uniqueViolation } from "./pg-errors";
 import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
@@ -65,6 +66,9 @@ async function matchLine(db: Db, l: LineRow, now: Date, keys: Keys): Promise<Mat
         ORDER BY recorded_at LIMIT 1 FOR UPDATE`, [refs.map(normaliseUtr), amount, l.txn_date],
     )).rows[0];
     if (!p) {
+      // A line of a bank batch file (#68): the payment is recorded with the bank's UTR and confirmed.
+      const batchPayment = await recordFromStatement(db, { ...l, candidates: refs }, now, keys);
+      if (batchPayment) return done("payment", batchPayment);
       // A refund paid back to a donor (#69).
       const f = (await db.query<{ id: string }>(
         `SELECT id FROM refunds WHERE utr = ANY($1) AND amount_paise = $2 AND status = 'paid' AND statement_line_id IS NULL AND ${within.replace("%s", "paid_on")}

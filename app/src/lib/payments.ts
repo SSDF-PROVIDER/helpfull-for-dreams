@@ -43,10 +43,10 @@ import type { Scanner } from "./virus-scan";
 
 export class PaymentError extends DomainError {
   constructor(
-    code: "invalid" | "not_found" | "not_ready" | "payee_hold" | "amount_mismatch" | "duplicate_utr" | "already_paid" | "not_unconfirmed" | "same_person" | "not_returnable" | "not_returned",
+    code: "invalid" | "not_found" | "not_ready" | "payee_hold" | "amount_mismatch" | "duplicate_utr" | "already_paid" | "not_unconfirmed" | "same_person" | "not_returnable" | "not_returned" | "in_batch",
     message: string, extra: Record<string, unknown> = {},
   ) {
-    super(code, message, { invalid: 400, not_found: 404, not_ready: 409, payee_hold: 409, amount_mismatch: 400, duplicate_utr: 409, already_paid: 409, not_unconfirmed: 409, same_person: 403, not_returnable: 409, not_returned: 409 }[code], extra);
+    super(code, message, { invalid: 400, not_found: 404, not_ready: 409, payee_hold: 409, amount_mismatch: 400, duplicate_utr: 409, already_paid: 409, not_unconfirmed: 409, same_person: 403, not_returnable: 409, not_returned: 409, in_batch: 409 }[code], extra);
   }
 }
 
@@ -62,20 +62,20 @@ const HOLD_WORDS: Record<Exclude<Payee, { ok: true }>["reason"], string> = {
 };
 
 /** 2 only for the second part of a course, once the first part has been paid. */
-async function trancheFor(db: Db, c: Claim): Promise<1 | 2> {
+export async function trancheFor(db: Db, c: Claim): Promise<1 | 2> {
   if (c.claimType !== "staged") return 1;
   const r = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND tranche_no = 1 AND status <> 'returned'", [c.id]);
   return r.rows.length > 0 ? 2 : 1;
 }
 
-const reservedFor = async (db: Db, claimId: string) => (await sourceBalances(db, "claim", claimId)).reserved ?? 0;
+export const reservedFor = async (db: Db, claimId: string) => (await sourceBalances(db, "claim", claimId)).reserved ?? 0;
 
 export interface ReadyItem {
   claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: 1 | 2;
   payee: { holderName: string; accountNumber: string; ifsc: string; upiId: string | null; last4: string } | null;
   /** Why it cannot be paid now (bank details, the pause, the same-account hold, today's limit), or null. */
   hold: string | null;
-  holdCode: "payee" | Gate["code"] | null;
+  holdCode: "payee" | "in_batch" | Gate["code"] | null;
   beingPaidBy: { personId: string; openedAt: Date; isYou: boolean } | null;
 }
 
@@ -89,17 +89,27 @@ export async function readyToPay(db: Db, viewer: string, now = new Date(), keys:
     const c = (await getClaim(db, r.id))!;
     const payee = await payeeFor(db, c.studentPersonId, now, keys);
     const amountPaise = await reservedFor(db, c.id);
-    const gate = payee.ok ? await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise }, now) : null;
+    const batch = await openBatchOf(db, c.id);
+    const gate = payee.ok && !batch ? await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise }, now) : null;
     out.push({
       claimId: c.id, ref: c.ref, emergency: r.emergency, studentPersonId: c.studentPersonId, amountPaise, trancheNo: await trancheFor(db, c),
       payee: payee.ok ? { holderName: payee.holderName, accountNumber: payee.accountNumber, ifsc: payee.ifsc, upiId: payee.upiId, last4: payee.last4 } : null,
-      hold: payee.ok ? gate?.message ?? null : HOLD_WORDS[payee.reason],
-      holdCode: payee.ok ? gate?.code ?? null : "payee",
+      hold: batch ? `In payment batch ${batch}` : payee.ok ? gate?.message ?? null : HOLD_WORDS[payee.reason],
+      holdCode: batch ? "in_batch" : payee.ok ? gate?.code ?? null : "payee",
       beingPaidBy: r.opened_by ? { personId: r.opened_by, openedAt: r.opened_at!, isYou: r.opened_by === viewer } : null,
     });
   }
   return out;
 }
+
+/** The open bank batch (#68) a claim is in, if any: it is being paid through the bank's bulk upload. */
+export async function openBatchOf(db: Db, claimId: string): Promise<string | null> {
+  const r = (await db.query<{ ref: string }>(
+    "SELECT b.ref FROM payment_batch_items i JOIN payment_batches b ON b.id = i.batch_id WHERE i.claim_id = $1 AND i.status = 'exported'", [claimId],
+  )).rows[0];
+  return r?.ref ?? null;
+}
+const inBatch = (ref: string) => new PaymentError("in_batch", `This claim is in payment batch ${ref}: it is paid through the bank file, not by hand`, { batch: ref });
 
 /** The verified payee, or the reason there is none. */
 export async function payeeOrThrow(db: Db, studentPersonId: string, now: Date, keys: Keys) {
@@ -127,6 +137,8 @@ export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPe
     await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);
     const c = await getClaim(db, p.claimId);
     if (!c || c.status !== "ready_to_pay") throw new PaymentError("not_ready", "This claim is not waiting to be paid");
+    const batch = await openBatchOf(db, c.id);
+    if (batch) throw inBatch(batch);
     const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
     assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise: await reservedFor(db, c.id) }, now));
     const before = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1 FOR UPDATE", [p.claimId])).rows[0];
@@ -187,6 +199,8 @@ export async function recordPayment(
     await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);
     const c = (await getClaim(db, p.claimId, { lock: true }))!; // two sponsors at once: the second waits here, then finds it paid
     if (c.status !== "ready_to_pay") throw notReady(c.status);
+    const batch = await openBatchOf(db, c.id);
+    if (batch) throw inBatch(batch);
     const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
     const due = await reservedFor(db, c.id);
     if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupeesText(due)}`, { duePaise: due });
@@ -194,30 +208,47 @@ export async function recordPayment(
     // Pressing Pay checked the pause and limits before the money left. A payment recorded without that is checked now.
     const opened = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1", [c.id])).rows[0];
     if (opened?.opened_by !== p.paidBy) assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: index, amountPaise: due }, now));
-    const tranche = await trancheFor(db, c);
-    const ref = await nextReference(db, "payment", now);
-    let paymentId: string;
-    try {
-      paymentId = (await db.query<{ id: string }>(
-        `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, payee_index, amount_paise, mode, utr, paid_on, from_account, screenshot_document_id, paid_by, recorded_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-        [ref, c.id, tranche, payee.versionId, index, due, p.mode, utr, p.paidOn, p.fromAccount.trim(), shot?.documentId ?? null, p.paidBy, now],
-      )).rows[0]!.id;
-    } catch (e) {
-      if (uniqueViolation(e) === "payments_utr") throw new PaymentError("duplicate_utr", "This UTR is already recorded for another payment");
-      if (uniqueViolation(e) === "payments_one_per_part") throw new PaymentError("already_paid", "This part of the claim has already been paid");
-      throw e;
-    }
-    await move(db, { kind: "payment.record", ref, sourceType: "claim", sourceId: c.id, createdBy: p.paidBy, from: "reserved", to: "payments_unconfirmed", amountPaise: due, memo: `UTR ${utr}` }, now);
-    await transition(db, { claimId: c.id, to: "paid_unconfirmed", actor: { kind: "staff", personId: p.paidBy, role: "sponsor" }, reason: `${ref}, UTR ${utr}` }, now, keys);
-    await db.query("DELETE FROM payment_openings WHERE claim_id = $1", [c.id]);
-    await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
-    // Queued now, sent by the dispatcher only after this transaction commits.
-    await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
-    await afterRecorded(db, now); // past today's limit (payments already on their way) or many manual payments: sponsors are told
-    // Phase 5 (#71): an advance's bill clock starts here.
-    return { paymentId, ref };
+    return insertPayment(db, c, {
+      payeeVersionId: payee.versionId, payeeIndex: index, amountPaise: due, mode: p.mode, utr, paidOn: p.paidOn, fromAccount: p.fromAccount.trim(),
+      screenshotDocumentId: shot?.documentId ?? null, paidBy: p.paidBy, batchId: null,
+    }, ctx, now, keys);
   }));
+}
+
+/**
+ * Stores a payment for a READY TO PAY claim in the caller's locked transaction: the payment row, the ledger move, the
+ * status change, the audit entry and the student's SMS. Recording by hand and a bank batch line (#68) both end here.
+ */
+export async function insertPayment(
+  db: Db, c: Claim,
+  p: { payeeVersionId: string; payeeIndex: string; amountPaise: number; mode: TransferMode; utr: string; paidOn: string; fromAccount: string; screenshotDocumentId: string | null; paidBy: string; batchId: string | null },
+  ctx: RequestCtx, now: Date, keys: Keys,
+): Promise<{ paymentId: string; ref: string }> {
+  const { utr } = p;
+  const due = p.amountPaise;
+  const tranche = await trancheFor(db, c);
+  const ref = await nextReference(db, "payment", now);
+  let paymentId: string;
+  try {
+    paymentId = (await db.query<{ id: string }>(
+      `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, payee_index, amount_paise, mode, utr, paid_on, from_account, screenshot_document_id, paid_by, recorded_at, batch_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      [ref, c.id, tranche, p.payeeVersionId, p.payeeIndex, due, p.mode, utr, p.paidOn, p.fromAccount, p.screenshotDocumentId, p.paidBy, now, p.batchId],
+    )).rows[0]!.id;
+  } catch (e) {
+    if (uniqueViolation(e) === "payments_utr") throw new PaymentError("duplicate_utr", "This UTR is already recorded for another payment");
+    if (uniqueViolation(e) === "payments_one_per_part") throw new PaymentError("already_paid", "This part of the claim has already been paid");
+    throw e;
+  }
+  await move(db, { kind: "payment.record", ref, sourceType: "claim", sourceId: c.id, createdBy: p.paidBy, from: "reserved", to: "payments_unconfirmed", amountPaise: due, memo: `UTR ${utr}` }, now);
+  await transition(db, { claimId: c.id, to: "paid_unconfirmed", actor: { kind: "staff", personId: p.paidBy, role: "sponsor" }, reason: `${ref}, UTR ${utr}` }, now, keys);
+  await db.query("DELETE FROM payment_openings WHERE claim_id = $1", [c.id]);
+  await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
+  // Queued now, sent by the dispatcher only after this transaction commits.
+  await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
+  await afterRecorded(db, now); // past today's limit (payments already on their way) or many manual payments: sponsors are told
+  // Phase 5 (#71): an advance's bill clock starts here.
+  return { paymentId, ref };
 }
 
 interface PaymentRow {
