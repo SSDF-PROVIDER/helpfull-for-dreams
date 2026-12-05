@@ -16,7 +16,7 @@ import { uniqueViolation } from "./pg-errors";
  */
 export const LEDGER_ACCOUNTS = [
   "sponsor_funds", "donations_unconfirmed", "trust_bank", "reserved", "payments_unconfirmed",
-  "paid_to_students", "student_receivable", "bank_charges", "write_off_expense",
+  "paid_to_students", "student_receivable", "bank_charges", "write_off_expense", "returns_unconfirmed",
 ] as const;
 export type Account = (typeof LEDGER_ACCOUNTS)[number];
 /** sponsor_funds is the only credit account: it is where all money comes from. */

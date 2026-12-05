@@ -5,6 +5,7 @@ import { json, requestCtx } from "@/lib/http";
 import { TRANSFER_MODES } from "@/lib/money";
 import { listPayments, recordPayment } from "@/lib/payments";
 import { domainErrorResponse } from "@/lib/route-errors";
+import { settleStatements } from "@/lib/statements";
 
 const fields = z.object({
   claimId: z.string().uuid(), utr: z.string().max(40), mode: z.enum(TRANSFER_MODES), paidOn: z.string().max(10),
@@ -33,7 +34,11 @@ export const POST = withPermission("money.record_pay_confirm", async (req, { pri
   const parsed = fields.safeParse(raw);
   if (!parsed.success) return json({ error: "invalid" }, 400);
   try {
-    return json(await recordPayment(getPool(), { ...parsed.data, paidBy: principal.personId, screenshot }, requestCtx(req)), 201);
+    const pool = getPool();
+    const recorded = await recordPayment(pool, { ...parsed.data, paidBy: principal.personId, screenshot }, requestCtx(req));
+    // A debit already on an imported statement (paid, recorded late) matches now; if this fails, the next import does it.
+    await settleStatements(pool).catch((e) => console.error("statement re-match after a payment failed", e));
+    return json(recorded, 201);
   } catch (e) {
     return domainErrorResponse(e);
   }

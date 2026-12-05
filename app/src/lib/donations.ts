@@ -27,7 +27,8 @@ import { withTransaction } from "./tx";
  * Ledger: recording moves the amount sponsor_funds → donations_unconfirmed; confirming moves it
  * donations_unconfirmed → trust_bank (the pool); cancelling an unconfirmed donation reverses the record.
  */
-export const DONATION_STATUSES = ["unconfirmed", "confirmed", "cancelled"] as const;
+/** reversed: confirmed by mistake and taken back out of the ledger (refunds.ts, #69). */
+export const DONATION_STATUSES = ["unconfirmed", "confirmed", "cancelled", "reversed"] as const;
 export type DonationStatus = (typeof DONATION_STATUSES)[number];
 
 /** Donor values in the personal-data store (their own person id, so they can be erased on request). */
@@ -198,15 +199,6 @@ export async function listDonations(db: Db, viewer: string, opts: { status?: Don
     });
   }
   return out;
-}
-
-/** Unconfirmed donations that could match a credit line on the bank statement (#64). */
-export async function findUnconfirmedByReference(db: Db, bankReference: string): Promise<{ id: string; amountPaise: number; receivedOn: string } | null> {
-  const r = (await db.query<{ id: string; amount_paise: string; received_on: string }>(
-    "SELECT id, amount_paise, to_char(received_on, 'YYYY-MM-DD') AS received_on FROM donations WHERE bank_reference = $1 AND status = 'unconfirmed'",
-    [normaliseBankReference(bankReference)],
-  )).rows[0];
-  return r ? { id: r.id, amountPaise: Number(r.amount_paise), receivedOn: r.received_on } : null;
 }
 
 export interface Issuer { name: string; address?: string; pan?: string; registration80G?: string }
