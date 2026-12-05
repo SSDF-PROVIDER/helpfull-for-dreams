@@ -191,13 +191,18 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
 
   describe("the database itself refuses what the code should never send", () => {
     const insert = (over: Record<string, unknown>) => {
-      const row = { name: "Direct", group_name: "Group", description: "", support_period: "per_year", min_paise: 100, typical_paise: 200, max_paise: 300, claim_types: ["reimbursement"], health: false, emergency: false, ...over };
+      const row = { name: `Direct ${randomUUID().slice(0, 8)}`, group_name: "Group", description: "", support_period: "per_year", min_paise: 100, typical_paise: 200, max_paise: 300, claim_types: ["reimbursement"], health: false, emergency: false, ...over };
+      // Always rolled back: these rows exist only to see whether the database takes them, so nothing is left behind to clash on the next run.
       return async () => {
-        const c = (await db.query<{ id: string }>("INSERT INTO categories DEFAULT VALUES RETURNING id")).rows[0]!.id;
-        await db.query(
-          "INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency) VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-          [c, row.name, row.group_name, row.description, row.support_period, row.min_paise, row.typical_paise, row.max_paise, row.claim_types, row.health, row.emergency],
-        );
+        const client = await db.connect();
+        try {
+          await client.query("BEGIN");
+          const c = (await client.query<{ id: string }>("INSERT INTO categories DEFAULT VALUES RETURNING id")).rows[0]!.id;
+          await client.query(
+            "INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency) VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+            [c, row.name, row.group_name, row.description, row.support_period, row.min_paise, row.typical_paise, row.max_paise, row.claim_types, row.health, row.emergency],
+          );
+        } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
       };
     };
     it("accepts a good row (so the refusals below are about the one thing changed)", async () => { await insert({})(); });
@@ -242,6 +247,52 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
         }
       } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
       expect((await listCategories(db, { includeRetired: true })).length).toBeGreaterThan(0);
+    });
+
+    describe("a name belongs to one category, enforced by the database itself (not only by the app's own check)", () => {
+      const newCategory = async () => (await db.query<{ id: string }>("INSERT INTO categories DEFAULT VALUES RETURNING id")).rows[0]!.id;
+      const addVersion = (categoryId: string, version: number, name: string) => db.query(
+        "INSERT INTO category_versions (category_id, version, name, group_name, support_period, min_paise, typical_paise, max_paise, claim_types) VALUES ($1,$2,$3,'Group','per_year',100,200,300,ARRAY['reimbursement'])", [categoryId, version, name]);
+      const unique = () => `Unique ${randomUUID().slice(0, 8)}`;
+
+      it("a second category cannot take a name already in use, whatever the capitals or spaces", async () => {
+        const name = unique();
+        await addVersion(await newCategory(), 1, name);
+        for (const clash of [name, name.toUpperCase(), name.toLowerCase(), `  ${name}  `]) {
+          await expect(addVersion(await newCategory(), 1, clash), clash).rejects.toThrow(/category_names_name_key_key/);
+        }
+      });
+      it("new versions of the same category may keep their name, and a retired category keeps it reserved", async () => {
+        const name = unique(), id = await newCategory();
+        await addVersion(id, 1, name);
+        await addVersion(id, 2, name);
+        await db.query("INSERT INTO category_versions (category_id, version, name, group_name, support_period, min_paise, typical_paise, max_paise, claim_types, retired) VALUES ($1,3,$2,'Group','per_year',100,200,300,ARRAY['reimbursement'],true)", [id, name]);
+        await expect(addVersion(await newCategory(), 1, name)).rejects.toThrow(/category_names_name_key_key/);
+      });
+      it("renaming a category to a name in use is refused, and frees its old name for others", async () => {
+        const [first, second] = [unique(), unique()], [a, b] = [await newCategory(), await newCategory()];
+        await addVersion(a, 1, first);
+        await addVersion(b, 1, second);
+        await expect(addVersion(b, 2, first.toUpperCase())).rejects.toThrow(/category_names_name_key_key/);
+        await addVersion(b, 2, unique()); // renamed: its old name is free
+        await addVersion(await newCategory(), 1, second);
+      });
+      it("the reservation list cannot be edited around: no deleting from it, no emptying it", async () => {
+        const id = await newCategory();
+        await addVersion(id, 1, unique());
+        await expect(db.query("DELETE FROM category_names WHERE category_id = $1", [id])).rejects.toThrow(/maintained automatically/);
+        const client = await db.connect();
+        try {
+          await client.query("BEGIN");
+          await expect(client.query("TRUNCATE category_names")).rejects.toThrow(/maintained automatically/);
+        } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
+      });
+      it("every category that exists has exactly one reserved name, equal to its current name", async () => {
+        const { rows } = await db.query<{ n: number }>(`
+          SELECT count(*)::int AS n FROM (SELECT DISTINCT ON (category_id) category_id, name FROM category_versions ORDER BY category_id, version DESC) cur
+          LEFT JOIN category_names cn ON cn.category_id = cur.category_id AND cn.name_key = lower(btrim(cur.name)) WHERE cn.category_id IS NULL`);
+        expect(rows[0]!.n).toBe(0);
+      });
     });
 
     it("versions can never be changed or deleted", async () => {
