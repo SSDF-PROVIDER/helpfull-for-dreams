@@ -82,6 +82,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}` , quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();
