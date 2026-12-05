@@ -8,6 +8,7 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import type { ClaimType } from "./domain";
 import { DomainError } from "./domain-error";
+import { release, sourceBalances } from "./ledger";
 import { academicYearEnd, studentClaimState } from "./lifecycle";
 import { nextReference } from "./references";
 import { ruleSetVersion, stampRuleVersion } from "./settings";
@@ -70,6 +71,9 @@ async function writeEvent(db: Db, claimId: string, from: ClaimStatus | null, to:
   await appendAudit(db, { actorPersonId: actorPerson(actor), actorRole: actorRole(actor), action: `claim.${to}`, entityType: "claim", entityId: claimId, reason: from ? `${from} -> ${to}${reason ? `: ${reason}` : ""}` : reason }, keys);
 }
 
+/** Entering one of these gives any money set aside for the claim back to the pool (#61). */
+export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds"];
+
 /** A student starts a claim. It is a DRAFT (expires after the draft days) under the category's current version. */
 export async function createDraft(
   pool: Pool, p: { studentPersonId: string; categoryId: string; claimType: ClaimType; amountRequestedPaise?: number | null }, now = new Date(), keys: Keys = getKeys(),
@@ -120,6 +124,11 @@ export async function transition(
   vals.push(timer?.dueAt ?? null, timer?.to ?? null);
   sets.push(`timer_due_at = $${vals.length - 1}`, `timer_to = $${vals.length}`);
   const r = (await db.query<Row>(`UPDATE claims SET ${sets.join(", ")} WHERE id = $1 RETURNING *`, vals)).rows[0]!;
+  // Money set aside for this claim goes back to the pool when it stops waiting to be paid.
+  if (RELEASES_RESERVATION.includes(p.to)) {
+    const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
+    if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}` }, now);
+  }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
   return { claim: toClaim(r), from: c.status };
 }
