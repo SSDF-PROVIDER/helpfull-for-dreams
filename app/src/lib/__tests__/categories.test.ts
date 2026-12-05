@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATEGORY_LIMITS, categoryProblems } from "../categories";
+import { CATEGORY_LIMITS, ORDER_PROBLEM, categoryProblems } from "../categories";
 import type { CategoryData } from "../categories";
 import { rupees } from "../money";
 
@@ -33,8 +33,8 @@ describe("category rules (checked before anything is saved)", () => {
   });
   it("Min, Typical and Max are whole paise, in order, and inside the allowed range", () => {
     expect(categoryProblems({ ...valid, minPaise: 150.5 })).not.toEqual([]);
-    expect(categoryProblems({ ...valid, minPaise: rupees(2000) })).toContain("Min, Typical and Max must go up in that order");
-    expect(categoryProblems({ ...valid, typicalPaise: rupees(4000) })).toContain("Min, Typical and Max must go up in that order");
+    expect(categoryProblems({ ...valid, minPaise: rupees(2000) })).toContain(ORDER_PROBLEM);
+    expect(categoryProblems({ ...valid, typicalPaise: rupees(4000) })).toContain(ORDER_PROBLEM);
     expect(categoryProblems({ ...valid, minPaise: 0 })).not.toEqual([]);
     expect(categoryProblems({ ...valid, maxPaise: L.maxPaiseCeiling + 1 })).not.toEqual([]);
     expect(categoryProblems({ ...valid, minPaise: rupees(1000), typicalPaise: rupees(1000), maxPaise: rupees(1000) })).toEqual([]); // all equal is fine

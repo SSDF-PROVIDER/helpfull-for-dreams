@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { approveCategoryChange, categoryHistory, currentVersion, getCategoryVersion, listCategories, proposeCategoryChange, rejectCategoryChange, versionForNewClaim } from "../categories";
+import { CATEGORY_LIMITS as L, ORDER_PROBLEM, approveCategoryChange, categoryHistory, currentVersion, getCategoryVersion, listCategories, proposeCategoryChange, rejectCategoryChange, versionForNewClaim } from "../categories";
 import type { CategoryData } from "../categories";
 import { rupees } from "../money";
 import { approvePending, listPendingApprovals } from "../staff-admin";
@@ -25,7 +25,8 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     const r = await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k);
     return { a, b, data, ...r };
   }
-  const change = async (a: string, b: string, p: Parameters<typeof proposeCategoryChange>[1]) =>
+  /** Sponsor `a` asks, sponsor `b` approves. */
+  const change = async (a: string, b: string, p: Omit<Parameters<typeof proposeCategoryChange>[1], "proposedBy">) =>
     approveCategoryChange(db, { id: await proposeCategoryChange(db, { ...p, proposedBy: a }, new Date(), k), approvedBy: b }, new Date(), k);
 
   it("a new category exists only after a DIFFERENT sponsor approves, as version 1", async () => {
@@ -56,12 +57,12 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh(), reason: "  " }, new Date(), k)).rejects.toMatchObject({ code: "reason_required" });
     const e = await proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ minPaise: rupees(9000) }), reason: "x" }, new Date(), k).catch((x) => x);
     expect(e).toMatchObject({ code: "invalid", status: 400 });
-    expect(e.problems).toContain("Min, Typical and Max must go up in that order");
+    expect(e.problems).toContain(ORDER_PROBLEM);
   });
 
   it("an edit saves a NEW version; the old version is exactly as it was (claims keep their version)", async () => {
     const { a, b, categoryId, versionId, data } = await created();
-    const r = await change(a, b, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(5000), claimTypes: ["reimbursement", "advance"] }, reason: "prices rose" });
+    const r = await change(a, b, { op: "edit", categoryId, data: { maxPaise: rupees(5000), claimTypes: ["reimbursement", "advance"] }, reason: "prices rose" });
     expect(r.version).toBe(2);
     expect(r.versionId).not.toBe(versionId);
     const old = await getCategoryVersion(db, versionId);
@@ -85,14 +86,14 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
   it("retiring stops new claims but keeps old versions; reopening allows them again", async () => {
     const { a, b, categoryId, versionId } = await created(fresh({ claimTypes: ["reimbursement", "advance"] }));
     expect((await versionForNewClaim(db, categoryId, "advance")).id).toBe(versionId);
-    const r = await change(a, b, { proposedBy: a, op: "retire", categoryId, reason: "no longer funded" });
+    const r = await change(a, b, { op: "retire", categoryId, reason: "no longer funded" });
     expect(r.version).toBe(2);
     await expect(versionForNewClaim(db, categoryId)).rejects.toMatchObject({ code: "retired" });
     expect((await getCategoryVersion(db, versionId))!.retired).toBe(false); // the version an old claim holds is untouched
     expect((await listCategories(db)).some((c) => c.categoryId === categoryId)).toBe(false);
     expect((await listCategories(db, { includeRetired: true })).some((c) => c.categoryId === categoryId)).toBe(true);
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "retire", categoryId, reason: "again" }, new Date(), k)).rejects.toMatchObject({ code: "already_retired" });
-    await change(a, b, { proposedBy: a, op: "restore", categoryId, reason: "funded again" });
+    await change(a, b, { op: "restore", categoryId, reason: "funded again" });
     expect((await versionForNewClaim(db, categoryId)).version).toBe(3);
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "restore", categoryId, reason: "again" }, new Date(), k)).rejects.toMatchObject({ code: "not_retired" });
   });
@@ -108,7 +109,7 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
   it("a name is used once, ignoring capitals, even by a retired category", async () => {
     const { a, b, data, categoryId } = await created();
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ name: data.name.toUpperCase() }), reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken", status: 409 });
-    await change(a, b, { proposedBy: a, op: "retire", categoryId, reason: "x" });
+    await change(a, b, { op: "retire", categoryId, reason: "x" });
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ name: data.name }), reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken" });
     const other = await created();
     await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId: other.categoryId, data: { name: data.name }, reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken" });
@@ -160,7 +161,7 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
 
   it("every change is in the audit log with who asked, who approved and what changed", async () => {
     const { a, b, categoryId, data } = await created();
-    await change(a, b, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(4000) }, reason: "x" });
+    await change(a, b, { op: "edit", categoryId, data: { maxPaise: rupees(4000) }, reason: "x" });
     const { rows } = await db.query<{ action: string; actor_person_id: string; reason: string }>("SELECT action, actor_person_id, reason FROM audit_events WHERE entity_type = 'category' AND entity_id = $1 ORDER BY seq", [categoryId]);
     expect(rows.map((r) => r.action)).toEqual(["category.created", "category.edited"]);
     expect(rows.every((r) => r.actor_person_id === b)).toBe(true);
@@ -190,6 +191,26 @@ describe.skipIf(!hasDb)("categories (#34)", () => {
       ["an emergency paid in stages", { emergency: true, claim_types: ["reimbursement", "staged"] }],
       ["a one-letter name", { name: "x" }],
     ])("refuses %s", async (_label, over) => { await expect(insert(over)()).rejects.toThrow(); });
+
+    // The limits the code checks must be the limits the database enforces: both are tried at the edge, using the code's numbers.
+    it.each([
+      ["a name of the longest allowed length", { name: "n".repeat(L.nameMax) }, true],
+      ["a name one too long", { name: "n".repeat(L.nameMax + 1) }, false],
+      ["a name of the shortest allowed length", { name: "n".repeat(L.nameMin) }, true],
+      ["a name one too short", { name: "n".repeat(L.nameMin - 1) }, false],
+      ["a group of the longest allowed length", { group_name: "g".repeat(L.groupMax) }, true],
+      ["a group one too long", { group_name: "g".repeat(L.groupMax + 1) }, false],
+      ["a group one too short", { group_name: "g".repeat(L.groupMin - 1) }, false],
+      ["a description of the longest allowed length", { description: "d".repeat(L.descriptionMax) }, true],
+      ["a description one too long", { description: "d".repeat(L.descriptionMax + 1) }, false],
+      ["Min at the floor", { min_paise: L.minPaiseFloor, typical_paise: L.minPaiseFloor, max_paise: L.minPaiseFloor }, true],
+      ["Min one paise below the floor", { min_paise: L.minPaiseFloor - 1, typical_paise: L.minPaiseFloor, max_paise: L.minPaiseFloor }, false],
+      ["Max at the ceiling", { max_paise: L.maxPaiseCeiling }, true],
+      ["Max one paise above the ceiling", { max_paise: L.maxPaiseCeiling + 1 }, false],
+    ])("limits match the code: %s", async (_label, over, allowed) => {
+      const attempt = insert({ name: "Name", ...over })();
+      if (allowed) await attempt; else await expect(attempt).rejects.toThrow();
+    });
 
     it("versions can never be changed or deleted", async () => {
       const { versionId } = await created();

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { z } from "zod";
 import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, LinkButton, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
@@ -14,12 +15,10 @@ import { requireStaff } from "@/lib/page-auth";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Category" };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export default async function CategoryPage({ params }: { params: Promise<{ id: string }> }) {
   const p = await requireStaff({ roles: ["sponsor"] });
   const { id } = await params;
-  const history = UUID.test(id) ? await categoryHistory(getPool(), id) : [];
+  const history = z.string().uuid().safeParse(id).success ? await categoryHistory(getPool(), id) : [];
   const now = history[0];
   if (!now) notFound();
   return (
