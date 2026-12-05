@@ -27,7 +27,8 @@ import { withTransaction } from "./tx";
  * Ledger: recording moves the amount sponsor_funds → donations_unconfirmed; confirming moves it
  * donations_unconfirmed → trust_bank (the pool); cancelling an unconfirmed donation reverses the record.
  */
-export const DONATION_STATUSES = ["unconfirmed", "confirmed", "cancelled"] as const;
+/** reversed: confirmed by mistake and taken back out of the ledger (refunds.ts, #69). */
+export const DONATION_STATUSES = ["unconfirmed", "confirmed", "cancelled", "reversed"] as const;
 export type DonationStatus = (typeof DONATION_STATUSES)[number];
 
 /** Donor values in the personal-data store (their own person id, so they can be erased on request). */
