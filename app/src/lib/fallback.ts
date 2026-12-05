@@ -17,7 +17,7 @@ import { hashToken, newToken } from "./sessions";
 import { activateStudent } from "./student-auth";
 import { DAY_MS } from "./time";
 import { withTransaction } from "./tx";
-import { BLOCKED_MESSAGE, getScanner, rescanEach, screenFile } from "./virus-scan";
+import { BLOCKED_MESSAGE, getScanner, recordInfectedRefusal, rescanEach, screenFile } from "./virus-scan";
 import type { RescanCount, Scanner } from "./virus-scan";
 
 /**
@@ -60,10 +60,13 @@ function validate(i: FallbackInput): { mobile: string; email: string | null; mim
 }
 
 /** Scans the file BEFORE any database transaction is open. Infected: refused. Scanner down: kept in quarantine. */
-async function scanProof(deps: Deps, file: Buffer): Promise<"clean" | "pending"> {
+async function scanProof(pool: Pool, deps: Deps, file: Buffer, ctx: Ctx, keys: Keys): Promise<"clean" | "pending"> {
   try { return await screenFile(deps.scanner ?? getScanner(), file); }
   catch (e) {
-    if (e instanceof FileError) throw new StudentAuthError("invalid_input", "That file could not be accepted", [e.message]);
+    if (e instanceof FileError) {
+      if (e.code === "infected") await recordInfectedRefusal(pool, { source: "fallback", sha256: sha256Hex(file), ctx }, keys);
+      throw new StudentAuthError("invalid_input", "That file could not be accepted", [e.message]);
+    }
     throw e;
   }
 }
@@ -90,7 +93,7 @@ export async function fallbackStart(
 ): Promise<FallbackStart> {
   const v = validate(i);
   if (!(await allowRate(pool, "fallbackStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
-  const scan = await scanProof(deps, i.file);
+  const scan = await scanProof(pool, deps, i.file, ctx, keys);
   const hash = await hashPassword(i.password);
   return withTransaction(pool, async (db): Promise<FallbackStart> => {
     let personId = await findPersonByLookup(db, "student_id", i.studentId, keys);
@@ -148,23 +151,35 @@ export async function fallbackStatus(pool: Pool, p: { applicationToken: string }
 export type Resubmit = { status: "otp_sent" } | { status: "pending_review" } | { status: "limit_reached"; message: string } | { status: "not_rejected" } | { status: "unknown" };
 
 /** After a rejection: fix the details or the file and send again. At most 3 resubmissions. */
+interface ResubmitRow { id: string; person_id: string; status: string; attempt_no: number; mobile_verified: boolean }
+/** Why an application cannot be resubmitted (null when it can). */
+function resubmitBlock(a: ResubmitRow | undefined): Resubmit | null {
+  if (!a) return { status: "unknown" };
+  if (a.status !== "rejected") return { status: "not_rejected" };
+  if (a.attempt_no >= 1 + FALLBACK.maxResubmissions) return { status: "limit_reached", message: "You have used all your resubmissions. Please contact the fund." };
+  return null;
+}
+
 export async function fallbackResubmit(
   pool: Pool, p: { applicationToken: string } & Omit<FallbackInput, "studentId">, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<Resubmit> {
   const v = validate({ ...p, studentId: "-" });
-  const scan = await scanProof(deps, p.file);
+  // Before spending a virus scan and a password hash on the upload, make sure the token is real and the application may be resubmitted.
+  const tokenHash = hashToken(p.applicationToken);
+  const early = (await pool.query<ResubmitRow>("SELECT id, person_id, status, attempt_no, mobile_verified FROM fallback_applications WHERE token_hash = $1", [tokenHash])).rows[0];
+  const blocked = resubmitBlock(early);
+  if (blocked) return blocked;
+  const scan = await scanProof(pool, deps, p.file, ctx, keys);
   const hash = await hashPassword(p.password);
   return withTransaction(pool, async (db): Promise<Resubmit> => {
-    const a = (await db.query<{ id: string; person_id: string; status: string; attempt_no: number }>(
-      "SELECT id, person_id, status, attempt_no FROM fallback_applications WHERE token_hash = $1 FOR UPDATE", [hashToken(p.applicationToken)],
-    )).rows[0];
+    const a = (await db.query<ResubmitRow>("SELECT id, person_id, status, attempt_no, mobile_verified FROM fallback_applications WHERE token_hash = $1 FOR UPDATE", [tokenHash])).rows[0];
+    const stillBlocked = resubmitBlock(a); // checked again under the lock: it may have changed while the file was scanned
+    if (stillBlocked) return stillBlocked;
     if (!a) return { status: "unknown" };
-    if (a.status !== "rejected") return { status: "not_rejected" };
-    if (a.attempt_no >= 1 + FALLBACK.maxResubmissions) return { status: "limit_reached", message: "You have used all your resubmissions. Please contact the fund." };
 
     const oldMobile = await getField(db, a.person_id, "signup_mobile", keys);
     const { enc, sha } = await storeSubmission(db, keys, a.person_id, { ...p, studentId: "-" }, v);
-    const sameMobile = oldMobile === v.mobile; // already confirmed with a code
+    const sameMobile = a.mobile_verified && oldMobile === v.mobile; // only a number that was really confirmed with a code can skip the code
     await db.query(
       `UPDATE fallback_applications SET status = $2, attempt_no = attempt_no + 1, proof_type = $3, passing_year = $4, password_hash = $5,
          image_enc = $6, image_mime = $7, image_sha256 = $8, mobile_verified = $9, scan_status = $11, reject_reason = NULL, decided_by = NULL, decided_at = NULL,
@@ -190,6 +205,7 @@ export async function fallbackQueue(pool: Pool, keys: Keys = getKeys()): Promise
   const { rows } = await pool.query<{ id: string; person_id: string; attempt_no: number; proof_type: string; passing_year: number; updated_at: Date; roll_year: number | null; scan_status: "pending" | "clean" }>(
     `SELECT a.id, a.person_id, a.attempt_no, a.proof_type, a.passing_year, a.updated_at, a.scan_status, r.passing_year AS roll_year
        FROM fallback_applications a LEFT JOIN roll_list_entries r USING (person_id)
+       JOIN person_keys pk ON pk.person_id = a.person_id AND pk.wrapped_key IS NOT NULL  -- an erased applicant's proof can no longer be read or reviewed
       WHERE a.status = 'pending_review' AND a.scan_status <> 'infected' ORDER BY a.updated_at`,
   );
   const out: QueueItem[] = [];
@@ -262,16 +278,20 @@ export async function purgeExpiredProofs(pool: Pool, now = new Date(), keys: Key
  * picture is wiped and the application is rejected with a reason, so the student can send a clean copy.
  */
 export async function rescanPendingProofs(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<RescanCount> {
-  const { rows } = await pool.query<{ id: string; person_id: string; image_enc: Buffer }>(
-    "SELECT id, person_id, image_enc FROM fallback_applications WHERE scan_status = 'pending' AND image_enc IS NOT NULL AND status IN ('otp_pending', 'pending_review') ORDER BY updated_at LIMIT $1", [limit]);
+  // Erased applicants (their key is gone) are left out: their pictures can never be read, and would fill the batch every time.
+  const { rows } = await pool.query<{ id: string; person_id: string; image_enc: Buffer; image_sha256: string }>(
+    `SELECT a.id, a.person_id, a.image_enc, a.image_sha256 FROM fallback_applications a
+       JOIN person_keys pk ON pk.person_id = a.person_id AND pk.wrapped_key IS NOT NULL
+      WHERE a.scan_status = 'pending' AND a.image_enc IS NOT NULL AND a.status IN ('otp_pending', 'pending_review') ORDER BY a.updated_at LIMIT $1`, [limit]);
   return rescanEach(rows, deps.scanner ?? getScanner(),
     async (r) => decryptBytes(await dataKey(pool, r.person_id, keys), r.person_id, "fallback_image", r.image_enc),
     (r, result) => withTransaction(pool, async (db) => {
       const clean = result === "clean";
       const done = await db.query(
-        clean ? "UPDATE fallback_applications SET scan_status = 'clean' WHERE id = $1 AND scan_status = 'pending'"
-              : "UPDATE fallback_applications SET scan_status = 'infected', image_enc = NULL, status = 'rejected', reject_reason = $2, decided_at = $3, updated_at = $3 WHERE id = $1 AND scan_status = 'pending'",
-        clean ? [r.id] : [r.id, BLOCKED_MESSAGE, now]);
+        // Only the picture that was scanned: if the student sent a new one meanwhile, its fingerprint differs and nothing is touched.
+        clean ? "UPDATE fallback_applications SET scan_status = 'clean' WHERE id = $1 AND scan_status = 'pending' AND image_sha256 = $2"
+              : "UPDATE fallback_applications SET scan_status = 'infected', image_enc = NULL, status = 'rejected', reject_reason = $3, decided_at = $4, updated_at = $4 WHERE id = $1 AND scan_status = 'pending' AND image_sha256 = $2",
+        clean ? [r.id, r.image_sha256] : [r.id, r.image_sha256, BLOCKED_MESSAGE, now]);
       if (done.rowCount) await appendAudit(db, { action: clean ? "fallback.scan_passed" : "fallback.scan_infected", entityType: "fallback_application", entityId: r.id }, keys);
     }));
 }
