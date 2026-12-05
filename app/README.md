@@ -101,11 +101,17 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - The wording a student sees for blocks, amounts and terms goes through the same translation setup as the rest of the app.
 - Built on the claims table and status machine of #40: this branch is stacked on it.
 
+
 ## File uploads and the virus scan (issue #33)
 - Every upload (claim documents, bills, completion proof, bank photos, sign-up proofs) goes through `file-check.ts` (the real type from the first bytes, JPEG/PNG/PDF only, up to 5 MB) and `virus-scan.ts`. An infected file is refused and nothing of it is kept; only its fingerprint is logged.
 - `uploadDocument()` stores each upload as a **new version** (SHA-256, uploader, time), encrypted under the owner's key; versions are never overwritten or deleted (the database refuses it). `readDocumentVersion()` opens one only after the scan passed, checks the fingerprint, and audits every opening; the caller says which roles may open that kind of document.
 - **Scanner down:** the file is accepted into quarantine (`pending`, shown as "checking"); nobody can open it, and a sign-up proof cannot be approved, until the `documents-rescan` job (every 5 minutes) scans it and it passes. A virus found later wipes the file.
 - `SCAN_PROVIDER=fake` (development, tests; flags the standard EICAR test string) or `clamd` (ClamAV on `CLAMD_HOST:CLAMD_PORT`). Production refuses `fake`. `docker compose --profile scan up` starts a ClamAV container.
+
+## Claims (Phase 2)
+- **Status machine (`src/lib/claim-status.ts`, `src/lib/claims.ts`, issue #40):** the whole plan v0 status map (including the money, bill and course-proof statuses later phases use) is data in `TRANSITIONS`; the database holds the same list (`claim_transitions`, a test compares them) and refuses any other status change. Every change goes through `transition(db, {claimId, to, actor})` inside the caller's transaction: it locks the claim, refuses moves not on the map or not the actor's (students submit, answer, accept, appeal, cancel, upload; staff decide; the system routes and runs clocks), writes the write-once timeline (`claim_events`) and the audit row, and starts or stops the status's clock. Submitting stamps the rule version and the academic year.
+- **Clocks:** draft (30 days), information requested (14), part approval with no reply (7, then cancelled), waiting for funds (60). The deadline is stored on the claim from the claim's own rule version; the `claim-timers` job (every 10 minutes) moves what is due, catches up after downtime, and a second run changes nothing.
+- **Student:** `POST /api/student/claims/{id}/cancel` (any time before a payment is recorded), `GET /api/student/claims/{id}/timeline` (staff shown as "Approver"). Another student's claim answers "not found".
 
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
