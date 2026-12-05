@@ -196,7 +196,8 @@ export async function recordFromStatement(
   const c = await getClaim(db, i.claim_id, { lock: true });
   if (!c || c.status !== "ready_to_pay") return null; // left unmatched: the sponsors are alerted and look at it
   // The bank's UTR: the statement's reference column, or a long number in the narration; never our own reference.
-  const utr = [l.reference, ...l.candidates].map(normaliseUtr).find((u) => u !== i.reference && !utrProblem(u) && /\d{6,}/.test(u))
+  const isIfsc = (u: string) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(u); // the branch code is in many narrations too
+  const utr = [l.reference, ...l.candidates].map(normaliseUtr).find((u) => u !== i.reference && !isIfsc(u) && !utrProblem(u) && /\d{6,}/.test(u))
     ?? `ST${l.id.replace(/-/g, "").slice(0, 20).toUpperCase()}`;
   const { paymentId } = await insertPayment(db, c, {
     payeeVersionId: i.bank_account_version_id, payeeIndex: i.payee_index, amountPaise: Number(i.amount_paise), mode: i.mode, utr, paidOn: l.txn_date,

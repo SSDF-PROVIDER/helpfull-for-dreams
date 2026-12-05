@@ -4,10 +4,11 @@ import { verifyLedger } from "../ledger";
 import { batchFile, cancelBatchItem, exportBatch, listBatches } from "../payment-batches";
 import { pausePayments } from "../payment-safety";
 import { openForPayment, readyToPay, recordPayment } from "../payments";
-import { expectedStatementBalance, importStatement } from "../statements";
+import { importStatement } from "../statements";
 import { istDate } from "../time";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
+import { statementFile } from "./statement-helper";
 import { makeStaff } from "./students-helper";
 import { expectTruncateRefused } from "./truncate-helper";
 
@@ -19,16 +20,8 @@ describe.skipIf(!hasDb)("bulk payment batch export (#68)", () => {
   const exp = (sponsor: string, claimIds: string[]) => exportBatch(db, { sponsorPersonId: sponsor, claimIds, mode: "neft", fromAccount: "Trust CA ...4321" }, {}, new Date(), k);
 
   /** A statement whose debits are the given batch lines as the bank reports them: its UTR, and our reference in the narration. */
-  async function statement(lines: { paise: number; reference: string; bankUtr: string }[]) {
-    let bal = (await expectedStatementBalance(db)).expectedBalancePaise;
-    const [y, m, d] = istDate(new Date()).split("-");
-    const rows = [`Statement ${Math.random()}`, "Date,Narration,Chq./Ref.No.,Withdrawal Amt.,Deposit Amt.,Closing Balance"];
-    for (const l of lines) {
-      bal -= l.paise;
-      rows.push(`${d}/${m}/${y},NEFT DR-SBIN0001234-PRIYA-${l.reference},${l.bankUtr},${(l.paise / 100).toFixed(2)},,${(bal / 100).toFixed(2)}`);
-    }
-    return Buffer.from(rows.join("\n"));
-  }
+  const statement = (lines: { paise: number; reference: string; bankUtr: string }[]) =>
+    statementFile(db, lines.map((l) => ({ dir: "debit" as const, paise: l.paise, ref: l.bankUtr, narration: `NEFT DR-SBIN0001234-PRIYA-${l.reference}` })));
 
   it("exports the selected claims; the statement records and confirms each payment with the bank's UTR", async () => {
     const [sponsor, other] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
@@ -75,6 +68,29 @@ describe.skipIf(!hasDb)("bulk payment batch export (#68)", () => {
     const v = (await db.query<{ id: string }>("SELECT id FROM bank_account_versions WHERE student_person_id = $1 AND status = 'verified'", [student])).rows[0]!.id;
     return (await (await import("../bank")).bankVersion(db, v, k)).accountNumber;
   }
+
+  it("finds the UTR in the narration (not the branch code); a line it cannot record stays unmatched without stopping the import", async () => {
+    const [sponsor, other] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
+    const a = await readyClaim(db, { amountRupees: 300 });
+    const b = await readyClaim(db, { amountRupees: 400 });
+    // b's bank UTR is already on another payment (a typo by hand, say): b cannot be recorded from the statement.
+    const taken = `N${String(Date.now()).slice(-12)}9`; // shaped like a bank UTR
+    const third = await readyClaim(db, { amountRupees: 200 });
+    await recordPayment(db, { claimId: third.claim.id, paidBy: other, utr: taken, mode: "imps", paidOn: istDate(new Date()), amountPaise: third.due, fromAccount: "Trust" }, {}, new Date(), { scanner }, k);
+    const batch = await exp(sponsor, [a.claim.id, b.claim.id]);
+    const [refA, refB] = [a, b].map((c) => `${c.claim.ref.replace(/-/g, "")}P1`);
+    const bankUtr = `N${String(Date.now()).slice(-12)}7`;
+    const file = await statementFile(db, [
+      { dir: "debit", paise: a.due, narration: `NEFT DR-SBIN0001234-${bankUtr}-PRIYA-${refA}` }, // no reference column: the UTR is in the narration
+      { dir: "debit", paise: b.due, ref: taken, narration: `NEFT DR-SBIN0001234-PRIYA-${refB}` },
+    ]);
+    const r = await importStatement(db, { file, uploadedBy: other }, {}, new Date(), k);
+    expect(r).toMatchObject({ matched: 1 });
+    expect((await db.query("SELECT utr FROM payments WHERE claim_id = $1", [a.claim.id])).rows[0]).toEqual({ utr: bankUtr });
+    expect(await status(b.claim.id)).toBe("ready_to_pay"); // still in the batch, the line left for a sponsor
+    expect((await listBatches(db)).find((x) => x.id === batch.batchId)!.items.map((i) => i.status).sort()).toEqual(["exported", "paid"]);
+    expect(r.unmatchedDebits).toBeGreaterThanOrEqual(1);
+  });
 
   it("all or nothing: one claim that cannot be paid stops the batch and is named", async () => {
     const sponsor = await makeStaff(db, "sponsor");

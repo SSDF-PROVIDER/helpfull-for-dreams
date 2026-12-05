@@ -5,14 +5,16 @@ import { verifyLedger } from "../ledger";
 import { currentPause, requestResume } from "../payment-safety";
 import { confirmPayment, recordPayment } from "../payments";
 import { approvePending } from "../staff-admin";
-import { correctPaymentUtr, expectedStatementBalance, importStatement, markBankLine, statementOverview } from "../statements";
+import { correctPaymentUtr, importStatement, markBankLine, statementOverview } from "../statements";
 import { istDate } from "../time";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
+import { acceptedDifference, statementFile } from "./statement-helper";
+import type { StatementRow } from "./statement-helper";
 import { makeStaff } from "./students-helper";
 import { expectTruncateRefused } from "./truncate-helper";
 
-type Row = { dir: "debit" | "credit"; paise: number; ref?: string; narration?: string; date?: string };
+type Row = StatementRow;
 
 describe.skipIf(!hasDb)("bank statement import and matching (#64)", () => {
   const db = testPool();
@@ -20,19 +22,8 @@ describe.skipIf(!hasDb)("bank statement import and matching (#64)", () => {
   afterAll(async () => { await resumeIfPaused(db); await db.end(); });
 
   const today = () => istDate(new Date());
-  const rs = (p: number) => (p / 100).toFixed(2);
-  /** A net-banking CSV that starts from `opening` (by default what the app expects now, plus any accepted difference). */
-  async function csv(rows: Row[], opening?: number): Promise<Buffer> {
-    let bal = opening ?? (await expectedStatementBalance(db)).expectedBalancePaise + await accepted();
-    const lines = [`Statement ${Math.random()}`, "Date,Narration,Chq./Ref.No.,Withdrawal Amt.,Deposit Amt.,Closing Balance"];
-    for (const r of rows) {
-      bal += r.dir === "credit" ? r.paise : -r.paise;
-      const [y, m, d] = (r.date ?? today()).split("-");
-      lines.push(`${d}/${m}/${y},"${r.narration ?? "TRANSFER"}",${r.ref ?? ""},${r.dir === "debit" ? rs(r.paise) : ""},${r.dir === "credit" ? rs(r.paise) : ""},${rs(bal)}`);
-    }
-    return Buffer.from(`${lines.join("\n")}\n`); // the first line makes each file new to the importer
-  }
-  const accepted = async () => Number((await db.query("SELECT accepted_difference_paise AS a FROM bank_statement_imports ORDER BY period_to DESC, uploaded_at DESC LIMIT 1")).rows[0]?.a ?? 0);
+  const csv = (rows: Row[], opening?: number) => statementFile(db, rows, opening);
+  const accepted = () => acceptedDifference(db);
   const unmatched = async () => {
     const o = await statementOverview(db);
     return { debit: o.unmatchedDebits.length, credit: o.unmatchedCredits.length };
@@ -53,11 +44,12 @@ describe.skipIf(!hasDb)("bank statement import and matching (#64)", () => {
     const don = await recordDonation(db, { recordedBy: sponsor, donor: { name: "A Donor" }, amountPaise: 30_000_00, mode: "neft", bankReference: donRef, receivedOn: today() }, new Date(), k);
 
     const [acc0, left0] = [await accepted(), await unmatched()];
+    const unknownRef = utr();
     const file = await csv([
       { dir: "credit", paise: 30_000_00, narration: `NEFT CR-SBIN0001-A DONOR-${donRef}` }, // the reference is only in the narration
       { dir: "debit", paise: p1.due, ref: p1.utr.toLowerCase(), narration: "IMPS P2A" },
       { dir: "debit", paise: p2.due, ref: p2.utr },
-      { dir: "debit", paise: p1.due + 1, ref: utr(), narration: "IMPS P2A UNKNOWN" }, // money left, nothing recorded
+      { dir: "debit", paise: p1.due + 1, ref: unknownRef, narration: "IMPS P2A UNKNOWN" }, // money left, nothing recorded
     ]);
     const r = await importStatement(db, { file, uploadedBy: sponsor }, {}, new Date(), k);
     expect(r).toMatchObject({ linesTotal: 4, linesNew: 4, matched: 3, unmatchedDebits: left0.debit + 1, unmatchedCredits: left0.credit });
@@ -69,7 +61,8 @@ describe.skipIf(!hasDb)("bank statement import and matching (#64)", () => {
     // The unknown debit: a difference, so payments pause and every sponsor is told.
     expect(r.reconciliation).toMatchObject({ differencePaise: acc0 - (p1.due + 1), acceptedDifferencePaise: acc0, ok: false });
     expect(await currentPause(db)).toMatchObject({ kind: "reconciliation" });
-    const told = await db.query("SELECT 1 FROM notifications WHERE template = 'statement.unmatched_debit' AND person_id = $1", [payer]);
+    // Other files' unmatched debits may be told to this new sponsor too: count the alert for this one.
+    const told = await db.query("SELECT 1 FROM notifications WHERE template = 'statement.unmatched_debit' AND person_id = $1 AND vars->>'reference' = $2", [payer, unknownRef]);
     expect(told.rows).toHaveLength(1);
     expect(await verifyLedger(db)).toMatchObject({ ok: true });
 

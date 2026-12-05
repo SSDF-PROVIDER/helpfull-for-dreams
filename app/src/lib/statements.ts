@@ -120,7 +120,19 @@ export async function rematch(db: Db, now = new Date(), keys: Keys = getKeys()):
     "SELECT id, to_char(txn_date, 'YYYY-MM-DD') AS txn_date, direction, amount_paise, reference, narration FROM bank_statement_lines WHERE matched_type = 'unmatched' ORDER BY txn_date, line_no FOR UPDATE",
   );
   let matched = 0;
-  for (const l of rows) if (await matchLine(db, l, now, keys)) matched++;
+  for (const l of rows) {
+    // One line that cannot be recorded (a UTR already used, a ledger refusal) stays unmatched for the sponsors to
+    // look at; it never stops the rest of the statement.
+    await db.query("SAVEPOINT statement_line");
+    try {
+      if (await matchLine(db, l, now, keys)) matched++;
+      await db.query("RELEASE SAVEPOINT statement_line");
+    } catch (e) {
+      if (!(e instanceof DomainError)) throw e;
+      await db.query("ROLLBACK TO SAVEPOINT statement_line");
+      console.warn(`statement line ${l.id} left unmatched: ${e.code} ${e.message}`);
+    }
+  }
   return matched;
 }
 
