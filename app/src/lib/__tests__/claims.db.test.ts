@@ -34,6 +34,7 @@ describe.skipIf(!hasDb)("claim status machine, timeline and timers (#40)", () =>
     const inDb = rows.map((r) => `${r.from_status}>${r.to_status}`).sort();
     expect(inDb).toEqual(CLAIM_STATUSES.flatMap((f) => TRANSITIONS[f].map((t) => `${f}>${t}`)).sort());
     await expect(db.query("INSERT INTO claim_transitions VALUES ('draft', 'paid')")).rejects.toThrow(/write-once/);
+    await expect(db.query("TRUNCATE claim_transitions")).rejects.toThrow(/write-once/);
   });
 
   it("a new claim is a draft with a reference, a first timeline entry and a clock of the draft days", async () => {
@@ -56,6 +57,7 @@ describe.skipIf(!hasDb)("claim status machine, timeline and timers (#40)", () =>
     await expect(moveClaim(db, { claimId: draft.id, to: "approved", actor: me }, new Date(), k)).rejects.toMatchObject({ code: "not_your_move" });
     await expect(db.query("UPDATE claims SET status = 'paid' WHERE id = $1", [draft.id])).rejects.toThrow(/cannot move from awaiting_approver to paid/);
     await expect(db.query("DELETE FROM claims WHERE id = $1", [draft.id])).rejects.toThrow(/never deleted/);
+    await expect(db.query("TRUNCATE claims CASCADE")).rejects.toThrow(/never deleted/);
     expect((await getClaim(db, draft.id))!.status).toBe("awaiting_approver");
   });
 

@@ -95,3 +95,4 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER claim_events_write_once BEFORE UPDATE OR DELETE ON claim_events FOR EACH ROW EXECUTE FUNCTION claim_events_write_once();
 CREATE TRIGGER claim_events_no_truncate BEFORE TRUNCATE ON claim_events FOR EACH STATEMENT EXECUTE FUNCTION claim_events_write_once();
 CREATE TRIGGER claim_transitions_fixed BEFORE INSERT OR UPDATE OR DELETE ON claim_transitions FOR EACH ROW EXECUTE FUNCTION claim_events_write_once();
+CREATE TRIGGER claim_transitions_no_truncate BEFORE TRUNCATE ON claim_transitions FOR EACH STATEMENT EXECUTE FUNCTION claim_events_write_once();
