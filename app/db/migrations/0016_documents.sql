@@ -28,9 +28,28 @@ CREATE TABLE document_versions (
   uploaded_at  timestamptz NOT NULL DEFAULT now(),
   UNIQUE (document_id, version),
   CHECK ((scan_status = 'pending') = (scanned_at IS NULL)),
-  CHECK (content_enc IS NOT NULL OR scan_status = 'infected')
+  CHECK (content_enc IS NOT NULL OR scan_status = 'infected'),
+  CHECK (scan_status <> 'infected' OR content_enc IS NULL)           -- an infected file keeps no bytes
 );
 CREATE INDEX document_versions_pending ON document_versions (uploaded_at) WHERE scan_status = 'pending';
+
+-- What a document is, whose it is and what it belongs to never change (the bytes are encrypted for the owner, so changing
+-- the owner would make every version unreadable), and a document is never deleted.
+CREATE FUNCTION documents_guard() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'documents are never deleted' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  IF (NEW.id, NEW.owner_person_id, NEW.kind, NEW.subject_type, NEW.subject_id, NEW.created_by, NEW.created_at)
+     IS DISTINCT FROM (OLD.id, OLD.owner_person_id, OLD.kind, OLD.subject_type, OLD.subject_id, OLD.created_by, OLD.created_at) THEN
+    RAISE EXCEPTION 'a document''s owner, kind and subject are immutable' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER documents_guard BEFORE UPDATE OR DELETE ON documents
+  FOR EACH ROW EXECUTE FUNCTION documents_guard();
 
 -- Never overwritten, never deleted. The only change allowed is the scan result on a version still in quarantine
 -- (and wiping the bytes when that result is "infected").

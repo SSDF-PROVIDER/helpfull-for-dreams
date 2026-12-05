@@ -1,4 +1,9 @@
 import { connect } from "node:net";
+import { appendAudit } from "./audit";
+import type { Keys } from "./crypto";
+import type { Db } from "./db-types";
+import { auditCtx } from "./request-context";
+import type { RequestCtx } from "./request-context";
 import { FileError } from "./file-check";
 import { parseEnv } from "./env";
 
@@ -7,6 +12,26 @@ import { parseEnv } from "./env";
  * reached the file is accepted into QUARANTINE: nobody can open it until a later scan passes.
  */
 export type ScanResult = { status: "clean" } | { status: "infected"; signature: string } | { status: "unavailable"; reason: string };
+/**
+ * Combines several rescans into one job result. Every rescan has already run; if one of them threw, or a result could
+ * not be written down, this throws so the job shows as failed and someone notices.
+ */
+export function summarizeRescans(results: PromiseSettledResult<RescanCount>[]): Omit<RescanCount, "failed"> {
+  const rejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (rejected) throw rejected.reason;
+  const counts = results.map((r) => (r as PromiseFulfilledResult<RescanCount>).value);
+  const sum = (key: keyof RescanCount) => counts.reduce((total, c) => total + c[key], 0);
+  if (sum("failed") > 0) throw new Error(`${sum("failed")} scan results could not be recorded; they will be tried again`);
+  return { clean: sum("clean"), infected: sum("infected"), stillPending: sum("stillPending") };
+}
+
+/** Writes down that an infected file was refused, by its fingerprint only (nothing of the file is kept). */
+export async function recordInfectedRefusal(
+  db: Db, p: { source: "document" | "fallback"; sha256: string; actorPersonId?: string; subjectPersonId?: string; ctx?: RequestCtx }, keys?: Keys,
+): Promise<void> {
+  await appendAudit(db, { action: `${p.source}.refused_infected`, entityType: `${p.source}_upload`, entityId: p.sha256, ...(p.actorPersonId ? { actorPersonId: p.actorPersonId } : {}), ...(p.subjectPersonId ? { subjectPersonId: p.subjectPersonId } : {}), ...auditCtx(p.ctx ?? {}) }, keys);
+}
+
 /** What a person is told when a file is refused or rejected because of a virus. */
 export const BLOCKED_MESSAGE = "The file was blocked by the virus check. Please send a clean copy.";
 
@@ -78,7 +103,7 @@ export async function screenFile(scanner: Scanner, bytes: Buffer): Promise<"clea
   return r.status === "clean" ? "clean" : "pending";
 }
 
-export interface RescanCount { clean: number; infected: number; stillPending: number }
+export interface RescanCount { clean: number; infected: number; stillPending: number; /** results that could not be written down: the file stays in quarantine and the next run tries again */ failed: number }
 
 /**
  * Scans files that were accepted while the scanner was down. `read` gets a file's bytes (it may throw, for example
@@ -88,13 +113,13 @@ export interface RescanCount { clean: number; infected: number; stillPending: nu
 export async function rescanEach<Row>(
   rows: Row[], scanner: Scanner, read: (row: Row) => Promise<Buffer>, apply: (row: Row, result: "clean" | "infected") => Promise<void>,
 ): Promise<RescanCount> {
-  const out: RescanCount = { clean: 0, infected: 0, stillPending: 0 };
+  const out: RescanCount = { clean: 0, infected: 0, stillPending: 0, failed: 0 };
   for (const [index, row] of rows.entries()) {
     let bytes: Buffer;
     try { bytes = await read(row); } catch { out.stillPending++; continue; }
     const res = await scanner.scan(bytes);
     if (res.status === "unavailable") { out.stillPending += rows.length - index; break; }
-    await apply(row, res.status);
+    try { await apply(row, res.status); } catch { out.failed++; continue; } // one bad row must not stop the others
     out[res.status]++;
   }
   return out;
