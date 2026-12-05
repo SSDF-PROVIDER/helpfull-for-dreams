@@ -1,0 +1,52 @@
+import type { WizardCategory, WizardCourseTerms, WizardDraft } from "@/components/client/claim-wizard";
+import { periodPhrase } from "@/components/category-fields";
+import { t } from "@/i18n";
+import { allowanceForAll } from "./allowance";
+import type { Allowance } from "./allowance";
+import { listCategories } from "./categories";
+import type { CategoryVersion } from "./categories";
+import { blockFacts, blocksFor } from "./claim-checks";
+import type { BlockFacts } from "./claim-checks";
+import type { DraftView } from "./claim-form";
+import type { Db } from "./db-types";
+import { documentsFor } from "./documents";
+import { formatRupees } from "./money";
+import { currentRuleSet } from "./settings";
+import { lastDayBefore } from "./time";
+
+/** A category as the claim form shows it to this student: what is left of it and which kinds of claim are blocked now. */
+export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowance: Allowance): WizardCategory {
+  const blocked: WizardCategory["blocked"] = {};
+  for (const type of c.claimTypes) {
+    const blocks = blocksFor(facts, { claimType: type, emergency: c.emergency });
+    if (blocks.length > 0) blocked[type] = blocks.map((b) => b.message).join(" ");
+  }
+  return {
+    id: c.categoryId, name: c.name, group: c.group, description: c.description, period: periodPhrase(c.supportPeriod), maxText: formatRupees(c.maxPaise),
+    // A per-incident category shares nothing between claims, so there is no "left" to show.
+    leftText: c.supportPeriod === "per_incident" ? "" : t("{left} left.", { left: formatRupees(allowance.leftPaise) }),
+    claimTypes: c.claimTypes, emergency: c.emergency, course: c.claimTypes.includes("staged"), blocked,
+  };
+}
+
+/** Everything the claim form and the home page need about this student, read once. */
+export async function loadWizardContext(db: Db, studentPersonId: string, now = new Date()) {
+  const [categories, facts, rules] = await Promise.all([listCategories(db), blockFacts(db, studentPersonId, now), currentRuleSet(db)]);
+  const allowance = await allowanceForAll(db, studentPersonId, categories, now);
+  const courseTerms: WizardCourseTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days };
+  return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!)), allowance, facts, courseTerms };
+}
+
+/** A saved draft as the claim form needs it to carry on where the student stopped. */
+export async function toWizardDraft(db: Db, view: DraftView): Promise<WizardDraft> {
+  const { claim, details, category } = view;
+  const paiseText = (paise: number) => String(paise / 100);
+  return {
+    id: claim.id, categoryId: category.categoryId, claimType: claim.claimType,
+    amount: claim.amountRequestedPaise === null ? "" : paiseText(claim.amountRequestedPaise),
+    purpose: details.purpose, billNumber: details.billNumber, vendor: details.vendor, billDate: details.billDate ?? "", courseEndDate: details.courseEndDate ?? "",
+    items: details.items.map((i) => ({ description: i.description, price: paiseText(i.amountPaise) })),
+    documents: (await documentsFor(db, "claim", claim.id)).map((d) => ({ documentId: d.documentId, kind: d.kind, version: d.version, checking: d.scanStatus === "pending" })),
+    expiresOn: claim.timerDueAt ? lastDayBefore(claim.timerDueAt) : "",
+  };
+}

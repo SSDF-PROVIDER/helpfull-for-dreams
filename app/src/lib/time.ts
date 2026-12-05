@@ -27,6 +27,13 @@ export const addIstDays = (d: Date, n: number): Date => new Date(startOfIstDay(d
  */
 export const deadlineAfterDays = (from: Date, days: number): Date => addIstDays(from, days + 1);
 
+/**
+ * The last day something is still allowed when it expires at `deadline` (a start-of-day instant, see deadlineAfterDays),
+ * as a date in words in India time, for example "15 September 2026". Used for "your draft is kept until ...".
+ */
+export const lastDayBefore = (deadline: Date): string =>
+  new Date(deadline.getTime() - 1).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+
 export const istHour = (d: Date): number => new Date(d.getTime() + IST_OFFSET_MS).getUTCHours();
 /** 0 = Sunday ... 6 = Saturday, on the Indian calendar. */
 export const istWeekday = (d: Date): number => new Date(d.getTime() + IST_OFFSET_MS).getUTCDay();
