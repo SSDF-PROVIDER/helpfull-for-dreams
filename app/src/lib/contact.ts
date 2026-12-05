@@ -83,7 +83,7 @@ export async function verifyContactChange(
 
 /** Applies changes whose 48 hours are over. Run frequently (the scheduled-jobs issue wires it in). */
 export async function applyDueContactChanges(pool: Pool, now = new Date(), deps: Deps = defaultDeps(), keys: Keys = getKeys()): Promise<number> {
-  const due = await pool.query<{ id: string }>("SELECT id FROM contact_change_requests WHERE status = 'cooling_off' AND apply_after <= $1", [now]);
+  const due = await pool.query<{ id: string }>("SELECT id FROM contact_change_requests WHERE status = 'cooling_off' AND apply_after <= $1 AND field <> 'bank'" /* bank changes: bank.ts */, [now]);
   let applied = 0;
   for (const { id } of due.rows) {
     await withTransaction(pool, async (db) => {
@@ -122,6 +122,8 @@ export async function reportChange(pool: Pool, p: { token: string }, ctx: Ctx = 
     if (c && (c.status === "otp_pending" || c.status === "cooling_off")) {
       await db.query("UPDATE contact_change_requests SET status = 'cancelled', cancelled_at = $2, cancel_reason = 'reported' WHERE id = $1", [c.id, now]);
       await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = $2", [c.person_id, `pending_${c.field}`]);
+      // A reported bank change throws the new bank details away (#60).
+      if (c.field === "bank") await db.query("UPDATE bank_account_versions SET status = 'cancelled' WHERE change_request_id = $1 AND status IN ('otp_pending', 'pending_check', 'review')", [c.id]);
     }
     if (a && (a.status === "pending_admin" || a.status === "cooling_off")) {
       await db.query("UPDATE account_recoveries SET status = 'cancelled', cancelled_at = $2 WHERE id = $1", [a.id, now]);

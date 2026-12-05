@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRupees, parseRupees, rupees } from "../money";
+import { formatRupees, parseRupees, rupees, rupeesText } from "../money";
 
 describe("money", () => {
   it("rupees to paise", () => {
@@ -11,6 +11,7 @@ describe("money", () => {
     expect(formatRupees(124_000_00)).toBe("₹1,24,000");
     expect(formatRupees(150050)).toBe("₹1,500.50");
     expect(formatRupees(100)).toBe("₹1");
+    expect(rupeesText(1_234_50)).toBe("1,234.50"); // the same digits without the symbol, for SMS and receipts
   });
   it("reads an amount typed in a form: whole rupees or up to two decimals, nothing else", () => {
     expect(parseRupees(500)).toBe(50000);
