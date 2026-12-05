@@ -34,12 +34,16 @@ export class FundsError extends DomainError {
   }
 }
 
-/** What is paid now: the approved amount, or the first part of a staged (course) claim. */
+/**
+ * What is paid now: the approved amount, or the first part of a staged (course) claim, at the share the claim was
+ * submitted with (stored on the claim, #43; the rules in force then when none was stored).
+ */
 export async function amountDueNow(db: Db, c: Claim): Promise<number> {
   const amount = c.amountApprovedPaise ?? c.amountRequestedPaise;
   if (amount === null) throw new Error(`claim ${c.ref} has no amount`);
   if (c.claimType !== "staged") return amount;
-  const pct = (await ruleSetVersion(db, c.ruleVersion))!.values.course_first_part_pct;
+  const stored = (await db.query<{ first_part_pct: number | null }>("SELECT first_part_pct FROM claims WHERE id = $1", [c.id])).rows[0]?.first_part_pct ?? null;
+  const pct = stored ?? (await ruleSetVersion(db, c.ruleVersion))!.values.course_first_part_pct;
   return Math.floor((amount * pct) / 100);
 }
 

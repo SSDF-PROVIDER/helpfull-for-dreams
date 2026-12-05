@@ -67,6 +67,6 @@ describe("dates people type", () => {
   it("accepts today and earlier (India time), and names the problem otherwise", () => {
     expect(pastDateProblem("date paid", "2026-12-06", now)).toBeNull();
     expect(pastDateProblem("date paid", "2026-12-07", now)).toBe("date paid: cannot be in the future");
-    for (const bad of ["2026-02-30", "5/12/2026", ""]) expect(pastDateProblem("date paid", bad, now)).toBe("date paid: YYYY-MM-DD");
+    for (const bad of ["2026-02-30", "2026-13-01", "5/12/2026", ""]) expect(pastDateProblem("date paid", bad, now)).toBe("date paid: YYYY-MM-DD");
   });
 });

@@ -33,6 +33,11 @@ export interface UploadInput {
   kind?: DocumentKind; subjectType?: string; subjectId?: string;
   /** Or a new version of one that exists. */
   documentId?: string;
+  /**
+   * Runs inside the same transaction, before anything is stored. Throw to refuse. A caller uses it to take a lock on whatever
+   * the document belongs to and re-check it, so a change to that thing (such as submitting a claim) cannot slip in between.
+   */
+  guard?: (db: Db) => Promise<void>;
 }
 
 export interface Uploaded { documentId: string; versionId: string; version: number; scanStatus: "clean" | "pending"; sha256: string }
@@ -59,6 +64,7 @@ export async function uploadDocument(
     throw e;
   }
   return withTransaction(pool, async (db) => {
+    await i.guard?.(db);
     let documentId = i.documentId;
     if (documentId) {
       // Locking the document row numbers versions one at a time, so two uploads at once get versions 2 and 3.

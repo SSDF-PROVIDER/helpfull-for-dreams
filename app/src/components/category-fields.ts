@@ -7,6 +7,11 @@ import type { SupportPeriod } from "@/lib/domain";
 const PERIOD_WORDS: Record<SupportPeriod, string> = {
   monthly: tr("Every month"), per_semester: tr("Every semester"), per_year: tr("Every year"), one_time: tr("One time only"), per_incident: tr("Each incident"),
 };
+const PERIOD_PHRASES: Record<SupportPeriod, string> = {
+  monthly: tr("each month"), per_semester: tr("each semester"), per_year: tr("each year"), one_time: tr("in total, one time only"), per_incident: tr("for each incident"),
+};
+/** How often the Max renews, as part of a sentence for students: "Up to ₹3,000 each year". */
+export const periodPhrase = (p: SupportPeriod): string => t(PERIOD_PHRASES[p]);
 export const periodLabel = (p: SupportPeriod): string => t(PERIOD_WORDS[p]);
 
 /** Rupees with paise: the same two decimals the server accepts (parseRupees). */
