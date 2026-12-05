@@ -138,7 +138,9 @@ export async function dailyLimit(db: Db, now = new Date(), exceptClaimId?: strin
  * Whether this claim may be paid to this account now, or what stops it: the pause, the same-account hold, or the
  * daily limit. Null means go ahead.
  */
-export async function paymentGate(db: Db, p: { claimId: string; payeeIndex: string; amountPaise: number }, now = new Date()): Promise<Gate | null> {
+export async function paymentGate(
+  db: Db, p: { claimId: string; payeeIndex: string; amountPaise: number; /** Earlier lines to the same account in the batch being made (#68). */ sameAccountInBatch?: number }, now = new Date(),
+): Promise<Gate | null> {
   if (await currentPause(db)) return { code: "paused", message: "Payments are paused" };
   const hold = await accountHold(db, p, now);
   if (hold) return hold;
@@ -150,12 +152,14 @@ export async function paymentGate(db: Db, p: { claimId: string; payeeIndex: stri
 }
 
 /** Same bank account paid too often recently, and no sponsor has reviewed this claim's payment to it. */
-async function accountHold(db: Db, p: { claimId: string; payeeIndex: string }, now: Date): Promise<Gate | null> {
+async function accountHold(db: Db, p: { claimId: string; payeeIndex: string; sameAccountInBatch?: number }, now: Date): Promise<Gate | null> {
   const rules = (await currentRuleSet(db)).values;
   const recent = Number((await db.query<{ n: string }>(
-    "SELECT count(*) AS n FROM payments WHERE payee_index = $1 AND status <> 'returned' AND recorded_at > $2 AND recorded_at <= $3",
-    [p.payeeIndex, new Date(now.getTime() - rules.same_account_hold_days * DAY_MS), now],
-  )).rows[0]!.n);
+    // Payments made, and payments on their way in an exported bank batch (#68) for other claims.
+    `SELECT (SELECT count(*) FROM payments WHERE payee_index = $1 AND status <> 'returned' AND recorded_at > $2 AND recorded_at <= $3)
+          + (SELECT count(*) FROM payment_batch_items WHERE payee_index = $1 AND status = 'exported' AND claim_id <> $4) AS n`,
+    [p.payeeIndex, new Date(now.getTime() - rules.same_account_hold_days * DAY_MS), now, p.claimId],
+  )).rows[0]!.n) + (p.sameAccountInBatch ?? 0);
   if (recent < rules.same_account_hold_count) return null;
   const reviewed = (await db.query("SELECT 1 FROM payment_hold_releases WHERE claim_id = $1 AND payee_index = $2", [p.claimId, p.payeeIndex])).rows.length > 0;
   return reviewed ? null : { code: "account_hold", message: `This bank account was paid ${recent} times in the last ${rules.same_account_hold_days} days. A sponsor must review it before it is paid again.`, extra: { recent } };

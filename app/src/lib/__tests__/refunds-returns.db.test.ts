@@ -4,11 +4,12 @@ import { poolSummary, sourceBalances, verifyLedger } from "../ledger";
 import { confirmPayment, recordPayment } from "../payments";
 import { listRefunds, recordRefundPaid, requestRefund } from "../refunds";
 import { approvePending } from "../staff-admin";
-import { expectedStatementBalance, importStatement } from "../statements";
+import { importStatement } from "../statements";
 import { cancelStudentReturn, confirmStudentReturn, listStudentReturns, recordStudentReturn } from "../student-returns";
 import { istDate } from "../time";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
+import { statementFile } from "./statement-helper";
 import { makeStaff } from "./students-helper";
 import { expectTruncateRefused } from "./truncate-helper";
 
@@ -77,17 +78,10 @@ describe.skipIf(!hasDb)("refunds, reversals and student returns (#69)", () => {
     const refundUtr = utr();
     await recordRefundPaid(db, { refundId, paidBy: sponsor, utr: refundUtr, mode: "neft", paidOn: today() }, new Date(), k);
 
-    let bal = (await expectedStatementBalance(db)).expectedBalancePaise;
-    const [y, m, d] = today().split("-");
-    const row = (dir: "debit" | "credit", paise: number, ref: string) => {
-      bal += dir === "credit" ? paise : -paise;
-      return `${d}/${m}/${y},TRANSFER,${ref},${dir === "debit" ? (paise / 100).toFixed(2) : ""},${dir === "credit" ? (paise / 100).toFixed(2) : ""},${(bal / 100).toFixed(2)}`;
-    };
-    const lines = [`Statement ${Math.random()}`, "Date,Narration,Chq./Ref.No.,Withdrawal Amt.,Deposit Amt.,Closing Balance"];
-    lines.push(row("credit", 900_00, (await listStudentReturns(db, s.personId, { studentPersonId: s.personId }))[0]!.utr));
-    // The donation's own credit arrived on an earlier statement; this one shows the refund going out.
-    lines.push(row("debit", 2_000_00, refundUtr));
-    const out = await importStatement(db, { file: Buffer.from(lines.join("\n")), uploadedBy: sponsor }, {}, new Date(), k);
+    const returnUtr = (await listStudentReturns(db, s.personId, { studentPersonId: s.personId }))[0]!.utr;
+    // The donation's own credit arrived on an earlier statement; this one shows the return coming in and the refund going out.
+    const file = await statementFile(db, [{ dir: "credit", paise: 900_00, ref: returnUtr }, { dir: "debit", paise: 2_000_00, ref: refundUtr }]);
+    const out = await importStatement(db, { file, uploadedBy: sponsor }, {}, new Date(), k);
     expect(out).toMatchObject({ matched: 2 });
     expect((await listStudentReturns(db, s.personId, { studentPersonId: s.personId })).find((x) => x.id === r.id)).toMatchObject({ status: "confirmed", confirmedVia: "statement" });
     expect((await listRefunds(db)).find((x) => x.id === refundId)).toMatchObject({ status: "paid", onStatement: true });
