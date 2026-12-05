@@ -37,6 +37,8 @@ export const SETTINGS = {
   course_first_part_pct: { kind: "int", default: 60, min: 40, max: 60, unit: "percent", description: "Share of a course paid before completion (60, or 40)" },
   course_proof_due_days: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Days after the course ends to submit proof" },
   course_unfinished_per_student: { kind: "int", default: 1, min: 1, max: 5, unit: "courses", description: "Unfinished staged courses per student" },
+  academic_year_start_month: { kind: "int", default: 6, min: 1, max: 12, unit: "month", description: "Month the academic year starts (6 = June); allowances reset and graduation happens then" },
+  graduation_review_days_before: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Admin gets the graduation review list, and final-year students a notice, this many days before the rollover" },
   graduate_claim_window_years: { kind: "int", default: 3, min: 0, max: 10, unit: "years", description: "Years after the passing year a graduate can still claim" },
   // time limits
   approver_sla_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Time an approver has to decide" },
