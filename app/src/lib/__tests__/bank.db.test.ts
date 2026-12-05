@@ -54,6 +54,14 @@ describe.skipIf(!hasDb)("student bank details and sponsor verification (#60)", (
     expect(inbox.rows).toHaveLength(1);
   });
 
+  it("two forms sent at once: one is taken, the other is told a check is waiting", async () => {
+    const s = await makeStudent(db);
+    const results = await Promise.allSettled([submit(s.personId), submit(s.personId, { accountNumber: "555566667777" })]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "in_progress" } });
+    expect((await db.query("SELECT 1 FROM bank_account_versions WHERE student_person_id = $1", [s.personId])).rows).toHaveLength(1);
+  });
+
   it("the account number and name are stored only encrypted", async () => {
     const s = await makeStudent(db);
     await submit(s.personId, { accountNumber: "998877665544" });

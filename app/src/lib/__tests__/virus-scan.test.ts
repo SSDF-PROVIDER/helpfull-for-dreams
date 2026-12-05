@@ -1,8 +1,9 @@
 import { createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import type { RescanCount } from "../virus-scan";
 import { FileError } from "../file-check";
-import { ClamdScanner, EICAR, FakeScanner, rescanEach, screenFile } from "../virus-scan";
+import { ClamdScanner, EICAR, FakeScanner, rescanEach, screenFile, summarizeRescans } from "../virus-scan";
 import { infectedJpeg, jpeg } from "./files";
 
 describe("the fake scanner (development and tests)", () => {
@@ -39,18 +40,18 @@ describe("scanning files that waited in quarantine", () => {
   };
   it("passes clean files, flags infected ones, and tells apply what happened to each", async () => {
     const { count, applied } = await run(new FakeScanner());
-    expect(count).toEqual({ clean: 2, infected: 1, stillPending: 0 });
+    expect(count).toEqual({ clean: 2, infected: 1, stillPending: 0, failed: 0 });
     expect(applied).toEqual([["a", "clean"], ["b", "infected"], ["c", "clean"]]);
   });
   it("a scanner that is down changes nothing and is asked only once", async () => {
     const down = new FakeScanner(); down.down = true;
     const { count, applied } = await run(down);
-    expect(count).toEqual({ clean: 0, infected: 0, stillPending: rows.length });
+    expect(count).toEqual({ clean: 0, infected: 0, stillPending: rows.length, failed: 0 });
     expect(applied).toEqual([]);
   });
   it("a file that cannot be read stays as it is and the others carry on", async () => {
     const { count, applied } = await run(new FakeScanner(), async (r) => { if (r.id === "a") throw new Error("owner erased"); return r.file; });
-    expect(count).toEqual({ clean: 1, infected: 1, stillPending: 1 });
+    expect(count).toEqual({ clean: 1, infected: 1, stillPending: 1, failed: 0 });
     expect(applied.map(([id]) => id)).toEqual(["b", "c"]);
   });
   it("when the scanner goes down part way, the earlier results stand and the rest wait", async () => {
@@ -59,11 +60,30 @@ describe("scanning files that waited in quarantine", () => {
     let calls = 0;
     flaky.scan = async (b) => (++calls === 2 ? { status: "unavailable", reason: "went down" } : original(b));
     const { count, applied } = await run(flaky);
-    expect(count).toEqual({ clean: 1, infected: 0, stillPending: 2 });
+    expect(count).toEqual({ clean: 1, infected: 0, stillPending: 2, failed: 0 });
     expect(applied).toEqual([["a", "clean"]]);
   });
   it("nothing to do is fine", async () => {
-    expect(await rescanEach([], new FakeScanner(), async () => Buffer.alloc(0), async () => {})).toEqual({ clean: 0, infected: 0, stillPending: 0 });
+    expect(await rescanEach([], new FakeScanner(), async () => Buffer.alloc(0), async () => {})).toEqual({ clean: 0, infected: 0, stillPending: 0, failed: 0 });
+  });
+  it("a result that cannot be written down is counted as failed and the other files carry on", async () => {
+    const applied: string[] = [];
+    const count = await rescanEach(rows, new FakeScanner(), async (r) => r.file, async (r) => { if (r.id === "b") throw new Error("database busy"); applied.push(r.id); });
+    expect(count).toEqual({ clean: 2, infected: 0, stillPending: 0, failed: 1 });
+    expect(applied).toEqual(["a", "c"]);
+  });
+});
+
+describe("combining rescans into one job result", () => {
+  const ok = (over: Partial<RescanCount> = {}): PromiseSettledResult<RescanCount> => ({ status: "fulfilled", value: { clean: 0, infected: 0, stillPending: 0, failed: 0, ...over } });
+  it("adds the counts up", () => {
+    expect(summarizeRescans([ok({ clean: 2, infected: 1 }), ok({ clean: 1, stillPending: 3 })])).toEqual({ clean: 3, infected: 1, stillPending: 3 });
+  });
+  it("fails the job when one rescan threw, so it is noticed", () => {
+    expect(() => summarizeRescans([ok(), { status: "rejected", reason: new Error("database down") }])).toThrow("database down");
+  });
+  it("fails the job when a result could not be written down, saying how many", () => {
+    expect(() => summarizeRescans([ok({ failed: 2 }), ok({ failed: 1 })])).toThrow("3 scan results could not be recorded");
   });
 });
 

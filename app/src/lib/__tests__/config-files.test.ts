@@ -11,7 +11,6 @@ import { environmentProblems } from "../startup-check";
  */
 const appDir = path.join(import.meta.dirname, "..", "..", ".."); // wherever the app folder is
 const root = path.join(appDir, ".."); // the repository
-const read = (...p: string[]) => readFileSync(path.join(root, ...p), "utf8");
 const envExample = readFileSync(path.join(appDir, ".env.example"), "utf8");
 
 /** The settings in .env.example that are switched on (not commented out). */
@@ -41,9 +40,11 @@ describe(".env.example", () => {
   });
 });
 
-describe.skipIf(!existsSync(path.join(root, "docker-compose.yml")))("docker compose and CI", () => {
-  const files: [string, string][] = [["docker-compose.yml", read("docker-compose.yml")], [".github/workflows/ci.yml", read(".github", "workflows", "ci.yml")]];
-  it.each(files)("%s uses only the development keys from code", (_name, text) => {
+// Skipped when the app is run without the rest of the repository. The files are read inside the tests, never while collecting them.
+const composeFile = path.join(root, "docker-compose.yml"), ciFile = path.join(root, ".github", "workflows", "ci.yml");
+describe.skipIf(!existsSync(composeFile) || !existsSync(ciFile))("docker compose and CI", () => {
+  it.each([["docker-compose.yml", composeFile], [".github/workflows/ci.yml", ciFile]])("%s uses only the development keys from code", (_name, file) => {
+    const text = readFileSync(file, "utf8");
     const master = valuesOf(text, "MASTER_KEY"), index = valuesOf(text, "INDEX_KEY");
     expect(master.length).toBeGreaterThan(0);
     expect(index.length).toBeGreaterThan(0);
@@ -51,9 +52,8 @@ describe.skipIf(!existsSync(path.join(root, "docker-compose.yml")))("docker comp
     expect(new Set(index)).toEqual(new Set([DEV_INDEX_KEY]));
   });
   it("compose runs every service in the development environment with the fake providers", () => {
-    const compose = files[0]![1];
+    const compose = readFileSync(composeFile, "utf8");
     expect(valuesOf(compose, "APP_ENV").every((v) => v === "development")).toBe(true);
     expect(valuesOf(compose, "SMS_PROVIDER").every((v) => v === "fake")).toBe(true);
   });
-  it("the app folder is where the tests think it is", () => expect(existsSync(path.join(appDir, "package.json"))).toBe(true));
 });

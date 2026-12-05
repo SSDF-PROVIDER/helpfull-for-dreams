@@ -12,7 +12,7 @@ import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
 import type { Role } from "./permissions";
 import { withTransaction } from "./tx";
-import { getScanner, rescanEach, screenFile } from "./virus-scan";
+import { getScanner, recordInfectedRefusal, rescanEach, screenFile } from "./virus-scan";
 import type { RescanCount, Scanner } from "./virus-scan";
 
 /**
@@ -54,7 +54,7 @@ export async function uploadDocument(
   try { scanStatus = await screenFile(deps.scanner ?? getScanner(), i.file); } // the scan runs before any database transaction is held open
   catch (e) {
     if (e instanceof FileError && e.code === "infected") {
-      await appendAudit(pool, { actorPersonId: i.uploadedBy, action: "document.refused_infected", entityType: "document_upload", entityId: info.sha256, subjectPersonId: i.ownerPersonId, ...auditCtx(ctx) }, keys);
+      await recordInfectedRefusal(pool, { source: "document", sha256: info.sha256, actorPersonId: i.uploadedBy, subjectPersonId: i.ownerPersonId, ctx }, keys);
     }
     throw e;
   }
@@ -129,8 +129,11 @@ export async function readDocumentVersion(
  */
 export async function rescanPending(pool: Pool, deps: { scanner?: Scanner } = {}, now = new Date(), keys: Keys = getKeys(), limit = 50): Promise<RescanCount> {
   const { rows } = await pool.query<{ id: string; document_id: string; owner_person_id: string; content_enc: Buffer; sha256: string }>(
+    // Files of erased people (their key is gone) can never be read or scanned, so they are left out; otherwise they would
+    // fill the batch every time and block everything behind them.
     `SELECT v.id, v.document_id, d.owner_person_id, v.content_enc, v.sha256 FROM document_versions v JOIN documents d ON d.id = v.document_id
-     WHERE v.scan_status = 'pending' AND v.content_enc IS NOT NULL ORDER BY v.uploaded_at LIMIT $1`, [limit]);
+       JOIN person_keys pk ON pk.person_id = d.owner_person_id AND pk.wrapped_key IS NOT NULL
+      WHERE v.scan_status = 'pending' AND v.content_enc IS NOT NULL ORDER BY v.uploaded_at LIMIT $1`, [limit]);
   return rescanEach(rows, deps.scanner ?? getScanner(),
     async (r) => decryptBytes(await dataKey(pool, r.owner_person_id, keys), r.owner_person_id, PURPOSE, r.content_enc),
     (r, result) => withTransaction(pool, async (db) => {

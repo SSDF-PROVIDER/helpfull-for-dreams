@@ -175,6 +175,20 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       expect(r.stillPending).toBeGreaterThanOrEqual(1);
       expect((await listVersions(db, up.documentId))[0]!.scanStatus).toBe("pending");
     });
+    it("files of erased people never fill the batch and block the ones behind them", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const erased = await createPerson(db, k);
+      const stuck = await newDoc(erased, pdf("erased owner"), {}, down); // the oldest pending file
+      await destroyPersonData(db, erased);
+      const live = await newDoc(await createPerson(db, k), pdf("behind it"), {}, down);
+      for (let i = 0; i < 100; i++) { // one file per batch: the live one must be reached
+        const r = await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k, 1);
+        if (r.clean + r.infected === 0) break;
+      }
+      expect((await listVersions(db, live.documentId))[0]!.scanStatus).toBe("clean");
+      expect((await listVersions(db, stuck.documentId))[0]!.scanStatus).toBe("pending");
+      expect(await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k)).toMatchObject({ stillPending: 0, failed: 0 }); // nothing is stuck in the queue
+    });
     it("two workers scanning at the same moment record the result once", async () => {
       const { up } = await quarantined();
       await Promise.all([rescanPending(db, { scanner: new FakeScanner() }, new Date(), k), rescanPending(db, { scanner: new FakeScanner() }, new Date(), k)]);
@@ -265,6 +279,21 @@ describe.skipIf(!hasDb)("documents, versions and the virus scan (#33)", () => {
       await expect(db.query("UPDATE document_versions SET uploaded_by = $2 WHERE id = $1", [q.versionId, await createPerson(db, k)])).rejects.toThrow(/content is immutable/);
       await expect(db.query("UPDATE document_versions SET content_enc = $2, scan_status = 'clean', scanned_at = now() WHERE id = $1", [q.versionId, Buffer.from("swapped")])).rejects.toThrow(/only be removed/);
       await db.query("UPDATE document_versions SET scan_status = 'clean', scanned_at = now() WHERE id = $1", [q.versionId]); // the scan result itself is allowed
+    });
+    it("a document's owner, kind and subject never change, and a document is never deleted", async () => {
+      const b = await bill(), other = await createPerson(db, k);
+      for (const [column, value] of [["owner_person_id", other], ["kind", "claim_proof"], ["subject_type", "bill"], ["subject_id", randomUUID()], ["created_by", other]] as const) {
+        await expect(db.query(`UPDATE documents SET ${column} = $2 WHERE id = $1`, [b.documentId, value]), column).rejects.toThrow(/immutable/);
+      }
+      await expect(db.query("DELETE FROM documents WHERE id = $1", [b.documentId])).rejects.toThrow(/never deleted/);
+      expect(await listVersions(db, b.documentId)).toHaveLength(1);
+    });
+    it("an infected version can never keep its bytes, whether it is inserted that way or marked that way later", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const student = await createPerson(db, k);
+      const q = await newDoc(student, pdf(), {}, down);
+      await expect(db.query("UPDATE document_versions SET scan_status = 'infected', scanned_at = now() WHERE id = $1", [q.versionId])).rejects.toThrow(); // marked infected, bytes kept
+      await db.query("UPDATE document_versions SET scan_status = 'infected', scanned_at = now(), content_enc = NULL WHERE id = $1", [q.versionId]); // the proper way
     });
     it("the table refuses impossible rows: a bad fingerprint, a clean file with no scan time, a missing file that is not infected", async () => {
       const student = await createPerson(db, k);

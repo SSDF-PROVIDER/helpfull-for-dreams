@@ -73,6 +73,13 @@ async function decrypt(db: Db, r: Row, keys: Keys) {
   };
 }
 
+/** Refuses while details wait for a sponsor; otherwise says whether this would change a verified account. */
+async function assertNoCheckWaiting(db: Db, studentPersonId: string): Promise<boolean> {
+  const { rows } = await db.query<{ status: VersionStatus }>("SELECT status FROM bank_account_versions WHERE student_person_id = $1 AND status IN ('pending_check', 'review', 'verified')", [studentPersonId]);
+  if (rows.some((r) => r.status !== "verified")) throw new BankError("in_progress", "Your bank details are already waiting for a check. You can change them after that.");
+  return rows.length > 0;
+}
+
 const defaultDeps = (): Deps => ({ delivery: getDelivery(), baseUrl: parseEnv().PUBLIC_BASE_URL });
 
 export type SubmitResult = { status: "pending_check" } | { status: "otp_sent" };
@@ -87,9 +94,7 @@ export async function submitBankDetails(
   const problems = bankProblems(p);
   if (problems.length > 0) throw new BankError("invalid", "The bank details have mistakes", problems);
   const b = clean(p);
-  const open = await pool.query<{ status: VersionStatus }>("SELECT status FROM bank_account_versions WHERE student_person_id = $1 AND status IN ('pending_check', 'review')", [p.studentPersonId]);
-  if (open.rows.length > 0) throw new BankError("in_progress", "Your bank details are already waiting for a check. You can change them after that.");
-  const isChange = (await pool.query("SELECT 1 FROM bank_account_versions WHERE student_person_id = $1 AND status = 'verified'", [p.studentPersonId])).rows.length > 0;
+  const isChange = await assertNoCheckWaiting(pool, p.studentPersonId); // before the upload, so a refused entry stores nothing
   if (isChange && !(await allowRate(pool, "otpPerPerson", p.studentPersonId, now))) throw new BankError("rate_limited", "Too many codes. Try again later.");
 
   const id = randomUUID();
@@ -97,6 +102,9 @@ export async function submitBankDetails(
   const doc = await uploadDocument(pool, { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, file: p.proofFile, kind: "bank_proof", subjectType: "bank_account_version", subjectId: id }, ctx, now, { scanner: deps.scanner }, keys);
 
   return withTransaction(pool, async (db): Promise<SubmitResult> => {
+    // One entry at a time per student: two forms sent at once must not both pass the check above.
+    await db.query("SELECT 1 FROM persons WHERE id = $1 FOR UPDATE", [p.studentPersonId]);
+    if ((await assertNoCheckWaiting(db, p.studentPersonId)) !== isChange) throw new BankError("in_progress", "Your bank details changed meanwhile. Try again.");
     // A change that was started but never confirmed with its code is replaced by this one.
     const stale = await db.query<{ id: string; change_request_id: string | null }>(
       "UPDATE bank_account_versions SET status = 'cancelled' WHERE student_person_id = $1 AND status = 'otp_pending' RETURNING id, change_request_id", [p.studentPersonId],
