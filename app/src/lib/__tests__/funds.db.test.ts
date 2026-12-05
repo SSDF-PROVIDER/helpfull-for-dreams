@@ -6,7 +6,7 @@ import { confirmDonation, recordDonation } from "../donations";
 import { alertIfPoolLow, checkPool, fundApprovedClaim, fundsQueue, processFundsQueue } from "../funds";
 import { move, poolSummary, sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
-import { currentRuleSet } from "../settings";
+import { approveRuleChange, currentRuleSet, proposeRuleChange } from "../settings";
 import { DAY_MS } from "../time";
 import { withTransaction } from "../tx";
 import { hasDb, k, testPool } from "./helpers";
@@ -51,7 +51,7 @@ describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
     expect((await poolSummary(db)).availablePaise).toBe(rupees(1000));
   });
 
-  it("the queue is served Emergency first, then oldest approval, and nobody jumps it", async () => {
+  it("the queue is served Emergency first, then oldest approval", async () => {
     await clean();
     const a = await approved(2000, t(1));
     const b = await approved(3000, t(2));
@@ -62,19 +62,74 @@ describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
     await addMoney(rupees(3500)); // enough for E and A, not B
     expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [e.ref, a.ref], stillWaiting: 1 });
     expect([await status(e.id), await status(a.id), await status(b.id)]).toEqual(["ready_to_pay", "ready_to_pay", "waiting_for_funds"]);
-
-    // A small new claim does not go ahead of B, even though the pool could cover it.
-    const small = await approved(400, t(4));
-    expect(await fund(small.id)).toBe("waiting_for_funds");
-    expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [], stillWaiting: 2 });
-    // An Emergency does: only other Emergencies are ahead of it.
-    const e2 = await approved(400, t(5), "emergency");
-    expect(await fund(e2.id)).toBe("ready_to_pay");
-
-    await addMoney(rupees(3300)); // ₹100 left + ₹3,300 = B (₹3,000) and the small claim (₹400)
-    expect((await processFundsQueue(db, new Date(), k)).funded).toEqual([b.ref, small.ref]);
+    await addMoney(rupees(2500)); // ₹500 left + ₹2,500 = B
+    expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [b.ref], stillWaiting: 0 });
     expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [], stillWaiting: 0 }); // safe to run again
     expect(await verifyLedger(db)).toMatchObject({ ok: true });
+  });
+
+  it("a claim too big for the money is passed over, so smaller ones behind it are paid and the money is used", async () => {
+    await clean();
+    const [asha, ravi, meena] = [await approved(5000, t(1)), await approved(1000, t(2)), await approved(1500, t(3))];
+    for (const c of [asha, ravi, meena]) expect(await fund(c.id)).toBe("waiting_for_funds");
+    await addMoney(rupees(3000));
+    expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [ravi.ref, meena.ref], stillWaiting: 1 });
+    expect(await status(asha.id)).toBe("waiting_for_funds"); // still first in line
+    expect((await fundsQueue(db))[0]).toMatchObject({ ref: asha.ref, protected: false });
+    // A new approval that fits is paid too: nothing older that it would also cover is waiting.
+    const small = await approved(400, t(4));
+    expect(await fund(small.id)).toBe("ready_to_pay");
+    expect((await poolSummary(db)).availablePaise).toBe(rupees(100));
+  });
+
+  it("once a claim has waited 14 days, nobody behind it is paid before it", async () => {
+    await clean();
+    const days = (await currentRuleSet(db)).values.queue_protect_days;
+    const now = new Date();
+    const longAgo = new Date(now.getTime() - (days + 1) * DAY_MS);
+    const asha = await approved(5000, longAgo);
+    expect(await fund(asha.id, longAgo)).toBe("waiting_for_funds");
+    const ravi = await approved(1000, now);
+    await addMoney(rupees(3000));
+    // Ravi would fit, but Asha has waited long enough: Ravi waits behind her.
+    expect(await fund(ravi.id, now)).toBe("waiting_for_funds");
+    expect((await getClaim(db, ravi.id))!.statusChangedAt).toEqual(now);
+    expect(await processFundsQueue(db, now, k)).toEqual({ funded: [], stillWaiting: 2 });
+    expect((await fundsQueue(db, now)).map((q) => [q.ref, q.protected])).toEqual([[asha.ref, true], [ravi.ref, false]]);
+    // Once there is enough for her, she is paid, then whoever fits behind her.
+    await addMoney(rupees(3000));
+    expect(await processFundsQueue(db, now, k)).toEqual({ funded: [asha.ref, ravi.ref], stillWaiting: 0 });
+    expect((await poolSummary(db)).availablePaise).toBe(0);
+  });
+
+  it("an Emergency that does not fit is passed over like any claim until it is protected", async () => {
+    await clean();
+    const e = await approved(4000, t(1), "emergency");
+    expect(await fund(e.id)).toBe("waiting_for_funds");
+    await addMoney(rupees(1000));
+    const n = await approved(1000, t(2));
+    expect(await fund(n.id)).toBe("ready_to_pay");
+    expect(await status(e.id)).toBe("waiting_for_funds");
+  });
+
+  it("with the setting at 0 days the line is strict again: nobody is ever passed over", async () => {
+    const setProtect = async (days: number) => {
+      const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
+      await approveRuleChange(db, { id: await proposeRuleChange(db, { proposedBy: a, changes: { queue_protect_days: days }, reason: "test" }, new Date(), k), approvedBy: b }, new Date(), k);
+    };
+    const before = (await currentRuleSet(db)).values.queue_protect_days;
+    await setProtect(0);
+    try {
+      await clean();
+      const big = await approved(5000, t(1));
+      expect(await fund(big.id)).toBe("waiting_for_funds");
+      await addMoney(rupees(3000));
+      const small = await approved(1000, t(2));
+      expect(await fund(small.id)).toBe("waiting_for_funds"); // it fits, but the big claim is ahead
+      expect(await processFundsQueue(db, new Date(), k)).toEqual({ funded: [], stillWaiting: 2 });
+    } finally {
+      await setProtect(before);
+    }
   });
 
   it("two approvals at once, money for one: one is ready to pay, the other waits", async () => {

@@ -19,8 +19,10 @@ import { withTransaction } from "./tx";
  * When a claim is approved, its amount is set aside in the ledger (trust_bank → reserved) and it becomes READY TO
  * PAY; if the pool cannot cover it, or claims ahead of it are already waiting, it goes to WAITING FOR FUNDS (which
  * expires after 60 days, see the claim clocks). Whenever money arrives the queue is served in order: Emergency
- * claims first, then the oldest approval. The queue is strict: a claim never jumps ahead of an earlier one because
- * it is smaller. Money set aside goes back to the pool when the claim is cancelled or expires (claims.ts).
+ * claims first, then the oldest approval. A claim too big for the money there is gets passed over, so smaller ones
+ * behind it are paid and the money does not sit idle; but once it has waited `queue_protect_days` (14), nobody
+ * behind it is paid until it is, so a big claim is never passed over for ever (0 days = strict order). Money set
+ * aside goes back to the pool when the claim is cancelled or expires (claims.ts).
  *
  * One lock (below) serialises every reservation decision, so the order holds even with many sponsors and
  * approvers at once; the ledger separately refuses to overdraw the pool.
@@ -41,7 +43,7 @@ export async function amountDueNow(db: Db, c: Claim): Promise<number> {
   return Math.floor((amount * pct) / 100);
 }
 
-interface QueueRow { id: string; ref: string; emergency: boolean; approved_at: Date }
+interface QueueRow { id: string; ref: string; emergency: boolean; approved_at: Date; status_changed_at: Date }
 
 /**
  * Claims in one status in the order money goes to them: Emergency first, then the oldest approval. The one
@@ -49,20 +51,56 @@ interface QueueRow { id: string; ref: string; emergency: boolean; approved_at: D
  */
 export async function inPaymentOrder(db: Db, status: "waiting_for_funds" | "ready_to_pay"): Promise<QueueRow[]> {
   return (await db.query<QueueRow>(
-    `SELECT c.id, c.ref, v.emergency,
+    `SELECT c.id, c.ref, v.emergency, c.status_changed_at,
             (SELECT min(e.occurred_at) FROM claim_events e WHERE e.claim_id = c.id AND e.to_status IN ('approved', 'auto_approved')) AS approved_at
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
       WHERE c.status = $1
       ORDER BY v.emergency DESC, approved_at, c.ref`, [status],
   )).rows;
 }
-const waitingInOrder = (db: Db) => inPaymentOrder(db, "waiting_for_funds");
 
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
   const r = await reserve(db, { amountPaise: await amountDueNow(db, c), sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId }, now);
   if (!r.ok) return false;
   await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: "money set aside" }, now, keys);
   return true;
+}
+
+/** Waited long enough that nobody behind it may be paid first. For a waiting claim, its status changed when it began to wait. */
+const isProtected = (w: QueueRow, protectDays: number, now: Date) => now.getTime() - w.status_changed_at.getTime() >= protectDays * DAY_MS;
+
+interface Served { funded: string[]; stillWaiting: number; newcomerReached: boolean; newcomerFunded: boolean }
+
+/**
+ * One pass over the queue in payment order; call it holding the queue lock. Each claim the money covers is set
+ * aside. One it does not cover is passed over, unless it is protected (waited queue_protect_days): then the pass
+ * stops. `newcomer` is a claim just approved, placed where it belongs: after the Emergencies already waiting if it
+ * is one, otherwise last. So a new claim never takes money ahead of an older one that it would also cover.
+ */
+async function serve(db: Db, now: Date, keys: Keys, newcomer?: { claim: Claim; emergency: boolean; actor: Actor }): Promise<Served> {
+  const protectDays = (await currentRuleSet(db)).values.queue_protect_days;
+  const queue = await inPaymentOrder(db, "waiting_for_funds");
+  if (newcomer) {
+    const firstNormal = queue.findIndex((w) => !w.emergency);
+    const at = newcomer.emergency && firstNormal !== -1 ? firstNormal : queue.length;
+    queue.splice(at, 0, { id: newcomer.claim.id, ref: newcomer.claim.ref, emergency: newcomer.emergency, approved_at: now, status_changed_at: now });
+  }
+  const out: Served = { funded: [], stillWaiting: 0, newcomerReached: false, newcomerFunded: false };
+  let blocked = false;
+  for (const w of queue) {
+    const isNew = w.id === newcomer?.claim.id;
+    if (blocked) { if (!isNew) out.stillWaiting++; continue; }
+    if (isNew) out.newcomerReached = true;
+    const c = isNew ? newcomer!.claim : (await getClaim(db, w.id, { lock: true }))!;
+    if (await setAside(db, c, isNew ? newcomer!.actor : { kind: "system" }, now, keys)) {
+      out.funded.push(w.ref);
+      if (isNew) out.newcomerFunded = true;
+      continue;
+    }
+    if (!isNew) out.stillWaiting++;
+    if (isProtected(w, protectDays, now)) blocked = true; // it is paid before anyone behind it
+  }
+  return out;
 }
 
 /**
@@ -74,36 +112,34 @@ export async function fundApprovedClaim(db: Db, p: { claimId: string; actor: Act
   const c = await getClaim(db, p.claimId, { lock: true });
   if (!c || (c.status !== "approved" && c.status !== "auto_approved")) throw new FundsError("not_approved", "Only an approved claim can be funded");
   const emergency = (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
-  // Claims already waiting come first (an Emergency only waits behind other Emergencies).
-  const ahead = (await waitingInOrder(db)).some((w) => w.emergency || !emergency);
-  if (!ahead && await setAside(db, c, p.actor, now, keys)) return "ready_to_pay";
-  await transition(db, { claimId: c.id, to: "waiting_for_funds", actor: { kind: "system" }, reason: ahead ? "other claims are waiting for funds" : "not enough money in the fund" }, now, keys);
+  // The queue is served first with this claim in its place, so it never takes money ahead of an older claim.
+  const r = await serve(db, now, keys, { claim: c, emergency, actor: p.actor });
+  if (r.newcomerFunded) return "ready_to_pay";
+  await transition(db, { claimId: c.id, to: "waiting_for_funds", actor: { kind: "system" }, reason: r.newcomerReached ? "not enough money in the fund" : "a claim that has waited longer is paid first" }, now, keys);
   return "waiting_for_funds";
 }
 
 export interface QueueReport { funded: string[]; stillWaiting: number }
 
-/** Pays out of the queue in order until the next claim does not fit. Safe to run any time, and twice. */
+/** Sets money aside for every waiting claim it can, in order (see serve). Safe to run any time, and twice. */
 export async function processFundsQueue(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<QueueReport> {
   return withTransaction(pool, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.fundsQueue]);
-    const queue = await waitingInOrder(db);
-    const funded: string[] = [];
-    for (const w of queue) {
-      const c = (await getClaim(db, w.id, { lock: true }))!;
-      if (!(await setAside(db, c, { kind: "system" }, now, keys))) break; // strict order: nobody jumps the queue
-      funded.push(w.ref);
-    }
-    return { funded, stillWaiting: queue.length - funded.length };
+    const { funded, stillWaiting } = await serve(db, now, keys);
+    return { funded, stillWaiting };
   });
 }
 
-/** Sponsors' view of the queue, in payment order. */
-export async function fundsQueue(db: Db): Promise<{ position: number; claimId: string; ref: string; emergency: boolean; approvedAt: Date; amountPaise: number }[]> {
+/** Sponsors' view of the queue, in payment order. `protected`: waited long enough that it is paid before anyone behind it. */
+export async function fundsQueue(db: Db, now = new Date()): Promise<{ position: number; claimId: string; ref: string; emergency: boolean; approvedAt: Date; waitingSince: Date; protected: boolean; amountPaise: number }[]> {
+  const protectDays = (await currentRuleSet(db)).values.queue_protect_days;
   const out = [];
   let position = 1;
-  for (const w of await waitingInOrder(db)) {
-    out.push({ position: position++, claimId: w.id, ref: w.ref, emergency: w.emergency, approvedAt: w.approved_at, amountPaise: await amountDueNow(db, (await getClaim(db, w.id))!) });
+  for (const w of await inPaymentOrder(db, "waiting_for_funds")) {
+    out.push({
+      position: position++, claimId: w.id, ref: w.ref, emergency: w.emergency, approvedAt: w.approved_at, waitingSince: w.status_changed_at,
+      protected: isProtected(w, protectDays, now), amountPaise: await amountDueNow(db, (await getClaim(db, w.id))!),
+    });
   }
   return out;
 }
