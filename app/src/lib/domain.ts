@@ -14,7 +14,7 @@ export type AdminStatus = (typeof ADMIN_STATUSES)[number];
 export const PROOF_TYPES = ["id_card", "marksheet", "fee_receipt", "bonafide"] as const;
 export type ProofType = (typeof PROOF_TYPES)[number];
 
-export type OtpPurpose = "signup" | "reset" | "contact";
+export type OtpPurpose = "signup" | "reset" | "contact" | "bank";
 
 /** How often a category's Max renews (plan section 3). */
 export const SUPPORT_PERIODS = ["monthly", "per_semester", "per_year", "one_time", "per_incident"] as const;
