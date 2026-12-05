@@ -7,6 +7,7 @@ import { readDocumentVersion } from "../documents";
 import { FakeScanner } from "../virus-scan";
 import { jpeg } from "./files";
 import { hasDb, hours, k, testPool } from "./helpers";
+import { expectTruncateRefused } from "./truncate-helper";
 import { Capture, makeStaff, makeStudent } from "./students-helper";
 
 const details = (over: Partial<BankInput> = {}): BankInput => ({ holderName: "Priya Sharma", accountNumber: "123456789012", ifsc: "SBIN0001234", upiId: "priya@okaxis", ...over });
@@ -134,7 +135,7 @@ describe.skipIf(!hasDb)("student bank details and sponsor verification (#60)", (
     const id = await versionOf(s.personId, "pending_check");
     await expect(db.query("UPDATE bank_account_versions SET ifsc = 'HDFC0000001' WHERE id = $1", [id])).rejects.toThrow(/never edited/);
     await expect(db.query("DELETE FROM bank_account_versions WHERE id = $1", [id])).rejects.toThrow(/never deleted/);
-    await expect(db.query("TRUNCATE bank_account_versions CASCADE")).rejects.toThrow(/never deleted/);
+    await expectTruncateRefused(db, "bank_account_versions");
     await expect(checkBankDetails(db, { versionId: id, sponsorPersonId: s.personId, nameMatches: true }, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
     expect(await verifyChain(db)).toMatchObject({ ok: true });
   });

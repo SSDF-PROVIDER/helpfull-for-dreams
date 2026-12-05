@@ -13,6 +13,7 @@ import { withTransaction } from "../tx";
 import { FakeScanner } from "../virus-scan";
 import { jpeg } from "./files";
 import { hasDb, k, testPool } from "./helpers";
+import { expectTruncateRefused } from "./truncate-helper";
 import { approvedClaim } from "./claims-helper";
 import { addToPool } from "./money-helper";
 import { Capture, makeStaff, makeStudent } from "./students-helper";
@@ -100,6 +101,8 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
       `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, amount_paise, mode, utr, paid_on, from_account, paid_by, recorded_at)
        SELECT 'PAY-X-' || gen_random_uuid(), claim_id, tranche_no, bank_account_version_id, amount_paise, mode, 'OTHER' || utr, paid_on, from_account, paid_by, now() FROM payments WHERE id = $1`, [paymentId],
     )).rejects.toThrow(/payments_one_per_part/);
+    await expect(db.query("DELETE FROM payments WHERE id = $1", [paymentId])).rejects.toThrow(/never deleted/);
+    await expectTruncateRefused(db, "payments");
   });
 
   it("two sponsors recording at once: only one succeeds", async () => {

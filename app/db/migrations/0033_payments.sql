@@ -38,7 +38,7 @@ CREATE INDEX payments_unconfirmed ON payments (recorded_at) WHERE status = 'unco
 -- Payments are never deleted; only their confirmation and return are recorded later.
 CREATE FUNCTION payments_guard() RETURNS trigger AS $$
 BEGIN
-  IF TG_OP = 'DELETE' THEN
+  IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
     RAISE EXCEPTION 'payments are never deleted' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   IF NEW.claim_id <> OLD.claim_id OR NEW.tranche_no <> OLD.tranche_no OR NEW.bank_account_version_id <> OLD.bank_account_version_id
@@ -49,6 +49,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 CREATE TRIGGER payments_guard BEFORE UPDATE OR DELETE ON payments FOR EACH ROW EXECUTE FUNCTION payments_guard();
+CREATE TRIGGER payments_no_truncate BEFORE TRUNCATE ON payments FOR EACH STATEMENT EXECUTE FUNCTION payments_guard();
 
 -- "Being paid by Sponsor A": who opened a claim on the ready-to-pay list, so two sponsors do not both pay it.
 CREATE TABLE payment_openings (
