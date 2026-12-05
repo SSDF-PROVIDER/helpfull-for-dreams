@@ -31,6 +31,7 @@ const PAGES = [
   ["owner-home", "/staff", "ownerB"], ["owner-team", "/staff/owner/team", "ownerB"], ["owner-settings", "/staff/owner/settings", "ownerB"], ["owner-approvals", "/staff/approvals", "ownerB"], ["owner-audit", "/staff/audit", "ownerB"],
   ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.studentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
+  ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
   ["student-home", "/student", "student"],
 ];
 
@@ -105,6 +106,46 @@ await flow("admin saves graduation decisions", async () => {
   await text(p, "Saved:").first().waitFor({ timeout: 8000 });
   ok(true, "graduation: keeping a student active with a reason is saved");
   await p.screenshot({ path: OUT + "/shots/flow-admin-graduation.png", fullPage: true });
+  await c.close();
+});
+
+await flow("a sponsor adds a category and a second sponsor approves it", async () => {
+  const name = "Laptop " + Date.now().toString(36);
+  const a = await newPage("sponsor");
+  await a.p.goto(base + "/staff/sponsor/categories", { waitUntil: "networkidle" });
+  ok(await text(a.p, S.categoryName).first().isVisible(), "categories: the category already in force is listed with its amounts");
+  await a.p.getByLabel(/^Name/).fill(name);
+  await a.p.getByLabel("Group").fill("Equipment");
+  await a.p.getByLabel("Min (₹)").fill("2000"); await a.p.getByLabel("Typical (₹)").fill("30000"); await a.p.getByLabel("Max (₹)").fill("40000");
+  await a.p.getByLabel("Why?").fill("cost survey 2026");
+  await a.p.getByRole("button", { name: "Ask for approval" }).click();
+  await text(a.p, "Sent. A second sponsor now has to approve it.").first().waitFor({ timeout: 8000 });
+  ok(true, "categories: a proposal is sent and the category does not exist yet");
+  await a.p.goto(base + "/staff/sponsor/categories", { waitUntil: "networkidle" });
+  ok((await text(a.p, name).count()) === 0, "categories: not listed before the second sponsor approves");
+  await a.p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
+  ok((await text(a.p, name).count()) === 0, "categories: the sponsor who asked is not offered their own request");
+  const b = await newPage("sponsor2");
+  await b.p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
+  ok(await text(b.p, name).first().isVisible(), "categories: the second sponsor sees the request in plain words");
+  ok(await text(b.p, "₹2,000").first().isVisible(), "categories: with the amounts in rupees");
+  await b.p.locator(".card", { hasText: name }).getByRole("button", { name: /^Approve/ }).click();
+  await b.p.waitForTimeout(1200);
+  await a.p.goto(base + "/staff/sponsor/categories", { waitUntil: "networkidle" });
+  ok(await text(a.p, name).first().isVisible(), "categories: listed once approved");
+  await a.p.screenshot({ path: OUT + "/shots/flow-sponsor-categories.png", fullPage: true });
+  await a.c.close(); await b.c.close();
+});
+
+await flow("a sponsor retires a category from its page", async () => {
+  const { c, p } = await newPage("sponsor");
+  await p.goto(base + `/staff/sponsor/categories/${S.categoryId}`, { waitUntil: "networkidle" });
+  ok(await text(p, "Version history").first().isVisible(), "category page: shows the version history");
+  await p.getByRole("button", { name: "Ask to retire it" }).click();
+  await p.getByLabel("Why?").last().fill("no longer funded");
+  await p.getByRole("button", { name: "Send" }).click();
+  await text(p, "Sent. A second sponsor now has to approve it.").first().waitFor({ timeout: 8000 });
+  ok(true, "category page: retiring is sent for a second sponsor and the category stays open until then");
   await c.close();
 });
 

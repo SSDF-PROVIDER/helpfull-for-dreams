@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dailyAt, every, latestSlot, slotsAfter, weeklyOn } from "../jobs";
-import { addIstDays, deadlineAfterDays, isQuietHours, istDate, nextQuietEnd, startOfIstDay } from "../time";
+import { addIstDays, deadlineAfterDays, isQuietHours, istDate, nextQuietEnd, pastDateProblem, startOfIstDay } from "../time";
 import { z } from "./helpers";
 
 
@@ -59,5 +59,14 @@ describe("schedules", () => {
   it("refuses a badly written time", () => {
     expect(() => latestSlot(dailyAt("3am"), new Date())).toThrow(/HH:MM/);
     expect(() => latestSlot(dailyAt("24:00"), new Date())).toThrow(/HH:MM/);
+  });
+});
+
+describe("dates people type", () => {
+  const now = new Date("2026-12-05T20:00:00Z"); // already 6 December in India
+  it("accepts today and earlier (India time), and names the problem otherwise", () => {
+    expect(pastDateProblem("date paid", "2026-12-06", now)).toBeNull();
+    expect(pastDateProblem("date paid", "2026-12-07", now)).toBe("date paid: cannot be in the future");
+    for (const bad of ["2026-02-30", "5/12/2026", ""]) expect(pastDateProblem("date paid", bad, now)).toBe("date paid: YYYY-MM-DD");
   });
 });

@@ -29,6 +29,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Two-person actions; reference numbers; versioned settings | `src/lib/two-person.ts`, `references.ts`, `settings.ts`, `src/app/api/settings/*`, migrations 0009 to 0011 | #23, #25, #26 |
 | Scheduled jobs; notifications | `src/lib/jobs.ts`, `job-registry.ts`, `time.ts`, `notifications.ts`, `notification-templates.ts`, `delivery.ts`, `scripts/worker.ts`, migrations 0012 and 0013 | #27, #28 |
 | Student lifecycle: graduation, claim window, expiry | `src/lib/lifecycle.ts`, `src/app/api/admin/graduation/*`, `src/app/api/student/status`, migration 0014 | #31 |
+| Categories and category versions (sponsor screens) | `src/lib/categories.ts`, `src/lib/money.ts`, `src/app/staff/sponsor/categories/`, `db/migrations/0015_categories.sql` | #34 |
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
 | Staff sign-in: invite, password, authenticator (TOTP), sessions, lockout, rate limit, step-up | `src/lib/staff-auth.ts`, `sessions.ts`, `password.ts`, `totp.ts`, `src/app/api/auth/*`, migration 0005 | #19 |
 

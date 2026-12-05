@@ -1,3 +1,5 @@
+import { ADVISORY_LOCKS } from "./locks";
+import { rupees } from "./money";
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
@@ -14,7 +16,6 @@ import { withTransaction } from "./tx";
  */
 interface IntDef { kind: "int"; default: number; min: number; max: number; unit: string; description: string; scope?: "global" }
 interface EnumDef { kind: "enum"; default: string; options: readonly string[]; description: string }
-const rupees = (n: number) => n * 100; // paise
 
 export const SETTINGS = {
   // approval and money limits
@@ -96,7 +97,6 @@ export class SettingsError extends Error {
 }
 
 export interface RuleSet { version: number; values: RuleValues; createdAt: Date }
-const VERSION_LOCK = 72_024_002;
 
 /** Saved values plus defaults for any setting added after that version was created. */
 const merge = (saved: Record<string, unknown>): RuleValues => {
@@ -108,7 +108,7 @@ const merge = (saved: Record<string, unknown>): RuleValues => {
 /** The first version holds the plan's defaults. Created once, on first use. */
 async function ensureBaseline(db: Db): Promise<void> {
   if ((await db.query("SELECT 1 FROM rule_sets LIMIT 1")).rows.length > 0) return;
-  await db.query("SELECT pg_advisory_xact_lock($1)", [VERSION_LOCK]);
+  await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.ruleSets]);
   await db.query("INSERT INTO rule_sets (version, values, reason) VALUES (1, $1, 'plan defaults') ON CONFLICT DO NOTHING", [JSON.stringify(DEFAULTS)]);
 }
 
@@ -164,7 +164,7 @@ export async function approveRuleChange(pool: Pool, p: { id: string; approvedBy:
   return approveAndExecute(pool, p, async (db, action) => {
     const v = validateChanges((action.payload as { changes?: Record<string, unknown> }).changes ?? {}, action.kind === "settings.global" ? "global" : "rules");
     if (!v.ok) throw new SettingsError("invalid", "The proposed values are no longer valid", v.problems);
-    await db.query("SELECT pg_advisory_xact_lock($1)", [VERSION_LOCK]);
+    await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.ruleSets]);
     const cur = await currentRuleSet(db);
     const next = { ...cur.values, ...v.changes };
     const version = cur.version + 1;

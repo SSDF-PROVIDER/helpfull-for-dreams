@@ -5,12 +5,15 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { move, reverse } from "./ledger";
+import { TRANSFER_MODES, rupeesText } from "./money";
+import type { TransferMode } from "./money";
 import { notify } from "./notifications";
 import { amountInWords, renderPdf } from "./pdf";
 import type { PdfLine } from "./pdf";
 import { KeyDestroyedError, createPerson, findPersonByLookup, getFields, setField } from "./personal-data";
 import { nextReference } from "./references";
-import { istDate } from "./time";
+import { uniqueViolation } from "./pg-errors";
+import { pastDateProblem } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -23,8 +26,6 @@ import { withTransaction } from "./tx";
  * Ledger: recording moves the amount sponsor_funds → donations_unconfirmed; confirming moves it
  * donations_unconfirmed → trust_bank (the pool); cancelling an unconfirmed donation reverses the record.
  */
-export const DONATION_MODES = ["neft", "rtgs", "imps", "upi", "cheque"] as const;
-export type DonationMode = (typeof DONATION_MODES)[number];
 export const DONATION_STATUSES = ["unconfirmed", "confirmed", "cancelled"] as const;
 export type DonationStatus = (typeof DONATION_STATUSES)[number];
 
@@ -43,7 +44,7 @@ export interface RecordInput {
   recordedBy: string;
   donor: DonorInput;
   amountPaise: number;
-  mode: DonationMode;
+  mode: TransferMode;
   bankReference: string;
   /** The date the money reached the bank, YYYY-MM-DD (India). */
   receivedOn: string;
@@ -61,15 +62,12 @@ export function validateDonation(p: Omit<RecordInput, "recordedBy">, now = new D
   if (p.donor.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.donor.email.trim())) problems.push("email: not a valid address");
   if (p.donor.address && p.donor.address.length > 500) problems.push("address: at most 500 characters");
   if (!Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0 || p.amountPaise > MAX_DONATION_PAISE) problems.push("amount: a positive amount in paise, at most ₹100 crore");
-  if (!DONATION_MODES.includes(p.mode)) problems.push(`mode: one of ${DONATION_MODES.join(", ")}`);
+  if (!TRANSFER_MODES.includes(p.mode)) problems.push(`mode: one of ${TRANSFER_MODES.join(", ")}`);
   if (!/^[A-Z0-9/-]{4,40}$/.test(normaliseBankReference(p.bankReference ?? ""))) problems.push("bank reference: 4 to 40 letters, digits, '/' or '-'");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.receivedOn) || Number.isNaN(Date.parse(`${p.receivedOn}T00:00:00Z`))) problems.push("date received: YYYY-MM-DD");
-  else if (p.receivedOn > istDate(now)) problems.push("date received: cannot be in the future");
+  const date = pastDateProblem("date received", p.receivedOn, now);
+  if (date) problems.push(date);
   return problems;
 }
-
-const isUniqueViolation = (e: unknown, constraint: string) =>
-  (e as { code?: string }).code === "23505" && (e as { constraint?: string }).constraint === constraint;
 
 /** The donor's person id: the same donor (by PAN) is found again, otherwise a new person is created. */
 async function donorPerson(db: Db, d: DonorInput, keys: Keys): Promise<string> {
@@ -82,8 +80,6 @@ async function donorPerson(db: Db, d: DonorInput, keys: Keys): Promise<string> {
   if (d.address?.trim()) await setField(db, id, "donor_address", d.address.trim(), {}, keys);
   return id;
 }
-
-const rupeesText = (paise: number) => (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 
 export async function recordDonation(pool: Pool, p: RecordInput, now = new Date(), keys: Keys = getKeys()): Promise<{ id: string; ref: string }> {
   const problems = validateDonation(p, now);
@@ -100,7 +96,7 @@ export async function recordDonation(pool: Pool, p: RecordInput, now = new Date(
         [ref, donor, p.amountPaise, p.mode, bankReference, p.receivedOn, p.recordedBy, now],
       )).rows[0]!.id;
     } catch (e) {
-      if (isUniqueViolation(e, "donations_bank_reference")) throw new DonationError("duplicate_reference", "A donation with this bank reference is already recorded");
+      if (uniqueViolation(e) === "donations_bank_reference") throw new DonationError("duplicate_reference", "A donation with this bank reference is already recorded");
       throw e;
     }
     await move(db, { kind: "donation.record", ref, sourceType: "donation", sourceId: id, createdBy: p.recordedBy, from: "sponsor_funds", to: "donations_unconfirmed", amountPaise: p.amountPaise }, now);
@@ -117,7 +113,7 @@ export async function recordDonation(pool: Pool, p: RecordInput, now = new Date(
 }
 
 interface DonationRow {
-  id: string; ref: string; donor_person_id: string; amount_paise: string; mode: DonationMode; bank_reference: string;
+  id: string; ref: string; donor_person_id: string; amount_paise: string; mode: TransferMode; bank_reference: string;
   received_on: string; status: DonationStatus; recorded_by: string; confirmed_via: "person" | "statement" | null;
   confirmed_by: string | null; confirmed_at: Date | null;
 }
@@ -169,7 +165,7 @@ export async function cancelDonation(pool: Pool, p: { id: string; cancelledBy: s
 }
 
 export interface Donation {
-  id: string; ref: string; donorName: string | null; amountPaise: number; mode: DonationMode; bankReference: string;
+  id: string; ref: string; donorName: string | null; amountPaise: number; mode: TransferMode; bankReference: string;
   receivedOn: string; status: DonationStatus; recordedBy: string; confirmedVia: "person" | "statement" | null; confirmedAt: Date | null;
   /** True when the person asking may confirm it (it is unconfirmed and they did not record it). */
   canConfirm: boolean;
@@ -212,7 +208,7 @@ export async function findUnconfirmedByReference(db: Db, bankReference: string):
 
 export interface Issuer { name: string; address?: string; pan?: string; registration80G?: string }
 
-const MODE_NAMES: Record<DonationMode, string> = { neft: "NEFT", rtgs: "RTGS", imps: "IMPS", upi: "UPI", cheque: "Cheque" };
+const MODE_NAMES: Record<TransferMode, string> = { neft: "NEFT", rtgs: "RTGS", imps: "IMPS", upi: "UPI", cheque: "Cheque" };
 
 /** The receipt for a confirmed donation, as a PDF. The receipt number is the donation reference. */
 export async function donationReceipt(db: Db, id: string, issuer: Issuer, keys: Keys = getKeys()): Promise<{ filename: string; pdf: Buffer }> {

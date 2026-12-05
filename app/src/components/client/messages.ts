@@ -29,6 +29,13 @@ const BY_CODE: Record<string, string> = {
   bad_csv: tr("That file could not be read as a roll list."),
   unknown_application: tr("We could not find that application."),
   not_viewable: tr("This image can only be seen while the application is waiting for review."),
+  name_taken: tr("There is already a category with that name."),
+  unknown_category: tr("We could not find that category."),
+  retired: tr("This category is closed to new claims."),
+  type_not_allowed: tr("This category does not allow that kind of claim."),
+  already_retired: tr("This category is already retired."),
+  not_retired: tr("This category is not retired."),
+  no_effect: tr("Nothing is different from what is in force."),
   "Sign-in failed": tr("Sign-in failed. Check your email, password and code, then try again."),
 };
 

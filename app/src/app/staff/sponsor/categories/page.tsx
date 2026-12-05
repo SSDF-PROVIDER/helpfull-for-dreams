@@ -1,0 +1,39 @@
+import { t } from "@/i18n";
+import { Alert, Badge, Card, DataTable, LinkButton, PageHeader } from "@/components/ui";
+import { AppShell, roleLabel, staffNav } from "@/components/shell";
+import { ApiForm } from "@/components/client/api-form";
+import { categoryFields, periodLabel } from "@/components/category-fields";
+import { listCategories } from "@/lib/categories";
+import type { CategoryVersion } from "@/lib/categories";
+import { getPool } from "@/lib/db";
+import { formatRupees } from "@/lib/money";
+import { requireStaff } from "@/lib/page-auth";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Categories" };
+
+export default async function Categories() {
+  const p = await requireStaff({ roles: ["sponsor"] });
+  const categories = await listCategories(getPool(), { includeRetired: true });
+  return (
+    <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
+      <PageHeader title={t("Categories")} subtitle={t("What students can claim for, and how much. Every change needs a second sponsor and saves a new version. Claims already made keep the version they were made under.")} />
+      <div className="stack">
+        <DataTable<CategoryVersion> caption={t("Categories")} rows={categories} rowKey={(c) => c.categoryId} empty={t("No categories yet. Add the first one below.")} columns={[
+          { header: t("Name"), cell: (c) => <><strong>{c.name}</strong><br /><span className="muted">{c.group}</span></> },
+          { header: t("Max renews"), cell: (c) => periodLabel(c.supportPeriod) },
+          { header: t("Min / Typical / Max"), cell: (c) => `${formatRupees(c.minPaise)} / ${formatRupees(c.typicalPaise)} / ${formatRupees(c.maxPaise)}` },
+          { header: t("Kinds of claim"), cell: (c) => <span className="row">{c.claimTypes.map((k) => <Badge key={k}>{k}</Badge>)}{c.health ? <Badge tone="info">{t("health")}</Badge> : null}{c.emergency ? <Badge tone="warn">{t("emergency")}</Badge> : null}</span> },
+          { header: t("Status"), cell: (c) => (c.retired ? <Badge tone="danger">{t("Retired")}</Badge> : <Badge tone="ok">{t("Open")}</Badge>) },
+          { header: t("Action"), cell: (c) => <LinkButton href={`/staff/sponsor/categories/${c.categoryId}`} variant="secondary">{t("Open {name}", { name: c.name })}</LinkButton> },
+        ]} />
+        <Card title={t("Add a category")}>
+          <p className="muted">{t("Another sponsor will see this under 'Waiting for you'. The category exists only after they approve.")}</p>
+          <ApiForm endpoint="/api/sponsor/categories/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second sponsor now has to approve it.")}
+            fields={[{ name: "op", label: "op", type: "hidden", value: "create" }, ...categoryFields()]} />
+        </Card>
+        <Alert kind="info" title={t("Amounts come from the cost survey.")}><p>{t("Set Min, Typical and Max from the survey the sponsors confirmed, not from guesses.")}</p></Alert>
+      </div>
+    </AppShell>
+  );
+}

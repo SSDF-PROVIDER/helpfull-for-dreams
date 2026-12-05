@@ -25,6 +25,7 @@ describe("pages check who is signed in", () => {
   });
   it("admin-only and owner-only pages name the role", () => {
     for (const f of all.filter((p) => p.startsWith("staff/admin/"))) expect(readFileSync(path.join(appDir, f), "utf8")).toContain('roles: ["admin"]');
+    for (const f of all.filter((p) => p.startsWith("staff/sponsor/"))) expect(readFileSync(path.join(appDir, f), "utf8")).toContain('roles: ["sponsor"]');
     for (const f of all.filter((p) => p.startsWith("staff/owner/"))) expect(readFileSync(path.join(appDir, f), "utf8")).toContain('roles: ["owner"]');
   });
   it("the staff menu never offers admins claims, money or reports", async () => {
@@ -33,6 +34,8 @@ describe("pages check who is signed in", () => {
     for (const banned of ["claim", "payment", "money", "report", "donation"]) expect(labels).not.toContain(banned);
     expect(staffNav(["admin"]).some((i) => i.href.startsWith("/staff/owner"))).toBe(false);
     expect(staffNav(["owner"]).some((i) => i.href === "/staff/owner/team")).toBe(true);
+    expect(staffNav(["sponsor"]).some((i) => i.href === "/staff/sponsor/categories")).toBe(true);
+    expect(staffNav(["admin", "approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
     expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff", "/staff/approvals", "/staff/audit"]);
   });
 });

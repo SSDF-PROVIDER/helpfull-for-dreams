@@ -30,6 +30,7 @@ export const KINDS = {
   "staff.deactivate": { description: "Deactivate a sponsor or admin", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
   "settings.global": { description: "Change a global setting", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
   "student.edit_name": { description: "Change a student's name", initiators: ["admin"], approvers: ["admin", "sponsor"], matrix: "student.edit_name" },
+  "category.change": { description: "Add, change, retire or restore a category", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "rules.change": { description: "Change rules, caps or thresholds", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "limit.raise_daily_payment": { description: "Raise the daily payment limit", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "writeoff": { description: "Write off unaccounted money", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
