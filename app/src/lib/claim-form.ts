@@ -1,0 +1,247 @@
+import type { Pool } from "pg";
+import type { Db } from "./db-types";
+import { appendAudit } from "./audit";
+import { CATEGORY_LIMITS, currentVersion, getCategoryVersion, versionForNewClaim } from "./categories";
+import type { CategoryVersion } from "./categories";
+import { allowanceFor } from "./allowance";
+import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
+import { ClaimError, createDraft, getClaim, transition } from "./claims";
+import type { Claim } from "./claims";
+import { getKeys } from "./crypto";
+import type { Keys } from "./crypto";
+import { CURRENT_DECLARATION } from "./declaration";
+import type { ClaimType } from "./domain";
+import { documentsFor, uploadDocument } from "./documents";
+import type { Uploaded } from "./documents";
+import type { RequestCtx } from "./request-context";
+import type { Scanner } from "./virus-scan";
+import { formatRupees } from "./money";
+import { ruleSetVersion } from "./settings";
+import { deadlineAfterDays, istDate } from "./time";
+import { withTransaction } from "./tx";
+
+/**
+ * The claim form (issue #35, plan sections 4 and 13.1). A student saves a DRAFT as often as they like, then submits with
+ * the declaration. The rules checked on submit about money and the student (allowance, bills, bank details) belong to
+ * the real-time checks (#36); this file checks that the form itself is complete and sensible.
+ */
+export const CLAIM_FORM = { maxItems: 30, itemDescription: 100, purpose: 500, billNumber: 40, vendor: 100, maxDocuments: 10 } as const;
+/** What a student can attach on the claim form. Completion proof and bank photos have their own screens. */
+export const CLAIM_FORM_DOCUMENT_KINDS = ["bill", "claim_proof", "completion_proof"] as const;
+/** How far ahead a course end date may be. */
+const COURSE_END_MAX_YEARS = 5;
+
+export interface ClaimItem { description: string; amountPaise: number }
+export interface DraftInput {
+  /** Needed for a new claim; a draft keeps the category and type it was started with. */
+  categoryId?: string; claimType?: ClaimType;
+  amountPaise?: number | null; purpose?: string; billNumber?: string; vendor?: string;
+  /** YYYY-MM-DD, or "" to clear it. */
+  billDate?: string; items?: ClaimItem[];
+  /** For a course (paid in two parts): YYYY-MM-DD, or "" to clear it. */
+  courseEndDate?: string;
+}
+export interface ClaimDetails { purpose: string; billNumber: string; vendor: string; billDate: string | null; courseEndDate: string | null; items: ClaimItem[]; declarationVersion: string | null; declarationAt: Date | null }
+/** A course claim's two-part payment: the share paid first and when the proof of completion is due (set when it is submitted). */
+export interface CourseTerms { firstPartPct: number; proofDueAt: Date }
+export interface DraftView { claim: Claim; details: ClaimDetails; category: CategoryVersion; course: CourseTerms | null }
+
+const total = (items: ClaimItem[]) => items.reduce((sum, i) => sum + i.amountPaise, 0);
+const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+
+/** What is wrong with what the student typed, in plain words. Empty means it can be saved. */
+export function draftProblems(i: DraftInput, now = new Date()): string[] {
+  const F = CLAIM_FORM, out: string[] = [];
+  const text = (v: string | undefined, label: string, max: number) => { if (v !== undefined && v.trim().length > max) out.push(`${label}: at most ${max} characters`); };
+  text(i.purpose, "purpose", F.purpose); text(i.billNumber, "bill number", F.billNumber); text(i.vendor, "seller", F.vendor);
+  if (i.amountPaise != null && (!Number.isSafeInteger(i.amountPaise) || i.amountPaise <= 0 || i.amountPaise > CATEGORY_LIMITS.maxPaiseCeiling)) out.push("amount: more than zero, and not more than the largest the fund pays");
+  if (i.billDate !== undefined && i.billDate !== "") {
+    if (!isDate(i.billDate)) out.push("bill date: use the date on the bill");
+    else if (i.billDate > istDate(now)) out.push("bill date: cannot be in the future");
+  }
+  if (i.courseEndDate !== undefined && i.courseEndDate !== "") {
+    const limit = new Date(now.getTime()); limit.setUTCFullYear(limit.getUTCFullYear() + COURSE_END_MAX_YEARS);
+    if (!isDate(i.courseEndDate)) out.push("course end date: use the date the course ends");
+    else if (i.courseEndDate < istDate(now)) out.push("course end date: it cannot be in the past (the proof is due after the course ends)");
+    else if (i.courseEndDate > istDate(limit)) out.push(`course end date: not more than ${COURSE_END_MAX_YEARS} years ahead`);
+  }
+  if (i.items !== undefined) {
+    if (i.items.length > F.maxItems) out.push(`items: at most ${F.maxItems}`);
+    i.items.forEach((item, n) => {
+      if (!item.description.trim() || item.description.trim().length > F.itemDescription) out.push(`item ${n + 1}: describe it in 1 to ${F.itemDescription} characters`);
+      if (!Number.isSafeInteger(item.amountPaise) || item.amountPaise <= 0) out.push(`item ${n + 1}: the price must be more than zero`);
+    });
+    if (out.length === 0 && i.items.length > 0 && i.amountPaise != null && i.amountPaise !== total(i.items)) out.push(`amount: it must equal the total of the items (${formatRupees(total(i.items))})`);
+  }
+  return out;
+}
+
+interface DetailsRow { purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; items: ClaimItem[]; declaration_version: string | null; declaration_at: Date | null }
+const toDetails = (r: DetailsRow | undefined): ClaimDetails => ({
+  purpose: r?.purpose ?? "", billNumber: r?.bill_number ?? "", vendor: r?.vendor ?? "", billDate: r?.bill_date ?? null, courseEndDate: r?.course_end_date ?? null, items: r?.items ?? [],
+  declarationVersion: r?.declaration_version ?? null, declarationAt: r?.declaration_at ?? null,
+});
+const DETAILS = "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, items, declaration_version, declaration_at FROM claim_details WHERE claim_id = $1";
+
+/** A student's own claim with what they filled in. Someone else's claim is "not found", never revealed. */
+export async function getDraftView(db: Db, claimId: string, studentPersonId: string): Promise<DraftView> {
+  const claim = await getClaim(db, claimId);
+  if (!claim || claim.studentPersonId !== studentPersonId) throw new ClaimError("not_found", "Unknown claim");
+  const category = (await getCategoryVersion(db, claim.categoryVersionId))!;
+  const terms = (await db.query<{ first_part_pct: number | null; proof_due_at: Date | null }>("SELECT first_part_pct, proof_due_at FROM claims WHERE id = $1", [claimId])).rows[0]!;
+  return { claim, details: toDetails((await db.query<DetailsRow>(DETAILS, [claimId])).rows[0]), category, course: terms.first_part_pct === null ? null : { firstPartPct: terms.first_part_pct, proofDueAt: terms.proof_due_at! } };
+}
+
+/** Writes the form fields onto a draft (only the ones given), keeping what was there for the rest. */
+async function writeDetails(db: Db, claim: Claim, i: DraftInput, now: Date): Promise<void> {
+  const have = toDetails((await db.query<DetailsRow>(DETAILS, [claim.id])).rows[0]);
+  const items = i.items ?? have.items;
+  // A new amount with items already saved would be silently replaced by their total: say so instead.
+  if (i.items === undefined && i.amountPaise != null && have.items.length > 0 && i.amountPaise !== total(have.items)) {
+    throw new ClaimError("incomplete", `The amount is the total of your items (${formatRupees(total(have.items))}). Remove the items to type a different amount.`);
+  }
+  const amount = items.length > 0 ? total(items) : i.amountPaise !== undefined ? i.amountPaise : claim.amountRequestedPaise; // the total of the items IS the amount
+  await db.query(
+    `INSERT INTO claim_details (claim_id, purpose, bill_number, vendor, bill_date, course_end_date, items, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (claim_id) DO UPDATE SET purpose = EXCLUDED.purpose, bill_number = EXCLUDED.bill_number, vendor = EXCLUDED.vendor, bill_date = EXCLUDED.bill_date, course_end_date = EXCLUDED.course_end_date, items = EXCLUDED.items, updated_at = EXCLUDED.updated_at`,
+    [claim.id, (i.purpose ?? have.purpose).trim(), (i.billNumber ?? have.billNumber).trim(), (i.vendor ?? have.vendor).trim(), (i.billDate === undefined ? have.billDate : i.billDate || null), (i.courseEndDate === undefined ? have.courseEndDate : i.courseEndDate || null), JSON.stringify(items.map((x) => ({ description: x.description.trim(), amountPaise: x.amountPaise }))), now],
+  );
+  if (amount !== claim.amountRequestedPaise) await db.query("UPDATE claims SET amount_requested_paise = $2 WHERE id = $1", [claim.id, amount]);
+}
+
+/**
+ * Saves a draft: starts a new one (category and type needed) or updates the student's own draft. A draft keeps the
+ * category it was started under. Nothing is checked about money here beyond sense; that happens when it is submitted.
+ */
+export async function saveDraft(
+  pool: Pool, p: { studentPersonId: string; claimId?: string } & DraftInput, now = new Date(), keys: Keys = getKeys(),
+): Promise<DraftView> {
+  const problems = draftProblems(p, now);
+  if (problems.length > 0) throw new ClaimError("incomplete", problems.join("; "));
+  let claimId = p.claimId;
+  if (!claimId) {
+    if (!p.categoryId || !p.claimType) throw new ClaimError("incomplete", "Choose a category and the kind of claim first");
+    // The live checks on opening: a student who is blocked cannot even start (an emergency is not blocked by bills).
+    const category = await currentVersion(pool, p.categoryId);
+    const blocks = blocksFor(await blockFacts(pool, p.studentPersonId, now), { claimType: p.claimType, emergency: category?.emergency });
+    if (category && blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
+    claimId = (await createDraft(pool, { studentPersonId: p.studentPersonId, categoryId: p.categoryId, claimType: p.claimType }, now, keys)).id;
+  }
+  return withTransaction(pool, async (db) => {
+    const claim = await getClaim(db, claimId!, { lock: true });
+    if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
+    if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so it cannot be changed");
+    await writeDetails(db, claim, p, now);
+    return getDraftView(db, claim.id, p.studentPersonId);
+  });
+}
+
+/** What is still missing before a draft can be submitted. Empty means it is complete. */
+export async function missingForSubmit(db: Db, view: DraftView): Promise<string[]> {
+  const { claim, details, category } = view, out: string[] = [];
+  if (claim.amountRequestedPaise === null) out.push("the amount");
+  if (!details.purpose) out.push("what the claim is for");
+  if (claim.claimType === "staged" && !details.courseEndDate) out.push("the date the course ends");
+  if (claim.claimType === "reimbursement") {
+    if (!details.billNumber) out.push("the bill number");
+    if (!details.vendor) out.push("who sold it (the seller)");
+    if (!details.billDate) out.push("the date on the bill");
+    // An emergency may follow with its proof within 7 days; everything else needs the bill attached now.
+    const kinds = new Set((await documentsFor(db, "claim", claim.id)).map((d) => d.kind));
+    if (!category.emergency && !kinds.has("bill")) out.push("a photo or PDF of the bill");
+    // A course paid back in one payment needs the receipt AND the certificate that the course was completed.
+    if (category.claimTypes.includes("staged") && !kinds.has("completion_proof")) out.push("a photo or PDF of the completion certificate");
+  }
+  return out;
+}
+
+/**
+ * Submits a complete draft. The student must accept the CURRENT declaration; its version and the time are stored with
+ * the claim, in the same transaction as the move to "submitted", and never change afterwards.
+ */
+export async function submitDraft(
+  pool: Pool, p: { claimId: string; studentPersonId: string; declarationVersion: string; accepted: boolean }, now = new Date(), keys: Keys = getKeys(),
+): Promise<Claim & Partial<CourseTerms>> {
+  if (!p.accepted) throw new ClaimError("incomplete", "Please read and accept the declaration");
+  if (p.declarationVersion !== CURRENT_DECLARATION) throw new ClaimError("incomplete", "The declaration has changed. Please read the new one and accept it");
+  return withTransaction(pool, async (db) => {
+    await lockStudentClaims(db, p.studentPersonId); // two tabs at once take this in turn, so each limit is checked on the true state
+    const claim = await getClaim(db, p.claimId, { lock: true });
+    if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
+    if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim has already been submitted or closed");
+    const started = await getDraftView(db, claim.id, p.studentPersonId);
+    // A claim is judged by the category as it is when it is SUBMITTED (like the rules): a Max or flag changed while the draft sat
+    // open applies, and the claim then keeps this version. A category retired meanwhile, or one that no longer allows this kind, stops it here.
+    const category = await versionForNewClaim(db, started.category.categoryId, claim.claimType);
+    const view = { ...started, category };
+    // The live checks again, inside the transaction: the student may have been blocked since they opened the form.
+    const blocks = blocksFor(await blockFacts(db, p.studentPersonId, now), { claimType: claim.claimType, emergency: view.category.emergency });
+    if (blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
+    const missing = await missingForSubmit(db, view);
+    if (missing.length > 0) throw new ClaimError("incomplete", `Still needed: ${missing.join(", ")}`);
+    // The amount must fit what is left of the category's Max for this period (claims already submitted count; this draft does not).
+    const allowance = await allowanceFor(db, p.studentPersonId, view.category, now, { exceptClaimId: claim.id });
+    if (claim.amountRequestedPaise! > allowance.leftPaise) {
+      throw new ClaimError("incomplete", `This is ${formatRupees(claim.amountRequestedPaise! - allowance.leftPaise)} more than you can still claim in ${view.category.name}: ${formatRupees(allowance.leftPaise)} left of ${formatRupees(allowance.maxPaise)}`);
+    }
+    if (category.id !== claim.categoryVersionId) await db.query("UPDATE claims SET category_version_id = $2 WHERE id = $1", [claim.id, category.id]);
+    await db.query("UPDATE claim_details SET declaration_version = $2, declaration_at = $3, updated_at = $3 WHERE claim_id = $1", [claim.id, p.declarationVersion, now]);
+    await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
+    const { claim: submitted } = await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
+    if (claim.claimType === "staged") {
+      // A course is paid in two parts: the share paid first, and when the proof of completion is due, both from the rules in force now.
+      const rules = (await ruleSetVersion(db, submitted.ruleVersion))!.values;
+      const proofDueAt = deadlineAfterDays(new Date(`${view.details.courseEndDate}T00:00:00+05:30`), rules.course_proof_due_days);
+      await db.query("UPDATE claims SET first_part_pct = $2, proof_due_at = $3 WHERE id = $1", [claim.id, rules.course_first_part_pct, proofDueAt]);
+      return { ...submitted, firstPartPct: rules.course_first_part_pct, proofDueAt };
+    }
+    return submitted;
+  });
+}
+
+/** A student's claims, newest first, with what each is for. (The full list and detail screens are issue #44.) */
+export interface ClaimSummary { id: string; ref: string; status: Claim["status"]; amountRequestedPaise: number | null; category: string; createdAt: Date; submittedAt: Date | null }
+export async function listMyClaims(db: Db, studentPersonId: string, limit = 20): Promise<ClaimSummary[]> {
+  const { rows } = await db.query<{ id: string; ref: string; status: Claim["status"]; amount: string | null; category: string; created_at: Date; submitted_at: Date | null }>(
+    `SELECT c.id, c.ref, c.status, c.amount_requested_paise AS amount, v.name AS category, c.created_at, c.submitted_at
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id WHERE c.student_person_id = $1 ORDER BY c.created_at DESC LIMIT $2`, [studentPersonId, limit]);
+  return rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, amountRequestedPaise: r.amount === null ? null : Number(r.amount), category: r.category, createdAt: r.created_at, submittedAt: r.submitted_at }));
+}
+
+/**
+ * Attaches a bill or proof to the student's own DRAFT. Each file is a new document; give `documentId` to send a new
+ * version of one already attached (the earlier version is kept). The file is checked and virus-scanned by the upload
+ * service; if the scanner is down it waits in quarantine and the claim can still be submitted.
+ */
+export async function attachDocument(
+  pool: Pool, p: { studentPersonId: string; claimId: string; file: Buffer; kind?: (typeof CLAIM_FORM_DOCUMENT_KINDS)[number]; documentId?: string },
+  ctx: RequestCtx = {}, now = new Date(), deps: { scanner?: Scanner } = {}, keys: Keys = getKeys(),
+): Promise<Uploaded> {
+  // Everything is checked inside the upload's own transaction, holding the claim's row lock: submitting (which takes the same lock)
+  // and other uploads take turns, so a document never lands on a claim that was just submitted and the cap cannot be passed.
+  const guard = async (db: Db) => {
+    const claim = await getClaim(db, p.claimId, { lock: true });
+    if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
+    if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so documents cannot be added");
+    const attached = await documentsFor(db, "claim", p.claimId);
+    if (p.documentId) {
+      if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");
+    } else if (attached.length >= CLAIM_FORM.maxDocuments) {
+      throw new ClaimError("incomplete", `At most ${CLAIM_FORM.maxDocuments} documents can be attached to one claim`);
+    }
+  };
+  return uploadDocument(pool, p.documentId
+    ? { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, documentId: p.documentId, file: p.file, guard }
+    : { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, kind: p.kind ?? "bill", subjectType: "claim", subjectId: p.claimId, file: p.file, guard },
+  ctx, now, deps, keys);
+}
+
+/** Advances that were paid and whose bill is still to come (or is overdue), for "Bills due" on the home page. */
+export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null }
+export async function listBillsDue(db: Db, studentPersonId: string): Promise<BillDue[]> {
+  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; timer_due_at: Date | null }>(
+    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.timer_due_at
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id
+      WHERE c.student_person_id = $1 AND c.claim_type = 'advance' AND c.status IN ('paid', 'bill_overdue') ORDER BY (c.status = 'bill_overdue') DESC, c.created_at`, [studentPersonId]);
+  return rows.map((r) => ({ id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount), overdue: r.status === "bill_overdue", dueAt: r.timer_due_at }));
+}

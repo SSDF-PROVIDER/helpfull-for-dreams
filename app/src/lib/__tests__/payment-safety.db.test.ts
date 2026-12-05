@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { approveResume, currentPause, dailyLimit, pausePayments, requestResume } from "../payment-safety";
+import { approveResume, currentPause, dailyLimit, pausePayments, paymentsDelayedFor, requestResume } from "../payment-safety";
 import { openForPayment, readyToPay, recordPayment, reviewAccountHold } from "../payments";
 import type { RecordInput } from "../payments";
 import { currentRuleSet } from "../settings";
@@ -42,6 +42,7 @@ describe.skipIf(!hasDb)("pause switch and payment limits (#67)", () => {
     expect(await pausePayments(db, { sponsorPersonId: s1, reason: "me too" }, {}, at, k)).toMatchObject({ alreadyPaused: true }); // one pause at a time
 
     expect(await item(waiting.claim.id, s1, at)).toMatchObject({ hold: "Payments are paused", holdCode: "paused" });
+    expect([await paymentsDelayedFor(db, "ready_to_pay"), await paymentsDelayedFor(db, "settled")]).toEqual([true, false]); // what the student sees
     await expect(openForPayment(db, { claimId: waiting.claim.id, sponsorPersonId: s1 }, at, k)).rejects.toMatchObject({ code: "paused", status: 423 });
     await expect(pay(waiting.claim.id, s1, waiting.due, at)).rejects.toMatchObject({ code: "paused" });
     // s1 pressed Pay before the pause: the money may already have left, so it must be recorded.

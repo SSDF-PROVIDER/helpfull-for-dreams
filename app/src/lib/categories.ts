@@ -151,7 +151,9 @@ function changedFields(current: CategoryData, data: Partial<CategoryData>): Part
   const out: Record<string, unknown> = {};
   for (const k of DATA_KEYS) {
     if (!(k in data) || data[k] === undefined) continue;
-    const same = k === "claimTypes" ? sameClaimTypes(current.claimTypes, data.claimTypes ?? []) : current[k] === data[k];
+    // Compared the way it will be saved: spaces at the ends of text are dropped, so adding one is not a change.
+    const given = typeof data[k] === "string" ? (data[k] as string).trim() : data[k];
+    const same = k === "claimTypes" ? sameClaimTypes(current.claimTypes, data.claimTypes ?? []) : current[k] === given;
     if (!same) out[k] = data[k];
   }
   return out as Partial<CategoryData>;
