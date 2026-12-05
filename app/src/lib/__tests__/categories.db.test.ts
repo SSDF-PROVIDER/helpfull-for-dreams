@@ -1,0 +1,200 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, describe, expect, it } from "vitest";
+import { approveCategoryChange, categoryHistory, currentVersion, getCategoryVersion, listCategories, proposeCategoryChange, rejectCategoryChange, versionForNewClaim } from "../categories";
+import type { CategoryData } from "../categories";
+import { rupees } from "../money";
+import { approvePending, listPendingApprovals } from "../staff-admin";
+import { TwoPersonError } from "../two-person";
+import { hasDb, k, testPool } from "./helpers";
+import { makeStaff } from "./students-helper";
+
+/** A category that cannot clash with one left by an earlier run (the test database keeps its rows). */
+const fresh = (over: Partial<CategoryData> = {}): CategoryData => ({
+  name: `Books ${randomUUID().slice(0, 8)}`, group: "Education", description: "Textbooks", supportPeriod: "per_year",
+  minPaise: rupees(500), typicalPaise: rupees(1500), maxPaise: rupees(3000), claimTypes: ["reimbursement"], health: false, emergency: false, ...over,
+});
+
+describe.skipIf(!hasDb)("categories (#34)", () => {
+  const db = testPool();
+  afterAll(() => db.end());
+
+  const sponsors = async () => [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")] as const;
+  async function created(data = fresh()) {
+    const [a, b] = await sponsors();
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "from the cost survey" }, new Date(), k);
+    const r = await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k);
+    return { a, b, data, ...r };
+  }
+  const change = async (a: string, b: string, p: Parameters<typeof proposeCategoryChange>[1]) =>
+    approveCategoryChange(db, { id: await proposeCategoryChange(db, { ...p, proposedBy: a }, new Date(), k), approvedBy: b }, new Date(), k);
+
+  it("a new category exists only after a DIFFERENT sponsor approves, as version 1", async () => {
+    const [a, b] = await sponsors();
+    const data = fresh();
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "survey" }, new Date(), k);
+    expect((await listCategories(db, { includeRetired: true })).some((c) => c.name === data.name)).toBe(false);
+    await expect(approveCategoryChange(db, { id, approvedBy: a }, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
+    const r = await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k);
+    expect(r.version).toBe(1);
+    const v = await currentVersion(db, r.categoryId);
+    expect(v).toMatchObject({ ...data, version: 1, retired: false, reason: "survey" });
+    expect(v!.id).toBe(r.versionId);
+  });
+
+  it("only sponsors can ask, and only sponsors can approve", async () => {
+    const [owner, admin, approver, student] = [await makeStaff(db, "owner"), await makeStaff(db, "admin"), await makeStaff(db, "approver"), await makeStaff(db)];
+    for (const who of [owner, admin, approver, student]) {
+      await expect(proposeCategoryChange(db, { proposedBy: who, op: "create", data: fresh(), reason: "x" }, new Date(), k)).rejects.toBeInstanceOf(TwoPersonError);
+    }
+    const [a] = await sponsors();
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh(), reason: "x" }, new Date(), k);
+    for (const who of [owner, admin, approver]) await expect(approveCategoryChange(db, { id, approvedBy: who }, new Date(), k)).rejects.toMatchObject({ code: "not_authorized_to_approve" });
+  });
+
+  it("a reason is required, and bad values are refused with the list of problems", async () => {
+    const [a] = await sponsors();
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh(), reason: "  " }, new Date(), k)).rejects.toMatchObject({ code: "reason_required" });
+    const e = await proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ minPaise: rupees(9000) }), reason: "x" }, new Date(), k).catch((x) => x);
+    expect(e).toMatchObject({ code: "invalid", status: 400 });
+    expect(e.problems).toContain("Min, Typical and Max must go up in that order");
+  });
+
+  it("an edit saves a NEW version; the old version is exactly as it was (claims keep their version)", async () => {
+    const { a, b, categoryId, versionId, data } = await created();
+    const r = await change(a, b, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(5000), claimTypes: ["reimbursement", "advance"] }, reason: "prices rose" });
+    expect(r.version).toBe(2);
+    expect(r.versionId).not.toBe(versionId);
+    const old = await getCategoryVersion(db, versionId);
+    expect(old).toMatchObject({ version: 1, maxPaise: data.maxPaise, claimTypes: ["reimbursement"] });
+    expect(await currentVersion(db, categoryId)).toMatchObject({ version: 2, maxPaise: rupees(5000), claimTypes: ["reimbursement", "advance"], name: data.name, reason: "prices rose" });
+    expect((await categoryHistory(db, categoryId)).map((v) => v.version)).toEqual([2, 1]);
+  });
+
+  it("an edit that changes nothing is refused", async () => {
+    const { a, categoryId, data } = await created();
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { name: data.name, claimTypes: ["reimbursement"] }, reason: "same" }, new Date(), k)).rejects.toMatchObject({ code: "no_effect" });
+  });
+
+  it("an edit is checked against the WHOLE category, not just the changed field", async () => {
+    const { a, categoryId } = await created();
+    const e = await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { minPaise: rupees(9999) }, reason: "typo" }, new Date(), k).catch((x) => x);
+    expect(e.code).toBe("invalid"); // Min above the Typical that is already saved
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { emergency: true, claimTypes: ["reimbursement", "staged"] }, reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("retiring stops new claims but keeps old versions; reopening allows them again", async () => {
+    const { a, b, categoryId, versionId } = await created(fresh({ claimTypes: ["reimbursement", "advance"] }));
+    expect((await versionForNewClaim(db, categoryId, "advance")).id).toBe(versionId);
+    const r = await change(a, b, { proposedBy: a, op: "retire", categoryId, reason: "no longer funded" });
+    expect(r.version).toBe(2);
+    await expect(versionForNewClaim(db, categoryId)).rejects.toMatchObject({ code: "retired" });
+    expect((await getCategoryVersion(db, versionId))!.retired).toBe(false); // the version an old claim holds is untouched
+    expect((await listCategories(db)).some((c) => c.categoryId === categoryId)).toBe(false);
+    expect((await listCategories(db, { includeRetired: true })).some((c) => c.categoryId === categoryId)).toBe(true);
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "retire", categoryId, reason: "again" }, new Date(), k)).rejects.toMatchObject({ code: "already_retired" });
+    await change(a, b, { proposedBy: a, op: "restore", categoryId, reason: "funded again" });
+    expect((await versionForNewClaim(db, categoryId)).version).toBe(3);
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "restore", categoryId, reason: "again" }, new Date(), k)).rejects.toMatchObject({ code: "not_retired" });
+  });
+
+  it("a new claim must use a type the category allows, in a category that exists", async () => {
+    const { categoryId } = await created();
+    expect((await versionForNewClaim(db, categoryId, "reimbursement")).categoryId).toBe(categoryId);
+    await expect(versionForNewClaim(db, categoryId, "advance")).rejects.toMatchObject({ code: "type_not_allowed" });
+    await expect(versionForNewClaim(db, categoryId, "staged")).rejects.toMatchObject({ code: "type_not_allowed" });
+    await expect(versionForNewClaim(db, randomUUID())).rejects.toMatchObject({ code: "unknown_category", status: 404 });
+  });
+
+  it("a name is used once, ignoring capitals, even by a retired category", async () => {
+    const { a, b, data, categoryId } = await created();
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ name: data.name.toUpperCase() }), reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken", status: 409 });
+    await change(a, b, { proposedBy: a, op: "retire", categoryId, reason: "x" });
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "create", data: fresh({ name: data.name }), reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken" });
+    const other = await created();
+    await expect(proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId: other.categoryId, data: { name: data.name }, reason: "x" }, new Date(), k)).rejects.toMatchObject({ code: "name_taken" });
+  });
+
+  it("two requests for the same new name cannot both succeed, even approved at the same moment", async () => {
+    const [a, b] = await sponsors();
+    const data = fresh();
+    const ids = [await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "one" }, new Date(), k), await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "two" }, new Date(), k)];
+    const results = await Promise.allSettled(ids.map((id) => approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "name_taken" } });
+    expect((await listCategories(db, { includeRetired: true })).filter((c) => c.name === data.name)).toHaveLength(1);
+  });
+
+  it("two approved edits in a row both take effect (each builds on what is in force)", async () => {
+    const { a, b, categoryId } = await created();
+    const [i1, i2] = [
+      await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { description: "first" }, reason: "1" }, new Date(), k),
+      await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { health: true }, reason: "2" }, new Date(), k),
+    ];
+    await approveCategoryChange(db, { id: i1, approvedBy: b }, new Date(), k);
+    await approveCategoryChange(db, { id: i2, approvedBy: b }, new Date(), k);
+    expect(await currentVersion(db, categoryId)).toMatchObject({ version: 3, description: "first", health: true });
+  });
+
+  it("a rejected request changes nothing", async () => {
+    const [a, b] = await sponsors();
+    const data = fresh();
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "x" }, new Date(), k);
+    await rejectCategoryChange(db, { id, rejectedBy: b, reason: "no" }, new Date(), k);
+    await expect(approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).rejects.toMatchObject({ code: "not_pending" });
+    expect((await listCategories(db, { includeRetired: true })).some((c) => c.name === data.name)).toBe(false);
+  });
+
+  it("the waiting list describes it in plain words and the shared approval entry point carries it out", async () => {
+    const [a, b] = await sponsors();
+    const data = fresh({ name: `Hostel ${randomUUID().slice(0, 8)}`, minPaise: rupees(3000), typicalPaise: rupees(5000), maxPaise: rupees(6000), supportPeriod: "monthly" });
+    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", data, reason: "survey" }, new Date(), k);
+    expect((await listPendingApprovals(db, a, new Date(), k)).some((i) => i.id === id)).toBe(false); // never offered your own request
+    const item = (await listPendingApprovals(db, b, new Date(), k)).find((i) => i.id === id)!;
+    expect(item.description).toBe("Add, change, retire or restore a category");
+    expect(item.detail).toContain(data.name);
+    expect(item.detail).toContain("₹3,000");
+    expect(item.detail).toContain("₹6,000");
+    expect(await approvePending(db, { id, approvedBy: b }, {}, new Date(), k)).toMatchObject({ kind: "category.change" });
+    expect((await listCategories(db)).some((c) => c.name === data.name)).toBe(true);
+  });
+
+  it("every change is in the audit log with who asked, who approved and what changed", async () => {
+    const { a, b, categoryId, data } = await created();
+    await change(a, b, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(4000) }, reason: "x" });
+    const { rows } = await db.query<{ action: string; actor_person_id: string; reason: string }>("SELECT action, actor_person_id, reason FROM audit_events WHERE entity_type = 'category' AND entity_id = $1 ORDER BY seq", [categoryId]);
+    expect(rows.map((r) => r.action)).toEqual(["category.created", "category.edited"]);
+    expect(rows.every((r) => r.actor_person_id === b)).toBe(true);
+    const edited = JSON.parse(rows[1]!.reason);
+    expect(edited).toMatchObject({ name: data.name, version: 2, proposedBy: a, changes: { maxPaise: { from: data.maxPaise, to: rupees(4000) } } });
+  });
+
+  describe("the database itself refuses what the code should never send", () => {
+    const insert = (over: Record<string, unknown>) => {
+      const row = { name: "Direct", group_name: "Group", description: "", support_period: "per_year", min_paise: 100, typical_paise: 200, max_paise: 300, claim_types: ["reimbursement"], health: false, emergency: false, ...over };
+      return async () => {
+        const c = (await db.query<{ id: string }>("INSERT INTO categories DEFAULT VALUES RETURNING id")).rows[0]!.id;
+        await db.query(
+          "INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency) VALUES ($1,1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+          [c, row.name, row.group_name, row.description, row.support_period, row.min_paise, row.typical_paise, row.max_paise, row.claim_types, row.health, row.emergency],
+        );
+      };
+    };
+    it("accepts a good row (so the refusals below are about the one thing changed)", async () => { await insert({})(); });
+    it.each([
+      ["amounts out of order", { min_paise: 500 }],
+      ["Min below ₹1", { min_paise: 50, typical_paise: 50, max_paise: 60 }],
+      ["Max above the ceiling", { max_paise: 100_000_001 }],
+      ["no reimbursement", { claim_types: ["advance"] }],
+      ["an unknown claim type", { claim_types: ["reimbursement", "cash"] }],
+      ["an unknown period", { support_period: "weekly" }],
+      ["an emergency paid in stages", { emergency: true, claim_types: ["reimbursement", "staged"] }],
+      ["a one-letter name", { name: "x" }],
+    ])("refuses %s", async (_label, over) => { await expect(insert(over)()).rejects.toThrow(); });
+
+    it("versions can never be changed or deleted", async () => {
+      const { versionId } = await created();
+      await expect(db.query("UPDATE category_versions SET max_paise = 1 WHERE id = $1", [versionId])).rejects.toThrow(/immutable/);
+      await expect(db.query("DELETE FROM category_versions WHERE id = $1", [versionId])).rejects.toThrow(/immutable/);
+    });
+  });
+});

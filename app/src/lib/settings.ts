@@ -1,3 +1,4 @@
+import { rupees } from "./money";
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
@@ -14,7 +15,6 @@ import { withTransaction } from "./tx";
  */
 interface IntDef { kind: "int"; default: number; min: number; max: number; unit: string; description: string; scope?: "global" }
 interface EnumDef { kind: "enum"; default: string; options: readonly string[]; description: string }
-const rupees = (n: number) => n * 100; // paise
 
 export const SETTINGS = {
   // approval and money limits

@@ -11,6 +11,7 @@ import { signupStart, signupVerify } from "../src/lib/student-auth";
 import { fallbackStart, fallbackVerify } from "../src/lib/fallback";
 import { requestRecovery } from "../src/lib/contact";
 import { notify } from "../src/lib/notifications";
+import { approveCategoryChange, proposeCategoryChange } from "../src/lib/categories";
 import { proposeStaff, proposeDeactivation } from "../src/lib/staff-admin";
 import { acceptInvite, confirmTotp, createStaffInvite } from "../src/lib/staff-auth";
 import { totpAtStep } from "../src/lib/totp";
@@ -30,7 +31,10 @@ const staff = async (name: string, roles: ("owner" | "admin" | "sponsor")[]) => 
 };
 const ownerA = await staff("Asha Owner", ["owner"]), ownerB = await staff("Bala Owner", ["owner", "sponsor"]);
 const admin = await staff("Ravi Admin", ["admin"]), sponsor = await staff("Sundar Sponsor", ["sponsor"]);
-await staff("Meena Sponsor", ["sponsor"]);
+const sponsor2 = await staff("Meena Sponsor", ["sponsor"]);
+// a category already in force (approved by the second sponsor), so the sponsor screens have something to show
+const catId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Books ${tag}`, group: "Education", description: "Textbooks and notes", supportPeriod: "per_year", minPaise: 50000, typicalPaise: 150000, maxPaise: 300000, claimTypes: ["reimbursement", "advance"], health: false, emergency: false } });
+const category = await approveCategoryChange(db, { id: catId, approvedBy: sponsor2.personId });
 
 // a real staff account (with authenticator) so the sign-in screen can be tried for real
 const email = `login.${tag}@example.org`;
@@ -70,6 +74,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { ADMIN_STATUSES, LIFECYCLE_STATUSES, PROOF_TYPES, STUDENT_STATUSES } from "../domain";
+import { ADMIN_STATUSES, CLAIM_TYPES, LIFECYCLE_STATUSES, PROOF_TYPES, STUDENT_STATUSES, SUPPORT_PERIODS } from "../domain";
 import { hasDb, testPool } from "./helpers";
 
 const sorted = (a: readonly string[]) => [...a].sort();
@@ -18,6 +18,8 @@ describe.skipIf(!hasDb)("the lists in the code are the same as the lists in the 
 
   it("student statuses", async () => expect(await allowed("students", "status")).toEqual(sorted(STUDENT_STATUSES)));
   it("proof types", async () => expect(await allowed("fallback_applications", "proof_type")).toEqual(sorted(PROOF_TYPES)));
+  it("support periods", async () => expect(await allowed("category_versions", "support_period")).toEqual(sorted(SUPPORT_PERIODS)));
+  it("claim types", async () => expect(await allowed("category_versions", "claim_types")).toEqual(sorted(CLAIM_TYPES)));
   it("the statuses an admin sets and the ones the dates set together cover every status", () => {
     expect(sorted([...new Set<string>([...ADMIN_STATUSES, ...LIFECYCLE_STATUSES])])).toEqual(sorted(STUDENT_STATUSES));
   });
