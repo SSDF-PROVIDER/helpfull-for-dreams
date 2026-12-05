@@ -50,3 +50,10 @@ export async function toWizardDraft(db: Db, view: DraftView): Promise<WizardDraf
     expiresOn: claim.timerDueAt ? lastDayBefore(claim.timerDueAt) : "",
   };
 }
+
+/**
+ * Whether to tell a blocked student that an emergency claim can still be made: only when the fund has an emergency category,
+ * and the block does not stop emergencies too (a student who may not claim at all cannot).
+ */
+export const emergencyStillOpen = (blocks: { code: string }[], categories: { emergency: boolean }[]): boolean =>
+  blocks.length > 0 && blocks.every((b) => b.code !== "not_eligible") && categories.some((c) => c.emergency);

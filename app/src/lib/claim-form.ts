@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
-import { CATEGORY_LIMITS, currentVersion, getCategoryVersion } from "./categories";
+import { CATEGORY_LIMITS, currentVersion, getCategoryVersion, versionForNewClaim } from "./categories";
 import type { CategoryVersion } from "./categories";
 import { allowanceFor } from "./allowance";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
@@ -62,6 +62,7 @@ export function draftProblems(i: DraftInput, now = new Date()): string[] {
   if (i.courseEndDate !== undefined && i.courseEndDate !== "") {
     const limit = new Date(now.getTime()); limit.setUTCFullYear(limit.getUTCFullYear() + COURSE_END_MAX_YEARS);
     if (!isDate(i.courseEndDate)) out.push("course end date: use the date the course ends");
+    else if (i.courseEndDate < istDate(now)) out.push("course end date: it cannot be in the past (the proof is due after the course ends)");
     else if (i.courseEndDate > istDate(limit)) out.push(`course end date: not more than ${COURSE_END_MAX_YEARS} years ahead`);
   }
   if (i.items !== undefined) {
@@ -95,6 +96,10 @@ export async function getDraftView(db: Db, claimId: string, studentPersonId: str
 async function writeDetails(db: Db, claim: Claim, i: DraftInput, now: Date): Promise<void> {
   const have = toDetails((await db.query<DetailsRow>(DETAILS, [claim.id])).rows[0]);
   const items = i.items ?? have.items;
+  // A new amount with items already saved would be silently replaced by their total: say so instead.
+  if (i.items === undefined && i.amountPaise != null && have.items.length > 0 && i.amountPaise !== total(have.items)) {
+    throw new ClaimError("incomplete", `The amount is the total of your items (${formatRupees(total(have.items))}). Remove the items to type a different amount.`);
+  }
   const amount = items.length > 0 ? total(items) : i.amountPaise !== undefined ? i.amountPaise : claim.amountRequestedPaise; // the total of the items IS the amount
   await db.query(
     `INSERT INTO claim_details (claim_id, purpose, bill_number, vendor, bill_date, course_end_date, items, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -164,7 +169,11 @@ export async function submitDraft(
     const claim = await getClaim(db, p.claimId, { lock: true });
     if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
     if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim has already been submitted or closed");
-    const view = await getDraftView(db, claim.id, p.studentPersonId);
+    const started = await getDraftView(db, claim.id, p.studentPersonId);
+    // A claim is judged by the category as it is when it is SUBMITTED (like the rules): a Max or flag changed while the draft sat
+    // open applies, and the claim then keeps this version. A category retired meanwhile, or one that no longer allows this kind, stops it here.
+    const category = await versionForNewClaim(db, started.category.categoryId, claim.claimType);
+    const view = { ...started, category };
     // The live checks again, inside the transaction: the student may have been blocked since they opened the form.
     const blocks = blocksFor(await blockFacts(db, p.studentPersonId, now), { claimType: claim.claimType, emergency: view.category.emergency });
     if (blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
@@ -175,6 +184,7 @@ export async function submitDraft(
     if (claim.amountRequestedPaise! > allowance.leftPaise) {
       throw new ClaimError("incomplete", `This is ${formatRupees(claim.amountRequestedPaise! - allowance.leftPaise)} more than you can still claim in ${view.category.name}: ${formatRupees(allowance.leftPaise)} left of ${formatRupees(allowance.maxPaise)}`);
     }
+    if (category.id !== claim.categoryVersionId) await db.query("UPDATE claims SET category_version_id = $2 WHERE id = $1", [claim.id, category.id]);
     await db.query("UPDATE claim_details SET declaration_version = $2, declaration_at = $3, updated_at = $3 WHERE claim_id = $1", [claim.id, p.declarationVersion, now]);
     await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
     const { claim: submitted } = await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
@@ -207,18 +217,22 @@ export async function attachDocument(
   pool: Pool, p: { studentPersonId: string; claimId: string; file: Buffer; kind?: (typeof CLAIM_FORM_DOCUMENT_KINDS)[number]; documentId?: string },
   ctx: RequestCtx = {}, now = new Date(), deps: { scanner?: Scanner } = {}, keys: Keys = getKeys(),
 ): Promise<Uploaded> {
-  const claim = await getClaim(pool, p.claimId);
-  if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
-  if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so documents cannot be added");
-  const attached = await documentsFor(pool, "claim", p.claimId);
-  if (p.documentId) {
-    if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");
-  } else if (attached.length >= CLAIM_FORM.maxDocuments) {
-    throw new ClaimError("incomplete", `At most ${CLAIM_FORM.maxDocuments} documents can be attached to one claim`);
-  }
+  // Everything is checked inside the upload's own transaction, holding the claim's row lock: submitting (which takes the same lock)
+  // and other uploads take turns, so a document never lands on a claim that was just submitted and the cap cannot be passed.
+  const guard = async (db: Db) => {
+    const claim = await getClaim(db, p.claimId, { lock: true });
+    if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
+    if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so documents cannot be added");
+    const attached = await documentsFor(db, "claim", p.claimId);
+    if (p.documentId) {
+      if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");
+    } else if (attached.length >= CLAIM_FORM.maxDocuments) {
+      throw new ClaimError("incomplete", `At most ${CLAIM_FORM.maxDocuments} documents can be attached to one claim`);
+    }
+  };
   return uploadDocument(pool, p.documentId
-    ? { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, documentId: p.documentId, file: p.file }
-    : { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, kind: p.kind ?? "bill", subjectType: "claim", subjectId: p.claimId, file: p.file },
+    ? { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, documentId: p.documentId, file: p.file, guard }
+    : { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, kind: p.kind ?? "bill", subjectType: "claim", subjectId: p.claimId, file: p.file, guard },
   ctx, now, deps, keys);
 }
 

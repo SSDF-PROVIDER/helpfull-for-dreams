@@ -5,7 +5,7 @@ import { ActionButton } from "@/components/client/action-button";
 import { periodPhrase } from "@/components/category-fields";
 import { blocksFor } from "@/lib/claim-checks";
 import { listBillsDue, listMyClaims } from "@/lib/claim-form";
-import { loadWizardContext } from "@/lib/claim-form-view";
+import { emergencyStillOpen, loadWizardContext } from "@/lib/claim-form-view";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { formatRupees } from "@/lib/money";
@@ -35,7 +35,7 @@ export default async function StudentHome() {
           ? <Alert kind="success" title={t("You can make claims.")}><p>{state.status === "graduated" ? t("You have graduated. You can still claim until the academic year ending {year}.", { year: state.claimsUntilAcademicYearEnd ?? "" }) : t("Choose a category below to start a claim.")}</p></Alert>
           : blocks.map((b) => (
             <Alert key={b.code} kind="warning" title={b.code === "not_eligible" ? t("You cannot start a new claim.") : b.message}>
-              {b.code === "not_eligible" ? <p>{b.message}</p> : <p>{t("An emergency claim can still be made.")}</p>}
+              {b.code === "not_eligible" ? <p>{b.message}</p> : emergencyStillOpen(blocks, ctx.categories) ? <p>{t("An emergency claim can still be made.")}</p> : null}
               {b.action ? <p><LinkButton href={b.action.href}>{t(b.action.label)}</LinkButton></p> : null}
             </Alert>
           ))}

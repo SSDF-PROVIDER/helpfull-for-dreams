@@ -55,28 +55,29 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
   const category = categories.find((c) => c.id === categoryId);
   const isReimbursement = claimType === "reimbursement";
   const isCourse = claimType === "staged";
-  // An existing draft keeps its category and kind; a new one chooses them first.
-  const steps: Step[] = [...(draft ? [] : (["category", "type"] as Step[])), "details", ...(isReimbursement ? (["documents"] as Step[]) : []), "review"];
+  // A draft keeps the category and kind it was started with: they are chosen only until the first save, and cannot be gone back to after it.
+  const steps: Step[] = [...(claimId ? [] : (["category", "type"] as Step[])), "details", ...(isReimbursement ? (["documents"] as Step[]) : []), "review"];
   // Coming from a category on the home page, the category is already chosen.
   const [step, setStep] = useState<Step>(!draft && startCategoryId && categories.some((c) => c.id === startCategoryId) ? "type" : steps[0]!);
   const index = steps.indexOf(step);
   useEffect(() => { heading.current?.focus(); }, [step]);
 
   const filledItems = items.filter((i) => i.description.trim() || i.price.trim());
-  const itemsTotal = filledItems.reduce((sum, i) => sum + (Number(i.price) || 0), 0);
+  // Added up in whole paise, so 0.10 + 0.20 is 0.30 and not 0.30000000000000004.
+  const itemsTotal = filledItems.reduce((sum, i) => sum + Math.round((Number(i.price) || 0) * 100), 0) / 100;
   const fail = (r: { data: { error?: string; message?: string; problems?: string[] } }) => setError({ text: errorText(r.data.error, r.data.message), problems: r.data.problems });
 
   /** Saves the draft (creating it the first time). Returns whether it worked. */
   async function save(): Promise<boolean> {
     setBusy(true); setError(null);
-    const r = await call<{ id: string; expiresAt: string }>("/api/student/claims", { body: {
+    const r = await call<{ id: string; expiresAt: string | null }>("/api/student/claims", { body: {
       claimId, categoryId, claimType, amount: filledItems.length > 0 ? undefined : amount.trim() === "" ? null : Number(amount),
       purpose, billNumber, vendor, billDate, ...(isCourse ? { courseEndDate } : {}), items: filledItems.map((i) => ({ description: i.description, price: Number(i.price) })),
     } });
     setBusy(false);
     if (!r.ok) { fail(r); return false; }
     setClaimId(r.data.id);
-    setExpiresOn(lastDayBefore(new Date(r.data.expiresAt)));
+    if (r.data.expiresAt) setExpiresOn(lastDayBefore(new Date(r.data.expiresAt)));
     return true;
   }
 

@@ -266,7 +266,7 @@ await flow("a student claims for a course paid in two parts, and cannot start a 
   await p.getByRole("button", { name: "Next" }).click();
   await p.getByLabel(/^What is this claim for/).fill("Certificate course in data entry");
   await p.getByLabel(/^Amount/).fill("4000");
-  await p.getByLabel(/^Date the course ends/).fill("2027-03-31");
+  await p.getByLabel(/^Date the course ends/).fill(new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10)); // a few months from today
   await scan(p, "claim form: a course");
   await p.getByRole("button", { name: "Next" }).click();
   await p.getByRole("heading", { name: "Check and send" }).waitFor({ timeout: 8000 });

@@ -9,10 +9,12 @@ import { rupees } from "../money";
 import { DEFAULTS, ruleSetVersion } from "../settings";
 import { DAY_MS, istDate } from "../time";
 import { FakeScanner } from "../virus-scan";
+import { categoryWith, courseEnd } from "./claim-flow-helper";
+import { approveCategoryChange, proposeCategoryChange } from "../categories";
 import { makeCategory } from "./claims-helper";
 import { infectedJpeg, jpeg, pdf, png } from "./files";
 import { hasDb, k, testPool } from "./helpers";
-import { makeStudent } from "./students-helper";
+import { makeStaff, makeStudent } from "./students-helper";
 import type { CategoryKind } from "./claims-helper";
 
 describe.skipIf(!hasDb)("the claim form (#35)", () => {
@@ -58,6 +60,14 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const v = await save(student, id, { items: [{ description: "A", amountPaise: rupees(250) }, { description: "B", amountPaise: rupees(300.5) }] });
       expect(v.claim.amountRequestedPaise).toBe(rupees(550.5));
       await expect(save(student, id, { amountPaise: rupees(1), items: [{ description: "A", amountPaise: rupees(250) }] })).rejects.toMatchObject({ code: "incomplete" });
+    });
+    it("a new amount is refused while items are saved, instead of being silently replaced by their total", async () => {
+      const { student, id } = await start("normal", { items: [{ description: "A", amountPaise: rupees(300) }, { description: "B", amountPaise: rupees(200) }] });
+      await expect(save(student, id, { amountPaise: rupees(800) })).rejects.toMatchObject({ code: "incomplete", message: expect.stringContaining("total of your items (₹500)") });
+      expect((await getDraftView(db, id, student)).claim.amountRequestedPaise).toBe(rupees(500));
+      await save(student, id, { amountPaise: rupees(500) }); // the same as the total is fine
+      const cleared = await save(student, id, { items: [], amountPaise: rupees(800) }); // take the items away first, then a different amount is allowed
+      expect(cleared).toMatchObject({ claim: { amountRequestedPaise: rupees(800) }, details: { items: [] } });
     });
     it("what does not make sense is refused in words, and nothing is saved", async () => {
       const { student, id } = await start("normal", reimbursement());
@@ -144,7 +154,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const { student, id } = await start("course", { amountPaise: rupees(4000), purpose: "Certificate course" });
       expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual(["the date the course ends"]);
       await expect(submit(student, id)).rejects.toMatchObject({ code: "incomplete" });
-      await save(student, id, { courseEndDate: "2027-03-31" });
+      await save(student, id, { courseEndDate: courseEnd() });
       expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
     });
     it("a course paid back in one payment (reimbursement) needs the receipt AND the completion certificate", async () => {
@@ -219,6 +229,48 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
     });
   });
 
+  describe("the category as it is when the claim is submitted", () => {
+    const reMax = async (categoryId: string, maxRupees: number) => {
+      const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
+      await approveCategoryChange(db, { id: await proposeCategoryChange(db, { proposedBy: a, op: "edit", categoryId, data: { maxPaise: rupees(maxRupees) }, reason: "new survey" }, new Date(), k), approvedBy: b }, new Date(), k);
+    };
+    async function draftIn(categoryId: string, amount: number) {
+      const student = (await makeStudent(db)).personId;
+      const view = await saveDraft(db, { studentPersonId: student, categoryId, claimType: "advance", amountPaise: rupees(amount), purpose: "Hostel" }, new Date(), k);
+      return { student, id: view.claim.id, version: view.category.id };
+    }
+    it("a Max lowered while the draft sat open applies: the amount is judged against the Max the screens show now", async () => {
+      const cat = await categoryWith(db, { period: "per_year", maxRupees: 5000 });
+      const d = await draftIn(cat, 4000);
+      await reMax(cat, 2000);
+      await expect(submit(d.student, d.id)).rejects.toMatchObject({ code: "incomplete", message: expect.stringContaining("left of ₹2,000") });
+    });
+    it("a Max raised meanwhile applies too, and the claim then keeps the version it was submitted under", async () => {
+      const cat = await categoryWith(db, { period: "per_year", maxRupees: 2000 });
+      const d = await draftIn(cat, 1500);
+      await reMax(cat, 6000);
+      expect((await submit(d.student, d.id)).status).toBe("submitted");
+      const stored = (await getDraftView(db, d.id, d.student)).category;
+      expect(stored.id).not.toBe(d.version); // the newer version
+      expect(stored.maxPaise).toBe(rupees(6000));
+    });
+    it("claims already submitted keep their own version when the category changes later", async () => {
+      const cat = await categoryWith(db, { period: "per_year", maxRupees: 4000 });
+      const d = await draftIn(cat, 1000);
+      await submit(d.student, d.id);
+      const before = (await getDraftView(db, d.id, d.student)).category.id;
+      await reMax(cat, 9000);
+      expect((await getDraftView(db, d.id, d.student)).category.id).toBe(before);
+    });
+    it("a category retired while the draft sat open stops it, with a clear reason", async () => {
+      const cat = await categoryWith(db, { period: "per_year", maxRupees: 5000 });
+      const d = await draftIn(cat, 500);
+      const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
+      await approveCategoryChange(db, { id: await proposeCategoryChange(db, { proposedBy: a, op: "retire", categoryId: cat, reason: "closed" }, new Date(), k), approvedBy: b }, new Date(), k);
+      await expect(submit(d.student, d.id)).rejects.toMatchObject({ code: "retired" });
+    });
+  });
+
   describe("documents on a draft", () => {
     it("a bill can be attached, and a new version of it replaces nothing: the earlier one is kept", async () => {
       const { student, id } = await start("normal", reimbursement());
@@ -228,6 +280,21 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const docs = await documentsFor(db, "claim", id);
       expect(docs).toHaveLength(1);
       expect(docs[0]).toMatchObject({ kind: "bill", version: 2 });
+    });
+    it("parallel uploads cannot pass the limit together: of three sent at once with one place left, one is kept", async () => {
+      const { student, id } = await start("normal", reimbursement());
+      for (let n = 0; n < CLAIM_FORM.maxDocuments - 1; n++) await bill(student, id);
+      const results = await Promise.allSettled([bill(student, id), bill(student, id), bill(student, id)]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(await documentsFor(db, "claim", id)).toHaveLength(CLAIM_FORM.maxDocuments);
+    });
+    it("a document uploading while the claim is submitted ends up on a draft or is refused, never on a submitted claim", async () => {
+      const { student, id } = await complete();
+      const [up, sub] = await Promise.allSettled([bill(student, id), submit(student, id)]);
+      expect(sub.status).toBe("fulfilled");
+      const claimDocs = await documentsFor(db, "claim", id);
+      if (up.status === "fulfilled") expect(claimDocs.length).toBeGreaterThanOrEqual(2); // it got in before the claim was submitted
+      else expect(up.reason).toMatchObject({ code: "illegal_move" });
     });
     it("there is a limit on how many documents one claim can hold", async () => {
       const { student, id } = await start("normal", reimbursement());

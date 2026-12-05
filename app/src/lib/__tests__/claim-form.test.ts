@@ -37,6 +37,14 @@ describe("what the claim form accepts", () => {
     expect(draftProblems({ billDate: "2026-08-16" }, justAfterIstMidnight)).toEqual([]);
     expect(draftProblems({ billDate: "2026-08-16" }, new Date("2026-08-15T18:00:00Z"))).toHaveLength(1); // 23:30 on the 15th in India
   });
+  it("a course end date must be a real date from today to five years ahead: the proof is due AFTER the course ends", () => {
+    expect(draftProblems({ courseEndDate: today }, now)).toEqual([]);
+    expect(draftProblems({ courseEndDate: istDate(addIstDays(now, 400)) }, now)).toEqual([]);
+    expect(draftProblems({ courseEndDate: "" }, now)).toEqual([]);
+    expect(draftProblems({ courseEndDate: istDate(addIstDays(now, -1)) }, now)).toEqual(["course end date: it cannot be in the past (the proof is due after the course ends)"]);
+    expect(draftProblems({ courseEndDate: istDate(addIstDays(now, 6 * 366)) }, now)).toEqual(["course end date: not more than 5 years ahead"]);
+    expect(draftProblems({ courseEndDate: "2026-02-30" }, now)).toEqual(["course end date: use the date the course ends"]);
+  });
   it("each item needs a description and a price above zero, and there is a limit on how many", () => {
     expect(draftProblems({ items: [item("", 100)] }, now)).toEqual(["item 1: describe it in 1 to 100 characters"]);
     expect(draftProblems({ items: [item("x".repeat(F.itemDescription + 1), 100)] }, now)).toHaveLength(1);

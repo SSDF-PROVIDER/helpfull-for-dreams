@@ -10,7 +10,7 @@ import type { ClaimStatus } from "../claim-status";
 import { CURRENT_DECLARATION } from "../declaration";
 import type { SupportPeriod } from "../domain";
 import { rupees } from "../money";
-import { istDate } from "../time";
+import { DAY_MS, istDate } from "../time";
 import { FakeScanner } from "../virus-scan";
 import { png } from "./files";
 import { k } from "./helpers";
@@ -33,10 +33,13 @@ export const COURSE_TYPES: CategoryData["claimTypes"] = ["reimbursement", "advan
 
 export const student = async (db: Pool) => (await makeStudent(db)).personId;
 
+/** A course end date a few months from today (never a fixed date, which would become the past). */
+export const courseEnd = (daysAhead = 120): string => istDate(new Date(Date.now() + daysAhead * DAY_MS));
+
 /** A complete draft of the given kind (an advance needs only an amount and a purpose; a course also its end date). */
 export function draftInput(claimType: "reimbursement" | "advance" | "staged", amountRupees: number, at = new Date()): DraftInput {
   const base = { amountPaise: rupees(amountRupees), purpose: "Test claim" };
-  return claimType === "staged" ? { ...base, courseEndDate: "2027-03-31" } : claimType === "reimbursement" ? { ...base, billNumber: "INV-1", vendor: "Store", billDate: istDate(at) } : base;
+  return claimType === "staged" ? { ...base, courseEndDate: courseEnd() } : claimType === "reimbursement" ? { ...base, billNumber: "INV-1", vendor: "Store", billDate: istDate(at) } : base;
 }
 
 /** Saves and submits a claim of a kind that needs no documents (an advance or a course). */

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Allowance } from "../allowance";
 import type { CategoryVersion } from "../categories";
 import type { BlockFacts } from "../claim-checks";
-import { toWizardCategory } from "../claim-form-view";
+import { emergencyStillOpen, toWizardCategory } from "../claim-form-view";
 import { rupees } from "../money";
 
 const category = (over: Partial<CategoryVersion> = {}): CategoryVersion => ({
@@ -40,5 +40,16 @@ describe("a category as the claim form shows it", () => {
   it("a student who may not claim has every kind blocked, with the reason", () => {
     const c = toWizardCategory(category(), { ...clear, eligible: { ok: false, reason: "Your account is suspended." } }, allowance(3000));
     expect(c.blocked).toEqual({ reimbursement: "Your account is suspended.", advance: "Your account is suspended." });
+  });
+});
+
+describe("telling a blocked student that an emergency claim is still possible", () => {
+  const overdue = [{ code: "bill_overdue" }], ineligible = [{ code: "not_eligible" }];
+  it("only when there is an emergency category and the block does not stop emergencies too", () => {
+    expect(emergencyStillOpen(overdue, [{ emergency: false }, { emergency: true }])).toBe(true);
+    expect(emergencyStillOpen(overdue, [{ emergency: false }])).toBe(false); // no emergency category: nothing to offer
+    expect(emergencyStillOpen(ineligible, [{ emergency: true }])).toBe(false); // a student who may not claim cannot make an emergency claim either
+    expect(emergencyStillOpen([...overdue, ...ineligible], [{ emergency: true }])).toBe(false);
+    expect(emergencyStillOpen([], [{ emergency: true }])).toBe(false); // not blocked: no need to say it
   });
 });

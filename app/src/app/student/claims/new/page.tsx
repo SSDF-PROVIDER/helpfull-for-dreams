@@ -6,7 +6,7 @@ import { ClaimWizard } from "@/components/client/claim-wizard";
 import { CURRENT_DECLARATION, declarationText } from "@/lib/declaration";
 import { getPool } from "@/lib/db";
 import { blocksFor } from "@/lib/claim-checks";
-import { loadWizardContext } from "@/lib/claim-form-view";
+import { emergencyStillOpen, loadWizardContext } from "@/lib/claim-form-view";
 import { requireStudent } from "@/lib/page-auth";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export default async function NewClaim({ searchParams }: { searchParams: Promise
           : (
             <div className="stack">
               {blocks.map((b) => (
-                <Alert key={b.code} kind="warning" title={b.message}>{b.action ? <p><LinkButton href={b.action.href} variant="secondary">{t(b.action.label)}</LinkButton></p> : null}<p>{t("An emergency claim can still be made.")}</p></Alert>
+                <Alert key={b.code} kind="warning" title={b.message}>{b.action ? <p><LinkButton href={b.action.href} variant="secondary">{t(b.action.label)}</LinkButton></p> : null}{emergencyStillOpen(blocks, categories) ? <p>{t("An emergency claim can still be made.")}</p> : null}</Alert>
               ))}
               <ClaimWizard categories={categories} courseTerms={courseTerms} declaration={{ version: CURRENT_DECLARATION, paragraphs: declarationText(CURRENT_DECLARATION)! }} startCategoryId={start.success ? start.data : undefined} />
             </div>
