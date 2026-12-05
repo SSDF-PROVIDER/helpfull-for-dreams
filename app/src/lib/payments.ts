@@ -11,9 +11,12 @@ import { uploadDocument } from "./documents";
 import { DomainError } from "./domain-error";
 import { inPaymentOrder } from "./funds";
 import { move, sourceBalances } from "./ledger";
+import { ADVISORY_LOCKS } from "./locks";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
 import { notify, notifyRole } from "./notifications";
+import { afterRecorded, afterRefusal, assertGateOpen, paymentGate, payeeIndex, releaseAccountHold } from "./payment-safety";
+import type { Gate } from "./payment-safety";
 import { auditCtx } from "./request-context";
 import type { RequestCtx } from "./request-context";
 import { uniqueViolation } from "./pg-errors";
@@ -67,7 +70,9 @@ const reservedFor = async (db: Db, claimId: string) => (await sourceBalances(db,
 export interface ReadyItem {
   claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: 1 | 2;
   payee: { holderName: string; accountNumber: string; ifsc: string; upiId: string | null; last4: string } | null;
+  /** Why it cannot be paid now (bank details, the pause, the same-account hold, today's limit), or null. */
   hold: string | null;
+  holdCode: "payee" | Gate["code"] | null;
   beingPaidBy: { personId: string; openedAt: Date; isYou: boolean } | null;
 }
 
@@ -80,27 +85,63 @@ export async function readyToPay(db: Db, viewer: string, now = new Date(), keys:
     const r = { id: w.id, emergency: w.emergency, opened_by: o?.opened_by ?? null, opened_at: o?.opened_at ?? null };
     const c = (await getClaim(db, r.id))!;
     const payee = await payeeFor(db, c.studentPersonId, now, keys);
+    const amountPaise = await reservedFor(db, c.id);
+    const gate = payee.ok ? await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise }, now) : null;
     out.push({
-      claimId: c.id, ref: c.ref, emergency: r.emergency, studentPersonId: c.studentPersonId, amountPaise: await reservedFor(db, c.id), trancheNo: await trancheFor(db, c),
+      claimId: c.id, ref: c.ref, emergency: r.emergency, studentPersonId: c.studentPersonId, amountPaise, trancheNo: await trancheFor(db, c),
       payee: payee.ok ? { holderName: payee.holderName, accountNumber: payee.accountNumber, ifsc: payee.ifsc, upiId: payee.upiId, last4: payee.last4 } : null,
-      hold: payee.ok ? null : HOLD_WORDS[payee.reason],
+      hold: payee.ok ? gate?.message ?? null : HOLD_WORDS[payee.reason],
+      holdCode: payee.ok ? gate?.code ?? null : "payee",
       beingPaidBy: r.opened_by ? { personId: r.opened_by, openedAt: r.opened_at!, isYou: r.opened_by === viewer } : null,
     });
   }
   return out;
 }
 
-/** A sponsor opens a claim to pay it; others see "being paid by". Returns who had it open before, if someone else. */
-export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPersonId: string }, now = new Date()): Promise<{ alreadyOpenedBy: string | null }> {
-  return withTransaction(pool, async (db) => {
+/** The verified payee, or the reason there is none. */
+async function payeeOrThrow(db: Db, studentPersonId: string, now: Date, keys: Keys) {
+  const payee = await payeeFor(db, studentPersonId, now, keys);
+  if (!payee.ok) throw new PaymentError("payee_hold", HOLD_WORDS[payee.reason], { reason: payee.reason, until: payee.until ?? null });
+  return payee;
+}
+
+/** Refusals for today's limit alert the sponsors; the alert is written after the refused transaction rolled back. */
+async function alertingRefusal<T>(pool: Pool, now: Date, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    await afterRefusal(pool, e, now);
+    throw e;
+  }
+}
+
+/**
+ * A sponsor presses Pay, before paying in net banking: this is where the pause, the same-account hold and the daily
+ * limit stop a payment. Others then see "being paid by". Returns who had it open before, if someone else.
+ */
+export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPersonId: string }, now = new Date(), keys: Keys = getKeys()): Promise<{ alreadyOpenedBy: string | null }> {
+  return alertingRefusal(pool, now, () => withTransaction(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);
     const c = await getClaim(db, p.claimId);
     if (!c || c.status !== "ready_to_pay") throw new PaymentError("not_ready", "This claim is not waiting to be paid");
+    const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
+    assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise: await reservedFor(db, c.id) }, now));
     const before = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1 FOR UPDATE", [p.claimId])).rows[0];
     await db.query(
       "INSERT INTO payment_openings (claim_id, opened_by, opened_at) VALUES ($1,$2,$3) ON CONFLICT (claim_id) DO UPDATE SET opened_by = EXCLUDED.opened_by, opened_at = EXCLUDED.opened_at",
       [p.claimId, p.sponsorPersonId, now],
     );
     return { alreadyOpenedBy: before && before.opened_by !== p.sponsorPersonId ? before.opened_by : null };
+  }));
+}
+
+/** A sponsor has reviewed a same-account hold for this claim: it may be paid to that account. */
+export async function reviewAccountHold(pool: Pool, p: { claimId: string; sponsorPersonId: string; note: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
+  await withTransaction(pool, async (db) => {
+    const c = await getClaim(db, p.claimId);
+    if (!c || c.status !== "ready_to_pay") throw new PaymentError("not_ready", "This claim is not waiting to be paid");
+    const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
+    await releaseAccountHold(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), sponsorPersonId: p.sponsorPersonId, note: p.note }, now, keys);
   });
 }
 
@@ -138,21 +179,25 @@ export async function recordPayment(
     ? await uploadDocument(pool, { ownerPersonId: before.studentPersonId, uploadedBy: p.paidBy, file: p.screenshot, kind: "payment_proof", subjectType: "claim", subjectId: before.id }, ctx, now, deps, keys)
     : null;
 
-  return withTransaction(pool, async (db) => {
+  return alertingRefusal(pool, now, () => withTransaction(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);
     const c = (await getClaim(db, p.claimId, { lock: true }))!; // two sponsors at once: the second waits here, then finds it paid
     if (c.status !== "ready_to_pay") throw notReady(c.status);
-    const payee = await payeeFor(db, c.studentPersonId, now, keys);
-    if (!payee.ok) throw new PaymentError("payee_hold", HOLD_WORDS[payee.reason], { reason: payee.reason, until: payee.until ?? null });
+    const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
     const due = await reservedFor(db, c.id);
     if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupeesText(due)}`, { duePaise: due });
+    const index = payeeIndex(payee, keys);
+    // Pressing Pay checked the pause and limits before the money left. A payment recorded without that is checked now.
+    const opened = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1", [c.id])).rows[0];
+    if (opened?.opened_by !== p.paidBy) assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: index, amountPaise: due }, now));
     const tranche = await trancheFor(db, c);
     const ref = await nextReference(db, "payment", now);
     let paymentId: string;
     try {
       paymentId = (await db.query<{ id: string }>(
-        `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, amount_paise, mode, utr, paid_on, from_account, screenshot_document_id, paid_by, recorded_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-        [ref, c.id, tranche, payee.versionId, due, p.mode, utr, p.paidOn, p.fromAccount.trim(), shot?.documentId ?? null, p.paidBy, now],
+        `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, payee_index, amount_paise, mode, utr, paid_on, from_account, screenshot_document_id, paid_by, recorded_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+        [ref, c.id, tranche, payee.versionId, index, due, p.mode, utr, p.paidOn, p.fromAccount.trim(), shot?.documentId ?? null, p.paidBy, now],
       )).rows[0]!.id;
     } catch (e) {
       if (uniqueViolation(e) === "payments_utr") throw new PaymentError("duplicate_utr", "This UTR is already recorded for another payment");
@@ -165,9 +210,10 @@ export async function recordPayment(
     await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
     // Queued now, sent by the dispatcher only after this transaction commits.
     await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
+    await afterRecorded(db, now); // past today's limit (payments already on their way) or many manual payments: sponsors are told
     // Phase 5 (#71): an advance's bill clock starts here.
     return { paymentId, ref };
-  });
+  }));
 }
 
 interface PaymentRow {

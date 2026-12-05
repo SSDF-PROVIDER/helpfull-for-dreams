@@ -129,6 +129,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Record payment** (`POST /api/money/payments`, step-up; JSON or multipart with an optional bank screenshot): UTR, mode, date, amount (must equal the amount set aside), from-account. One locked step: READY TO PAY → PAID (unconfirmed), payment row with the payee snapshot (bank-account version), ledger reserved → payments_unconfirmed, and the student's SMS queued so it goes out only after the commit. One payment per claim part and each UTR once (the database enforces both); two sponsors at once, one succeeds.
 - **Confirm** (`POST /api/money/payments/{id}/confirm`): a different person (also a database check), or a matching statement line (`confirmPaymentFromStatement`, for #64). PAID; ledger payments_unconfirmed → paid_to_students; a reimbursement is then settled, a course's first part waits for its completion proof, an advance stays PAID for its bill (Phase 5). Sponsors are told daily about payments unconfirmed for more than 3 days.
 
+## Pause switch and payment limits (Phase 4, issue #67)
+- `src/lib/payment-safety.ts`. The app never moves money, so every check runs when a sponsor presses **Pay** (`POST /api/money/ready-to-pay/{claimId}/open`) and on the ready-to-pay list (each claim shows its `hold`), before any money leaves. Recording a payment is checked again only if the payer did not press Pay first; a payment already on its way is always recorded.
+- **Pause:** any one sponsor pauses all payments (`POST /api/money/pause`, step-up). Ready to pay locks and students see "payments delayed" on their claim. Resuming needs two different sponsors: one asks (`POST /api/money/pause/resume`), another approves (`POST /api/approvals/{id}/approve`); the database also refuses one person doing both. A reconciliation mismatch (#64) will open the same pause (`openPause`), resumed by a two-person sign-off.
+- **Daily limit** (rule `daily_payment_limit_paise`, Rs 1,00,000; payments recorded today plus claims being paid now): a payment that would pass it is refused and sponsors are alerted once a day. Raising it is a rule change, which needs two sponsors.
+- **Same bank account** paid `same_account_hold_count` (3) times in `same_account_hold_days` (7), across all students (a keyed fingerprint of the account; the number stays encrypted): the next payment to it is held until a sponsor reviews it with a note (`POST /api/money/ready-to-pay/{claimId}/review-hold`).
+- More than `manual_payments_per_day` (15) payments in a day: sponsors are told once (time for bulk payouts).
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

@@ -16,6 +16,7 @@ import { getPool } from "@/lib/db";
 import type { DocumentKind } from "@/lib/domain";
 import { documentsFor } from "@/lib/documents";
 import { formatRupees } from "@/lib/money";
+import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
 import { lastDayBefore } from "@/lib/time";
 
@@ -52,6 +53,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
     <AppShell home="/student" nav={nav} roleLabel={t("Student")}>
       <PageHeader title={`${t("Claim")} ${claim.ref}`} subtitle={category.name} />
       <div className="stack">
+        {await paymentsDelayedFor(db, claim.status) ? <Alert kind="warning" title={t("Payments are delayed")}><p>{t("The trust has paused payments for a check. Your claim keeps its place and will be paid once they resume.")}</p></Alert> : null}
         <Card title={t("Status")}>
           <p><Badge tone={bad ? "danger" : "info"}>{t(STATUS_LABELS[claim.status])}</Badge></p>
           <p>{formatRupees(claim.amountRequestedPaise ?? 0)}{claim.amountApprovedPaise !== null ? ` · ${t("approved {amount}", { amount: formatRupees(claim.amountApprovedPaise) })}` : ""} · {details.purpose}</p>

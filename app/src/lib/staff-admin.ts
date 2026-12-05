@@ -175,6 +175,12 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
       await approveNameChange(pool, p, now, keys);
       return { kind: row.kind };
     }
+    case "payments.resume":
+    case "reconciliation.signoff": {
+      const { approveResume } = await import("./payment-safety");
+      await approveResume(pool, p, now, keys);
+      return { kind: row.kind };
+    }
     default: throw new TwoPersonError("unknown_kind", `Nothing is wired to carry out ${row.kind} yet`);
   }
 }

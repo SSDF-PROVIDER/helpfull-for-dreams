@@ -1,8 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { checkBankDetails, submitBankDetails } from "../bank";
 import { getClaim } from "../claims";
-import type { Actor } from "../claims";
-import { fundApprovedClaim } from "../funds";
 import { sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
 import { alertUnconfirmedPayments, confirmPayment, confirmPaymentFromStatement, findUnconfirmedByUtr, listPayments, openForPayment, readyToPay, recordPayment } from "../payments";
@@ -10,39 +7,17 @@ import type { RecordInput } from "../payments";
 import { currentRuleSet } from "../settings";
 import { DAY_MS, istDate } from "../time";
 import { withTransaction } from "../tx";
-import { FakeScanner } from "../virus-scan";
 import { jpeg } from "./files";
 import { hasDb, k, testPool } from "./helpers";
+import type { CategoryKind } from "./claims-helper";
+import { readyClaim as readyClaimFor, scanner, utr } from "./payments-helper";
+import { makeStaff } from "./students-helper";
 import { expectTruncateRefused } from "./truncate-helper";
-import { approvedClaim } from "./claims-helper";
-import { addToPool } from "./money-helper";
-import { Capture, makeStaff, makeStudent } from "./students-helper";
 
 describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63)", () => {
   const db = testPool();
   afterAll(() => db.end());
-  const system: Actor = { kind: "system" };
-  const scanner = new FakeScanner();
-  const deps = () => ({ delivery: new Capture(), baseUrl: "https://ssdf.example", scanner });
-  /** A student with verified bank details and a claim that is READY TO PAY (money set aside). */
-  async function readyClaim(amountRupees = 1500, kind: "normal" | "emergency" | "course" = "normal", opts: { verify?: boolean } = {}) {
-    const s = await makeStudent(db);
-    const checker = await makeStaff(db, "sponsor");
-    await submitBankDetails(db, { studentPersonId: s.personId, holderName: "Priya Sharma", accountNumber: `1${String(Date.now()).slice(-10)}`, ifsc: "SBIN0001234", proofFile: jpeg("passbook") }, {}, new Date(), deps(), k);
-    if (opts.verify !== false) {
-      const v = (await db.query<{ id: string }>("SELECT id FROM bank_account_versions WHERE student_person_id = $1 AND status = 'pending_check'", [s.personId])).rows[0]!.id;
-      await checkBankDetails(db, { versionId: v, sponsorPersonId: checker, nameMatches: true }, new Date(), k);
-    }
-    await addToPool(db, rupees(amountRupees));
-    const claim = await approvedClaim(db, { amountRupees, kind, student: s.personId });
-    // Anything left waiting by other test files would hold this claim in the queue; fund it directly.
-    await db.query("UPDATE claims SET status = 'cancelled' WHERE status = 'waiting_for_funds'").catch(() => undefined);
-    expect(await withTransaction(db, (c) => fundApprovedClaim(c, { claimId: claim.id, actor: system }, new Date(), k))).toBe("ready_to_pay");
-    const due = (await sourceBalances(db, "claim", claim.id)).reserved!;
-    return { s, claim, due };
-  }
-  let n = 0;
-  const utr = () => `UTR${Date.now().toString(36).toUpperCase()}${n++}`;
+  const readyClaim = (amountRupees = 1500, kind: CategoryKind = "normal", opts: { verify?: boolean } = {}) => readyClaimFor(db, { amountRupees, kind, ...opts });
   const pay = (claimId: string, paidBy: string, amountPaise: number, over: Partial<RecordInput> = {}) =>
     recordPayment(db, { claimId, paidBy, utr: utr(), mode: "imps", paidOn: istDate(new Date()), amountPaise, fromAccount: "Trust SB ...4321", ...over }, {}, new Date(), { scanner }, k); // the real clock: the payee became payable just now
   const status = async (id: string) => (await getClaim(db, id))!.status;

@@ -13,4 +13,6 @@ export const ADVISORY_LOCKS = {
   studentClaims: 72_024_004,
   /** Reservations and the waiting-for-funds queue: one decision at a time, so the queue order holds. */
   fundsQueue: 72_024_005,
+  /** Starting and recording payments: one at a time, so two sponsors cannot both pass the daily limit. */
+  payments: 72_024_006,
 } as const;
