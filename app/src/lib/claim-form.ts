@@ -1,8 +1,10 @@
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { appendAudit } from "./audit";
-import { CATEGORY_LIMITS, getCategoryVersion } from "./categories";
+import { CATEGORY_LIMITS, currentVersion, getCategoryVersion } from "./categories";
 import type { CategoryVersion } from "./categories";
+import { allowanceFor } from "./allowance";
+import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
 import type { Claim } from "./claims";
 import { getKeys } from "./crypto";
@@ -13,9 +15,9 @@ import { documentsFor, uploadDocument } from "./documents";
 import type { Uploaded } from "./documents";
 import type { RequestCtx } from "./request-context";
 import type { Scanner } from "./virus-scan";
-import { studentClaimState } from "./lifecycle";
 import { formatRupees } from "./money";
-import { istDate } from "./time";
+import { ruleSetVersion } from "./settings";
+import { deadlineAfterDays, istDate } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -25,7 +27,9 @@ import { withTransaction } from "./tx";
  */
 export const CLAIM_FORM = { maxItems: 30, itemDescription: 100, purpose: 500, billNumber: 40, vendor: 100, maxDocuments: 10 } as const;
 /** What a student can attach on the claim form. Completion proof and bank photos have their own screens. */
-export const CLAIM_FORM_DOCUMENT_KINDS = ["bill", "claim_proof"] as const;
+export const CLAIM_FORM_DOCUMENT_KINDS = ["bill", "claim_proof", "completion_proof"] as const;
+/** How far ahead a course end date may be. */
+const COURSE_END_MAX_YEARS = 5;
 
 export interface ClaimItem { description: string; amountPaise: number }
 export interface DraftInput {
@@ -34,9 +38,13 @@ export interface DraftInput {
   amountPaise?: number | null; purpose?: string; billNumber?: string; vendor?: string;
   /** YYYY-MM-DD, or "" to clear it. */
   billDate?: string; items?: ClaimItem[];
+  /** For a course (paid in two parts): YYYY-MM-DD, or "" to clear it. */
+  courseEndDate?: string;
 }
-export interface ClaimDetails { purpose: string; billNumber: string; vendor: string; billDate: string | null; items: ClaimItem[]; declarationVersion: string | null; declarationAt: Date | null }
-export interface DraftView { claim: Claim; details: ClaimDetails; category: CategoryVersion }
+export interface ClaimDetails { purpose: string; billNumber: string; vendor: string; billDate: string | null; courseEndDate: string | null; items: ClaimItem[]; declarationVersion: string | null; declarationAt: Date | null }
+/** A course claim's two-part payment: the share paid first and when the proof of completion is due (set when it is submitted). */
+export interface CourseTerms { firstPartPct: number; proofDueAt: Date }
+export interface DraftView { claim: Claim; details: ClaimDetails; category: CategoryVersion; course: CourseTerms | null }
 
 const total = (items: ClaimItem[]) => items.reduce((sum, i) => sum + i.amountPaise, 0);
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -51,6 +59,11 @@ export function draftProblems(i: DraftInput, now = new Date()): string[] {
     if (!isDate(i.billDate)) out.push("bill date: use the date on the bill");
     else if (i.billDate > istDate(now)) out.push("bill date: cannot be in the future");
   }
+  if (i.courseEndDate !== undefined && i.courseEndDate !== "") {
+    const limit = new Date(now.getTime()); limit.setUTCFullYear(limit.getUTCFullYear() + COURSE_END_MAX_YEARS);
+    if (!isDate(i.courseEndDate)) out.push("course end date: use the date the course ends");
+    else if (i.courseEndDate > istDate(limit)) out.push(`course end date: not more than ${COURSE_END_MAX_YEARS} years ahead`);
+  }
   if (i.items !== undefined) {
     if (i.items.length > F.maxItems) out.push(`items: at most ${F.maxItems}`);
     i.items.forEach((item, n) => {
@@ -62,19 +75,20 @@ export function draftProblems(i: DraftInput, now = new Date()): string[] {
   return out;
 }
 
-interface DetailsRow { purpose: string; bill_number: string; vendor: string; bill_date: string | null; items: ClaimItem[]; declaration_version: string | null; declaration_at: Date | null }
+interface DetailsRow { purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; items: ClaimItem[]; declaration_version: string | null; declaration_at: Date | null }
 const toDetails = (r: DetailsRow | undefined): ClaimDetails => ({
-  purpose: r?.purpose ?? "", billNumber: r?.bill_number ?? "", vendor: r?.vendor ?? "", billDate: r?.bill_date ?? null, items: r?.items ?? [],
+  purpose: r?.purpose ?? "", billNumber: r?.bill_number ?? "", vendor: r?.vendor ?? "", billDate: r?.bill_date ?? null, courseEndDate: r?.course_end_date ?? null, items: r?.items ?? [],
   declarationVersion: r?.declaration_version ?? null, declarationAt: r?.declaration_at ?? null,
 });
-const DETAILS = "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, items, declaration_version, declaration_at FROM claim_details WHERE claim_id = $1";
+const DETAILS = "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, items, declaration_version, declaration_at FROM claim_details WHERE claim_id = $1";
 
 /** A student's own claim with what they filled in. Someone else's claim is "not found", never revealed. */
 export async function getDraftView(db: Db, claimId: string, studentPersonId: string): Promise<DraftView> {
   const claim = await getClaim(db, claimId);
   if (!claim || claim.studentPersonId !== studentPersonId) throw new ClaimError("not_found", "Unknown claim");
   const category = (await getCategoryVersion(db, claim.categoryVersionId))!;
-  return { claim, details: toDetails((await db.query<DetailsRow>(DETAILS, [claimId])).rows[0]), category };
+  const terms = (await db.query<{ first_part_pct: number | null; proof_due_at: Date | null }>("SELECT first_part_pct, proof_due_at FROM claims WHERE id = $1", [claimId])).rows[0]!;
+  return { claim, details: toDetails((await db.query<DetailsRow>(DETAILS, [claimId])).rows[0]), category, course: terms.first_part_pct === null ? null : { firstPartPct: terms.first_part_pct, proofDueAt: terms.proof_due_at! } };
 }
 
 /** Writes the form fields onto a draft (only the ones given), keeping what was there for the rest. */
@@ -83,9 +97,9 @@ async function writeDetails(db: Db, claim: Claim, i: DraftInput, now: Date): Pro
   const items = i.items ?? have.items;
   const amount = items.length > 0 ? total(items) : i.amountPaise !== undefined ? i.amountPaise : claim.amountRequestedPaise; // the total of the items IS the amount
   await db.query(
-    `INSERT INTO claim_details (claim_id, purpose, bill_number, vendor, bill_date, items, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (claim_id) DO UPDATE SET purpose = EXCLUDED.purpose, bill_number = EXCLUDED.bill_number, vendor = EXCLUDED.vendor, bill_date = EXCLUDED.bill_date, items = EXCLUDED.items, updated_at = EXCLUDED.updated_at`,
-    [claim.id, (i.purpose ?? have.purpose).trim(), (i.billNumber ?? have.billNumber).trim(), (i.vendor ?? have.vendor).trim(), (i.billDate === undefined ? have.billDate : i.billDate || null), JSON.stringify(items.map((x) => ({ description: x.description.trim(), amountPaise: x.amountPaise }))), now],
+    `INSERT INTO claim_details (claim_id, purpose, bill_number, vendor, bill_date, course_end_date, items, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (claim_id) DO UPDATE SET purpose = EXCLUDED.purpose, bill_number = EXCLUDED.bill_number, vendor = EXCLUDED.vendor, bill_date = EXCLUDED.bill_date, course_end_date = EXCLUDED.course_end_date, items = EXCLUDED.items, updated_at = EXCLUDED.updated_at`,
+    [claim.id, (i.purpose ?? have.purpose).trim(), (i.billNumber ?? have.billNumber).trim(), (i.vendor ?? have.vendor).trim(), (i.billDate === undefined ? have.billDate : i.billDate || null), (i.courseEndDate === undefined ? have.courseEndDate : i.courseEndDate || null), JSON.stringify(items.map((x) => ({ description: x.description.trim(), amountPaise: x.amountPaise }))), now],
   );
   if (amount !== claim.amountRequestedPaise) await db.query("UPDATE claims SET amount_requested_paise = $2 WHERE id = $1", [claim.id, amount]);
 }
@@ -102,6 +116,10 @@ export async function saveDraft(
   let claimId = p.claimId;
   if (!claimId) {
     if (!p.categoryId || !p.claimType) throw new ClaimError("incomplete", "Choose a category and the kind of claim first");
+    // The live checks on opening: a student who is blocked cannot even start (an emergency is not blocked by bills).
+    const category = await currentVersion(pool, p.categoryId);
+    const blocks = blocksFor(await blockFacts(pool, p.studentPersonId, now), { claimType: p.claimType, emergency: category?.emergency });
+    if (category && blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
     claimId = (await createDraft(pool, { studentPersonId: p.studentPersonId, categoryId: p.categoryId, claimType: p.claimType }, now, keys)).id;
   }
   return withTransaction(pool, async (db) => {
@@ -118,13 +136,16 @@ export async function missingForSubmit(db: Db, view: DraftView): Promise<string[
   const { claim, details, category } = view, out: string[] = [];
   if (claim.amountRequestedPaise === null) out.push("the amount");
   if (!details.purpose) out.push("what the claim is for");
-  if (claim.claimType === "staged") out.push("the course end date (course claims are not open yet)");
+  if (claim.claimType === "staged" && !details.courseEndDate) out.push("the date the course ends");
   if (claim.claimType === "reimbursement") {
     if (!details.billNumber) out.push("the bill number");
     if (!details.vendor) out.push("who sold it (the seller)");
     if (!details.billDate) out.push("the date on the bill");
     // An emergency may follow with its proof within 7 days; everything else needs the bill attached now.
-    if (!category.emergency && !(await documentsFor(db, "claim", claim.id)).some((d) => d.kind === "bill")) out.push("a photo or PDF of the bill");
+    const kinds = new Set((await documentsFor(db, "claim", claim.id)).map((d) => d.kind));
+    if (!category.emergency && !kinds.has("bill")) out.push("a photo or PDF of the bill");
+    // A course paid back in one payment needs the receipt AND the certificate that the course was completed.
+    if (category.claimTypes.includes("staged") && !kinds.has("completion_proof")) out.push("a photo or PDF of the completion certificate");
   }
   return out;
 }
@@ -135,20 +156,36 @@ export async function missingForSubmit(db: Db, view: DraftView): Promise<string[
  */
 export async function submitDraft(
   pool: Pool, p: { claimId: string; studentPersonId: string; declarationVersion: string; accepted: boolean }, now = new Date(), keys: Keys = getKeys(),
-): Promise<Claim> {
+): Promise<Claim & Partial<CourseTerms>> {
   if (!p.accepted) throw new ClaimError("incomplete", "Please read and accept the declaration");
   if (p.declarationVersion !== CURRENT_DECLARATION) throw new ClaimError("incomplete", "The declaration has changed. Please read the new one and accept it");
   return withTransaction(pool, async (db) => {
+    await lockStudentClaims(db, p.studentPersonId); // two tabs at once take this in turn, so each limit is checked on the true state
     const claim = await getClaim(db, p.claimId, { lock: true });
     if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
     if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim has already been submitted or closed");
-    const state = await studentClaimState(db, p.studentPersonId, now);
-    if (!state.eligible) throw new ClaimError("not_eligible", `You cannot claim now: ${state.reason}`);
-    const missing = await missingForSubmit(db, await getDraftView(db, claim.id, p.studentPersonId));
+    const view = await getDraftView(db, claim.id, p.studentPersonId);
+    // The live checks again, inside the transaction: the student may have been blocked since they opened the form.
+    const blocks = blocksFor(await blockFacts(db, p.studentPersonId, now), { claimType: claim.claimType, emergency: view.category.emergency });
+    if (blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
+    const missing = await missingForSubmit(db, view);
     if (missing.length > 0) throw new ClaimError("incomplete", `Still needed: ${missing.join(", ")}`);
+    // The amount must fit what is left of the category's Max for this period (claims already submitted count; this draft does not).
+    const allowance = await allowanceFor(db, p.studentPersonId, view.category, now, { exceptClaimId: claim.id });
+    if (claim.amountRequestedPaise! > allowance.leftPaise) {
+      throw new ClaimError("incomplete", `This is ${formatRupees(claim.amountRequestedPaise! - allowance.leftPaise)} more than you can still claim in ${view.category.name}: ${formatRupees(allowance.leftPaise)} left of ${formatRupees(allowance.maxPaise)}`);
+    }
     await db.query("UPDATE claim_details SET declaration_version = $2, declaration_at = $3, updated_at = $3 WHERE claim_id = $1", [claim.id, p.declarationVersion, now]);
     await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
-    return (await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys)).claim;
+    const { claim: submitted } = await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
+    if (claim.claimType === "staged") {
+      // A course is paid in two parts: the share paid first, and when the proof of completion is due, both from the rules in force now.
+      const rules = (await ruleSetVersion(db, submitted.ruleVersion))!.values;
+      const proofDueAt = deadlineAfterDays(new Date(`${view.details.courseEndDate}T00:00:00+05:30`), rules.course_proof_due_days);
+      await db.query("UPDATE claims SET first_part_pct = $2, proof_due_at = $3 WHERE id = $1", [claim.id, rules.course_first_part_pct, proofDueAt]);
+      return { ...submitted, firstPartPct: rules.course_first_part_pct, proofDueAt };
+    }
+    return submitted;
   });
 }
 
@@ -183,4 +220,14 @@ export async function attachDocument(
     ? { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, documentId: p.documentId, file: p.file }
     : { ownerPersonId: p.studentPersonId, uploadedBy: p.studentPersonId, kind: p.kind ?? "bill", subjectType: "claim", subjectId: p.claimId, file: p.file },
   ctx, now, deps, keys);
+}
+
+/** Advances that were paid and whose bill is still to come (or is overdue), for "Bills due" on the home page. */
+export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null }
+export async function listBillsDue(db: Db, studentPersonId: string): Promise<BillDue[]> {
+  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; timer_due_at: Date | null }>(
+    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.timer_due_at
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id
+      WHERE c.student_person_id = $1 AND c.claim_type = 'advance' AND c.status IN ('paid', 'bill_overdue') ORDER BY (c.status = 'bill_overdue') DESC, c.created_at`, [studentPersonId]);
+  return rows.map((r) => ({ id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount), overdue: r.status === "bill_overdue", dueAt: r.timer_due_at }));
 }

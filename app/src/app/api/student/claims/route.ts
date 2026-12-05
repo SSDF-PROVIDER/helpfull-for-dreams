@@ -12,7 +12,7 @@ import { domainErrorResponse } from "@/lib/route-errors";
 const text = z.string().max(2000).optional();
 const body = z.object({
   claimId: z.string().uuid().optional(), categoryId: z.string().uuid().optional(), claimType: z.enum(CLAIM_TYPES).optional(),
-  amount: z.number().nullable().optional(), purpose: text, billNumber: text, vendor: text, billDate: z.string().max(10).optional(),
+  amount: z.number().nullable().optional(), purpose: text, billNumber: text, vendor: text, billDate: z.string().max(10).optional(), courseEndDate: z.string().max(10).optional(),
   items: z.array(z.object({ description: z.string().max(2000), price: z.number() })).max(200).optional(),
 });
 

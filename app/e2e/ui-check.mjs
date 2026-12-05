@@ -34,7 +34,7 @@ const PAGES = [
   ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.editStudentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
-  ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"],
+  ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"], ["student-claims", "/student/claims", "student"],
 ];
 
 // ---------- interaction tests ----------
@@ -174,6 +174,7 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   const { c, p } = await newPage("student");
   await p.goto(base + "/student", { waitUntil: "networkidle" });
   ok(await text(p, S.categoryName).first().isVisible(), "claim form: the home page lists the categories with how much can be claimed");
+  ok(await p.locator("li", { hasText: S.categoryName }).getByText("₹3,000 left.").isVisible(), "claim form: and how much is left of each");
   await p.getByRole("link", { name: `Claim for ${S.categoryName}` }).click();
   await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
   await scan(p, "claim form step: kind of claim");
@@ -236,6 +237,105 @@ await flow("a student leaves a draft and carries on later", async () => {
   ok((await p.getByLabel(/^What is this claim for/).inputValue()) === "Hostel fee for the next term", "claim form: carrying on shows what was saved");
   ok((await p.getByLabel("Item 1").inputValue()) === "Hostel fee", "claim form: the items are kept too");
   await scan(p, "claim form: a continued draft");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Check and send" }).waitFor({ timeout: 8000 });
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  ok(await p.getByRole("link", { name: /^Open SSDF-/ }).count() >= 2, "claim form: the advance is submitted too (an open advance, bill not yet verified)");
+  await c.close();
+});
+
+await flow("a second advance is blocked while the first has no verified bill, and the form says why", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + `/student/claims/new?category=${S.categoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  ok(await p.getByLabel(/I have not paid yet/).isDisabled(), "blocked: the advance option is switched off");
+  ok(await p.getByLabel("I have already paid").isEnabled(), "blocked: the other kinds of claim still work");
+  ok(await text(p, "You already have an advance").first().isVisible(), "blocked: and it says which advance is in the way");
+  await scan(p, "claim form: a blocked kind of claim");
+  await c.close();
+});
+
+await flow("a student claims for a course paid in two parts, and cannot start a second course", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + `/student/claims/new?category=${S.courseCategoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  ok(await text(p, "A sponsor decides every course claim.").first().isVisible(), "course: the terms are explained before choosing");
+  await p.getByLabel("Pay for a course in two parts").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/^What is this claim for/).fill("Certificate course in data entry");
+  await p.getByLabel(/^Amount/).fill("4000");
+  await p.getByLabel(/^Date the course ends/).fill("2027-03-31");
+  await scan(p, "claim form: a course");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Check and send" }).waitFor({ timeout: 8000 });
+  ok(await text(p, "is paid after approval, the rest after your completion certificate").first().isVisible(), "course: the review shows the two-part terms");
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  await p.goto(base + `/student/claims/new?category=${S.courseCategoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  ok(await p.getByLabel("Pay for a course in two parts").isDisabled(), "course: a second course is switched off while the first is unfinished");
+  ok(await text(p, "You already have a course").first().isVisible(), "course: and says which one is in the way");
+  ok(await p.getByLabel("I have already paid").isEnabled(), "course: paying the fee yourself and claiming it back is still possible");
+  await c.close();
+});
+
+await flow("a submitted claim shows its history, documents and declaration, and can be cancelled", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + "/student/claims", { waitUntil: "networkidle" });
+  await scan(p, "my claims list");
+  const first = p.getByRole("link", { name: /^Open SSDF-/ }).last();
+  await first.click();
+  await p.getByRole("heading", { name: /^Claim SSDF-/ }).waitFor({ timeout: 8000 });
+  ok(await p.getByRole("table", { name: "What happened" }).isVisible() || (await p.getByText("What happened").count()) > 0, "claim detail: shows what happened to the claim");
+  ok(await text(p, "You accepted this on").first().isVisible(), "claim detail: shows when the declaration was accepted");
+  await scan(p, "claim detail");
+  p.on("dialog", (d) => d.accept()); // the button asks "Cancel this claim?" first
+  await p.getByRole("button", { name: "Cancel this claim" }).click();
+  await p.getByLabel(/^Why are you cancelling/).fill("changed my mind");
+  await p.getByRole("button", { name: "Send" }).click();
+  await text(p, "The claim was cancelled.").first().waitFor({ timeout: 8000 });
+  ok(true, "claim detail: the claim can be cancelled and says so");
+  await c.close();
+});
+
+await flow("the whole claim on a slow phone (3G, CPU four times slower) is done in under three minutes", async () => {
+  const { c, p } = await newPage("student");
+  const url = base + `/student/claims/new?category=${S.categoryId}`;
+  const fastStart = Date.now();
+  await p.goto(url, { waitUntil: "load" });
+  const fastLoad = Date.now() - fastStart; // the same page with no slowing down, to prove the slowing down below really happens
+  const cdp = await c.newCDPSession(p);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8 }); // "regular 3G"
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  p.setDefaultTimeout(60000);
+  const started = Date.now();
+  await p.goto(url, { waitUntil: "load" });
+  const slowLoad = Date.now() - started;
+  ok(slowLoad > fastLoad, `speed: the throttling is real: the claim page loads in ${slowLoad} ms on the slow phone against ${fastLoad} ms unthrottled`);
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor();
+  await p.getByLabel("I have already paid").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/^What is this claim for/).fill("Notebooks and pens");
+  await p.getByLabel(/^Amount/).fill("200");
+  await p.getByLabel(/^Bill number/).fill("SLOW-" + Date.now().toString(36));
+  await p.getByLabel(/^Who sold it/).fill("Stationery shop");
+  await p.getByLabel(/^Date on the bill/).fill(new Date().toISOString().slice(0, 10));
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Your documents" }).waitFor();
+  await p.getByLabel(/Photo or PDF of the bill/).setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: PNG });
+  await p.getByRole("button", { name: "Upload" }).click();
+  await text(p, "Added").first().waitFor();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student");
+  const seconds = (Date.now() - started) / 1000;
+  console.log(`SLOW-PHONE: the whole claim took ${seconds.toFixed(1)} seconds on emulated 3G with a CPU four times slower (typing is instant here; a person takes longer)`);
+  ok(seconds < 180, `speed: the claim path takes ${seconds.toFixed(1)} s of waiting on a slow phone, well under the 3-minute target (typing time not included)`);
   await c.close();
 });
 

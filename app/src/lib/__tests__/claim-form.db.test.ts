@@ -140,10 +140,23 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const { student, id } = await start("normal", { amountPaise: rupees(2000), purpose: "Hostel fee" }, "advance");
       expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
     });
-    it("a course (paid in two parts) cannot be submitted yet: it needs the course end date, which is not built", async () => {
+    it("a course (paid in two parts) needs the date the course ends, and nothing else", async () => {
       const { student, id } = await start("course", { amountPaise: rupees(4000), purpose: "Certificate course" });
-      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual(["the course end date (course claims are not open yet)"]);
+      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual(["the date the course ends"]);
       await expect(submit(student, id)).rejects.toMatchObject({ code: "incomplete" });
+      await save(student, id, { courseEndDate: "2027-03-31" });
+      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
+    });
+    it("a course paid back in one payment (reimbursement) needs the receipt AND the completion certificate", async () => {
+      const { student, id } = await start("course", reimbursement(), "reimbursement");
+      await bill(student, id);
+      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual(["a photo or PDF of the completion certificate"]);
+      await attachDocument(db, { studentPersonId: student, claimId: id, file: pdf("certificate"), kind: "completion_proof" }, {}, new Date(), { scanner: new FakeScanner() }, k);
+      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
+    });
+    it("an ordinary category's reimbursement does not need a certificate", async () => {
+      const { student, id } = await complete();
+      expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
     });
   });
 
