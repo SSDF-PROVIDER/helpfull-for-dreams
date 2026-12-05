@@ -51,6 +51,9 @@ export class PaymentError extends DomainError {
 }
 
 export const normaliseUtr = (s: string) => s.replace(/\s+/g, "").toUpperCase();
+/** A UTR as the bank shows it, or what is wrong with it. */
+export const utrProblem = (utr: string | null | undefined): string | null =>
+  /^[A-Z0-9]{6,30}$/.test(normaliseUtr(utr ?? "")) ? null : "UTR: 6 to 30 letters and digits, as shown by the bank";
 const HOLD_WORDS: Record<Exclude<Payee, { ok: true }>["reason"], string> = {
   no_bank_details: "The student has not entered bank details",
   not_verified: "The student's bank details are not verified yet",
@@ -152,7 +155,8 @@ export interface RecordInput {
 
 export function paymentProblems(p: Omit<RecordInput, "claimId" | "paidBy">, now = new Date()): string[] {
   const problems: string[] = [];
-  if (!/^[A-Z0-9]{6,30}$/.test(normaliseUtr(p.utr ?? ""))) problems.push("UTR: 6 to 30 letters and digits, as shown by the bank");
+  const utr = utrProblem(p.utr);
+  if (utr) problems.push(utr);
   if (!TRANSFER_MODES.includes(p.mode)) problems.push(`mode: one of ${TRANSFER_MODES.join(", ")}`);
   const date = pastDateProblem("date paid", p.paidOn, now);
   if (date) problems.push(date);
@@ -257,12 +261,6 @@ export async function confirmPayment(pool: Pool, p: { paymentId: string; confirm
 /** For the bank statement import (#64): a matching debit line confirms the payment. Runs in the caller's transaction. */
 export async function confirmPaymentFromStatement(db: Db, p: { paymentId: string; statementLineId: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await markConfirmed(db, await lockUnconfirmed(db, p.paymentId), { by: null, statementLineId: p.statementLineId }, now, keys);
-}
-
-/** The unconfirmed payment with this UTR (for the statement import), or null. */
-export async function findUnconfirmedByUtr(db: Db, utr: string): Promise<{ id: string; amountPaise: number; paidOn: string } | null> {
-  const r = (await db.query<PaymentRow>(`SELECT ${PCOLS} FROM payments WHERE utr = $1 AND status = 'unconfirmed'`, [normaliseUtr(utr)])).rows[0];
-  return r ? { id: r.id, amountPaise: Number(r.amount_paise), paidOn: r.paid_on } : null;
 }
 
 export interface PaymentItem {

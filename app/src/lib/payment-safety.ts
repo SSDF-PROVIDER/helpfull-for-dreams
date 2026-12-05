@@ -14,6 +14,7 @@ import { currentRuleSet } from "./settings";
 import { DAY_MS, addIstDays, istDate, startOfIstDay } from "./time";
 import { withTransaction } from "./tx";
 import { approveAndExecute, requestAction } from "./two-person";
+import type { PendingAction } from "./two-person";
 
 /**
  * Safety switches on payments (issue #67, plan v0 section 20 S4).
@@ -93,8 +94,13 @@ export async function requestResume(pool: Pool, p: { sponsorPersonId: string; re
 }
 
 /** The second sponsor approves: payments resume in the same transaction. The person who asked cannot approve. */
-export async function approveResume(pool: Pool, p: { id: string; approvedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<{ pauseId: string }> {
+export async function approveResume(
+  pool: Pool, p: { id: string; approvedBy: string }, now = new Date(), keys: Keys = getKeys(),
+  /** Runs in the same transaction before payments resume (the reconciliation sign-off records what it accepted). */
+  onResume?: (db: Db, action: PendingAction) => Promise<void>,
+): Promise<{ pauseId: string }> {
   return approveAndExecute(pool, p, async (db, action) => {
+    if (onResume) await onResume(db, action);
     const r = await db.query<{ id: string }>(
       "UPDATE payment_pauses SET resume_action_id = $2, resumed_by = $3, resume_approved_by = $4, resumed_at = $5 WHERE id = $1 AND resumed_at IS NULL RETURNING id",
       [action.subject, action.id, action.initiatedBy, p.approvedBy, now],
