@@ -6,6 +6,8 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { poolSummary, reserve } from "./ledger";
+import { ADVISORY_LOCKS } from "./locks";
+import { rupeesText } from "./money";
 import { notifyRole } from "./notifications";
 import { currentRuleSet, ruleSetVersion } from "./settings";
 import { DAY_MS, istDate } from "./time";
@@ -23,7 +25,6 @@ import { withTransaction } from "./tx";
  * One lock (below) serialises every reservation decision, so the order holds even with many sponsors and
  * approvers at once; the ledger separately refuses to overdraw the pool.
  */
-const QUEUE_LOCK = 7_2024_061; // pg_advisory_xact_lock key for queue decisions
 
 export class FundsError extends DomainError {
   constructor(code: "not_approved", message: string) {
@@ -42,16 +43,20 @@ export async function amountDueNow(db: Db, c: Claim): Promise<number> {
 
 interface QueueRow { id: string; ref: string; emergency: boolean; approved_at: Date }
 
-/** The waiting claims in the order they will be paid. */
-async function waitingInOrder(db: Db): Promise<QueueRow[]> {
+/**
+ * Claims in one status in the order money goes to them: Emergency first, then the oldest approval. The one
+ * definition of payment order, used by the queue here and by the ready-to-pay list.
+ */
+export async function inPaymentOrder(db: Db, status: "waiting_for_funds" | "ready_to_pay"): Promise<QueueRow[]> {
   return (await db.query<QueueRow>(
     `SELECT c.id, c.ref, v.emergency,
             (SELECT min(e.occurred_at) FROM claim_events e WHERE e.claim_id = c.id AND e.to_status IN ('approved', 'auto_approved')) AS approved_at
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
-      WHERE c.status = 'waiting_for_funds'
-      ORDER BY v.emergency DESC, approved_at, c.ref`,
+      WHERE c.status = $1
+      ORDER BY v.emergency DESC, approved_at, c.ref`, [status],
   )).rows;
 }
+const waitingInOrder = (db: Db) => inPaymentOrder(db, "waiting_for_funds");
 
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
   const r = await reserve(db, { amountPaise: await amountDueNow(db, c), sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId }, now);
@@ -65,7 +70,7 @@ async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): 
  * the claim READY TO PAY, or puts it in the queue. Returns where it went.
  */
 export async function fundApprovedClaim(db: Db, p: { claimId: string; actor: Actor }, now = new Date(), keys: Keys = getKeys()): Promise<"ready_to_pay" | "waiting_for_funds"> {
-  await db.query("SELECT pg_advisory_xact_lock($1)", [QUEUE_LOCK]);
+  await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.fundsQueue]);
   const c = await getClaim(db, p.claimId, { lock: true });
   if (!c || (c.status !== "approved" && c.status !== "auto_approved")) throw new FundsError("not_approved", "Only an approved claim can be funded");
   const emergency = (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
@@ -81,7 +86,7 @@ export interface QueueReport { funded: string[]; stillWaiting: number }
 /** Pays out of the queue in order until the next claim does not fit. Safe to run any time, and twice. */
 export async function processFundsQueue(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<QueueReport> {
   return withTransaction(pool, async (db) => {
-    await db.query("SELECT pg_advisory_xact_lock($1)", [QUEUE_LOCK]);
+    await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.fundsQueue]);
     const queue = await waitingInOrder(db);
     const funded: string[] = [];
     for (const w of queue) {
@@ -124,14 +129,13 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
   return { availablePaise, thresholdPaise, twoWeeksOfPaymentsPaise: twoWeeks, low: availablePaise < thresholdPaise, waiting };
 }
 
-const rupees = (paise: number) => (paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
 /** Daily: tells every sponsor when the pool is low (once a day at most). */
 export async function alertIfPoolLow(pool: Pool, now = new Date()): Promise<PoolCheck & { alerted: number }> {
   return withTransaction(pool, async (db) => {
     const c = await checkPool(db, now);
     const alerted = c.low
-      ? await notifyRole(db, "sponsor", { template: "pool.low", vars: { available: rupees(c.availablePaise), threshold: rupees(c.thresholdPaise), waiting: c.waiting }, dedupeKey: `pool.low:${istDate(now)}` }, now)
+      ? await notifyRole(db, "sponsor", { template: "pool.low", vars: { available: rupeesText(c.availablePaise), threshold: rupeesText(c.thresholdPaise), waiting: c.waiting }, dedupeKey: `pool.low:${istDate(now)}` }, now)
       : 0;
     return { ...c, alerted };
   });

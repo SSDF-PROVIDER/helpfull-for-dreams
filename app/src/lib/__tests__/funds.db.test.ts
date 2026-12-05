@@ -1,47 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { approveCategoryChange, proposeCategoryChange } from "../categories";
-import { cancelClaim, createDraft, getClaim, moveClaim, runClaimTimers, submitClaim } from "../claims";
+import { cancelClaim, createDraft, getClaim, moveClaim, runClaimTimers } from "../claims";
 import type { Actor } from "../claims";
 import { confirmDonation, recordDonation } from "../donations";
 import { alertIfPoolLow, checkPool, fundApprovedClaim, fundsQueue, processFundsQueue } from "../funds";
-import { move, poolSummary, post, sourceBalances, verifyLedger } from "../ledger";
+import { move, poolSummary, sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
 import { currentRuleSet } from "../settings";
 import { DAY_MS } from "../time";
 import { withTransaction } from "../tx";
 import { hasDb, k, testPool } from "./helpers";
+import { approvedClaim, makeCategory } from "./claims-helper";
+import type { CategoryKind } from "./claims-helper";
+import { addToPool } from "./money-helper";
 import { makeStaff, makeStudent } from "./students-helper";
 
 describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
   const db = testPool();
   afterAll(() => db.end());
   const system: Actor = { kind: "system" };
-  const cats: Record<string, string> = {};
-  async function category(kind: "normal" | "emergency" | "course") {
-    if (cats[kind]) return cats[kind];
-    const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
-      name: `${kind} ${randomUUID().slice(0, 8)}`, group: "Test", description: "", supportPeriod: "per_incident",
-      minPaise: rupees(100), typicalPaise: rupees(1000), maxPaise: rupees(100_000),
-      claimTypes: kind === "course" ? ["reimbursement", "staged"] : ["reimbursement"], health: false, emergency: kind === "emergency",
-    } }, new Date(), k);
-    return (cats[kind] = (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId);
-  }
-  /** A claim approved by an approver at `at`, not yet funded. */
-  async function approved(amountRupees: number, at: Date, kind: "normal" | "emergency" | "course" = "normal") {
-    const s = await makeStudent(db);
-    const c = await createDraft(db, { studentPersonId: s.personId, categoryId: await category(kind), claimType: kind === "course" ? "staged" : "reimbursement", amountRequestedPaise: rupees(amountRupees) }, at, k);
-    await submitClaim(db, { claimId: c.id, studentPersonId: s.personId }, at, k);
-    await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: system }, at, k);
-    await moveClaim(db, { claimId: c.id, to: "approved", actor: { kind: "staff", personId: await makeStaff(db, "approver"), role: "approver" } }, at, k);
-    return { ...c, student: s.personId };
-  }
+  const approved = (amountRupees: number, at: Date, kind: CategoryKind = "normal") => approvedClaim(db, { amountRupees, at, kind });
   const fund = (claimId: string, now = new Date()) => withTransaction(db, (c) => fundApprovedClaim(c, { claimId, actor: system }, now, k));
   const status = async (id: string) => (await getClaim(db, id))!.status;
   const reserved = async (id: string) => (await sourceBalances(db, "claim", id)).reserved ?? 0;
-  /** Puts confirmed money into the pool, as a confirmed donation would. */
-  const addMoney = (paise: number) => withTransaction(db, (c) => post(c, { kind: "test.fund", createdBy: null, lines: [{ account: "trust_bank", amountPaise: paise }, { account: "sponsor_funds", amountPaise: -paise }] }));
+  const addMoney = (paise: number) => addToPool(db, paise);
   /** The test database is shared: start each test with an empty queue and an empty pool. */
   async function clean() {
     const { rows } = await db.query<{ id: string }>("SELECT id FROM claims WHERE status = 'waiting_for_funds'");
@@ -148,7 +130,7 @@ describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
 
   it("only an approved claim can be funded", async () => {
     const s = await makeStudent(db);
-    const d = await createDraft(db, { studentPersonId: s.personId, categoryId: await category("normal"), claimType: "reimbursement", amountRequestedPaise: rupees(10) }, new Date(), k);
+    const d = await createDraft(db, { studentPersonId: s.personId, categoryId: await makeCategory(db), claimType: "reimbursement", amountRequestedPaise: rupees(10) }, new Date(), k);
     await expect(fund(d.id)).rejects.toMatchObject({ code: "not_approved" });
   });
 

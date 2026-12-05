@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { withPermission } from "@/lib/authz";
 import { getPool } from "@/lib/db";
-import { DONATION_MODES, DONATION_STATUSES, listDonations, recordDonation } from "@/lib/donations";
+import { DONATION_STATUSES, listDonations, recordDonation } from "@/lib/donations";
+import { TRANSFER_MODES } from "@/lib/money";
 import { json } from "@/lib/http";
 import { domainErrorResponse } from "@/lib/route-errors";
 
 const body = z.object({
   donor: z.object({ name: z.string(), pan: z.string().nullish(), email: z.string().nullish(), address: z.string().nullish() }),
   amountPaise: z.number().int(),
-  mode: z.enum(DONATION_MODES),
+  mode: z.enum(TRANSFER_MODES),
   bankReference: z.string(),
   receivedOn: z.string(),
 });

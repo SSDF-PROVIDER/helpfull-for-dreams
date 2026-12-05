@@ -9,4 +9,6 @@ export const ADVISORY_LOCKS = {
   ruleSets: 72_024_002,
   /** Category changes: one at a time, so names stay unique and versions stay in order. */
   categories: 72_024_003,
+  /** Reservations and the waiting-for-funds queue: one decision at a time, so the queue order holds. */
+  fundsQueue: 72_024_004,
 } as const;

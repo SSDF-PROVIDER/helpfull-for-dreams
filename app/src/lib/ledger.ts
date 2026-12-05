@@ -1,5 +1,6 @@
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
+import { uniqueViolation } from "./pg-errors";
 
 /**
  * The double-entry ledger (issue #58, plan section 6). Every movement of money is one transaction of two or
@@ -68,12 +69,10 @@ export async function post(db: Db, p: PostInput, now = new Date()): Promise<stri
 }
 
 async function insertEntries(db: Db, transactionId: string, lines: readonly Line[]): Promise<void> {
-  // Credits first: they are the side that can be refused for lack of money, so they fail before anything else.
-  const ordered = [...lines].sort((a, b) => a.amountPaise - b.amountPaise);
   try {
     await db.query(
       "INSERT INTO ledger_entries (transaction_id, account, amount_paise) SELECT $1, a, m FROM unnest($2::text[], $3::bigint[]) AS u(a, m)",
-      [transactionId, ordered.map((l) => l.account), ordered.map((l) => l.amountPaise)],
+      [transactionId, lines.map((l) => l.account), lines.map((l) => l.amountPaise)],
     );
   } catch (e) {
     if (isOverdraw(e)) throw new LedgerError("insufficient_funds", "Not enough money in the fund for this");
@@ -106,7 +105,7 @@ export async function reverse(db: Db, p: { transactionId: string; kind: string; 
       [p.kind, tx.ref, tx.source_type, tx.source_id, p.memo ?? null, p.transactionId, p.createdBy, now],
     )).rows[0]!.id;
   } catch (e) {
-    if ((e as { code?: string }).code === "23505") throw new LedgerError("already_reversed", "This movement was already reversed");
+    if (uniqueViolation(e) === "ledger_transactions_reversed_once") throw new LedgerError("already_reversed", "This movement was already reversed");
     throw e;
   }
   await insertEntries(db, id, lines);
