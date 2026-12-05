@@ -2,11 +2,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createPerson } from "../personal-data";
 import { RETRY, dispatchQueued, latestConsent, listInbox, markRead, notify, notifyRole, recordConsent, unreadCount, NotificationError } from "../notifications";
 import { withTransaction } from "../tx";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { hasDb, k, testPool, z } from "./helpers";
 import { Capture, makeStaff, makeStudent, mins } from "./students-helper";
 
-const k = testKeys;
-const z = (s: string) => new Date(s);
 const PAY = { amount: "4,000", claim: "SSDF-2026-000123", utr: "4321098765" };
 
 describe.skipIf(!hasDb)("notifications (#28)", () => {

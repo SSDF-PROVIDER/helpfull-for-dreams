@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { dailyAt, every, latestSlot, slotsAfter, weeklyOn } from "../jobs";
 import { addIstDays, deadlineAfterDays, isQuietHours, istDate, nextQuietEnd, startOfIstDay } from "../time";
+import { z } from "./helpers";
 
-const z = (s: string) => new Date(s);
 
 describe("Indian time", () => {
   it("the Indian day starts at 18:30 UTC the evening before", () => {

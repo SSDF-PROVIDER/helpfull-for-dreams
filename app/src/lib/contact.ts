@@ -6,11 +6,12 @@ import type { Keys } from "./crypto";
 import { getDelivery } from "./delivery";
 import { parseEnv } from "./env";
 import { isEmail, nameKey, normalizeEmail, normalizeMobile } from "./identity";
-import { OTP, StudentAuthError, auditCtx, checkOtp, issueOtp, notify } from "./otp";
+import { StudentAuthError, auditCtx, checkOtp, issueOtp, notify } from "./otp";
 import type { Ctx, Deps } from "./otp";
 import { findPersonByLookup, getField, getFields, setField } from "./personal-data";
-import { allow } from "./rate-limit";
+import { allowRate, ipSubject } from "./rate-limit";
 import { hashToken, newToken, revokeAllSessions } from "./sessions";
+import { HOUR_MS } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -18,7 +19,7 @@ import { withTransaction } from "./tx";
  * mobile and email at the start ("Not you? Report"), and can be cancelled by a report. The database
  * itself refuses any other change to a person's verified mobile or email (migration 0008).
  */
-export const COOLING_OFF_MS = 48 * 3_600_000;
+export const COOLING_OFF_MS = 48 * HOUR_MS;
 
 const defaultDeps = (): Deps => ({ delivery: getDelivery(), baseUrl: parseEnv().PUBLIC_BASE_URL });
 const reportLink = (d: Deps, token: string) => `${d.baseUrl ?? parseEnv().PUBLIC_BASE_URL}/report/${token}`;
@@ -45,7 +46,7 @@ export async function requestContactChange(
 ): Promise<ChangeStart> {
   const value = p.field === "mobile" ? normalizeMobile(p.newValue) : (isEmail(normalizeEmail(p.newValue)) ? normalizeEmail(p.newValue) : null);
   if (!value) throw new StudentAuthError("invalid_input", `That ${p.field} is not valid`, [p.field]);
-  if (!(await allow(pool, `otp:person:${p.personId}`, OTP.sendsPerPersonPerHour, 3_600_000, now))) return { status: "rate_limited" };
+  if (!(await allowRate(pool, "otpPerPerson", p.personId, now))) return { status: "rate_limited" };
   return withTransaction(pool, async (db): Promise<ChangeStart> => {
     if ((await getField(db, p.personId, p.field, keys)) === value) return { status: "same_value" };
     const open = await db.query("SELECT 1 FROM contact_change_requests WHERE person_id = $1 AND field = $2 AND status IN ('otp_pending','cooling_off')", [p.personId, p.field]);
@@ -145,7 +146,7 @@ export async function requestRecovery(
 ): Promise<void> {
   const mobile = normalizeMobile(p.newMobile);
   if (!mobile) throw new StudentAuthError("invalid_input", "That mobile number is not valid", ["mobile"]);
-  if (!(await allow(pool, `recovery:ip:${ctx.ip ?? "unknown"}`, 10, 3_600_000, now))) return;
+  if (!(await allowRate(pool, "recoveryPerIp", ipSubject(ctx), now))) return;
   const personId = await findPersonByLookup(pool, "student_id", p.studentId, keys);
   if (!personId) return;
   const enrolled = await pool.query("SELECT 1 FROM students s JOIN student_credentials c USING (person_id) WHERE s.person_id = $1", [personId]);

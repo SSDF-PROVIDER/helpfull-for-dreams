@@ -4,10 +4,9 @@ import { COOLING_OFF_MS, applyDueContactChanges, applyDueRecoveries, hasPendingC
 import { createPerson, destroyPersonData, getField, setField } from "../personal-data";
 import { resolveSession } from "../sessions";
 import { forgotReset, forgotStart, studentLogin } from "../student-auth";
-import { hasDb, testKeys, testPool } from "./helpers";
+import { hasDb, k, testPool } from "./helpers";
 import { Capture, PASSWORD, freshMobile, hours, ip, makeAdmin, makeStudent, mins } from "./students-helper";
 
-const k = testKeys;
 const reportToken = (d: Capture, to: string) => d.to("sms", to).at(-1)!.body.match(/\/report\/([\w-]+)/)![1]!;
 
 describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {

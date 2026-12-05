@@ -2,9 +2,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
 import { createPerson, findPersonByLookup, getField } from "../personal-data";
 import { RollListError, confirmImport, discardImport, previewImport } from "../roll-list";
-import { hasDb, testKeys, testPool, uid } from "./helpers";
+import { hasDb, k, testPool, uid } from "./helpers";
 
-const k = testKeys;
 const HEAD = "student_id,name,passing_year,dob,mobile,email\n";
 
 describe.skipIf(!hasDb)("roll-list import (#21)", () => {

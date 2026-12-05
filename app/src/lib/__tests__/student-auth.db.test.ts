@@ -1,3 +1,4 @@
+import { RATE } from "../limits";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
 import type { Delivery, Message } from "../delivery";
@@ -9,11 +10,8 @@ import { resolveSession } from "../sessions";
 import { OTP, forgotReset, forgotStart, signupStart, signupVerify, studentLogin } from "../student-auth";
 import type { SignupInput } from "../student-auth";
 import { rolesOf } from "../users";
-import { hasDb, testKeys, testPool, uid } from "./helpers";
+import { PASSWORD, hasDb, k, mins, testPool, uid } from "./helpers";
 
-const k = testKeys;
-const PASSWORD = "correct horse battery staple";
-const mins = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 let ipn = Math.floor(Math.random() * 60_000); // different on every run, so rate-limit counters from earlier runs cannot interfere
 const ip = () => `10.77.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
 
@@ -170,11 +168,11 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     const now = new Date();
     const busyA = ip();
     const results: string[] = [];
-    for (let i = 0; i < OTP.sendsPerPersonPerHour + 1; i++) results.push((await start(input, d, mins(now, i), busyA)).status);
-    expect(results.slice(0, OTP.sendsPerPersonPerHour)).toEqual(Array(OTP.sendsPerPersonPerHour).fill("otp_sent"));
+    for (let i = 0; i < RATE.otpPerPerson.limit + 1; i++) results.push((await start(input, d, mins(now, i), busyA)).status);
+    expect(results.slice(0, RATE.otpPerPerson.limit)).toEqual(Array(RATE.otpPerPerson.limit).fill("otp_sent"));
     expect(results.at(-1)).toBe("rate_limited");
     const busy = ip();
-    for (let i = 0; i < OTP.startsPerIpPerHour; i++) await start({ ...input, studentId: `X${i}` }, d, now, busy);
+    for (let i = 0; i < RATE.signupStartPerIp.limit; i++) await start({ ...input, studentId: `X${i}` }, d, now, busy);
     expect(await start(input, d, now, busy)).toEqual({ status: "rate_limited" });
   });
 

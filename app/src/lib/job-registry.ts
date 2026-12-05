@@ -6,6 +6,7 @@ import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
+import { DAY_MS } from "./time";
 import { expireStaleActions } from "./two-person";
 
 /**
@@ -27,7 +28,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
       name: "housekeeping", schedule: dailyAt("03:20"), catchUp: "once",
       // Old rate-limit counters, finished one-time codes, ended sessions and test messages are removed.
       run: async ({ pool, now }) => {
-        const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+        const ago = (days: number) => new Date(now.getTime() - days * DAY_MS);
         const del = async (sql: string, p: unknown[]) => (await pool.query(sql, p)).rowCount ?? 0;
         return {
           rateEvents: await del("DELETE FROM rate_events WHERE at < $1", [ago(2)]),

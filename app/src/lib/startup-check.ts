@@ -1,8 +1,8 @@
 import type { Env } from "./env";
 
-/** The well-known keys used in tests and local development. Never allowed in production. */
-export const DEV_MASTER_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
-export const DEV_INDEX_KEY = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
+import { DEV_INDEX_KEY, DEV_MASTER_KEY } from "./dev-keys";
+// The well-known development keys are defined once, in dev-keys.ts. Never allowed in production.
+export { DEV_INDEX_KEY, DEV_MASTER_KEY };
 
 /**
  * Rules that tie the environment name to its settings so that a staging

@@ -4,6 +4,7 @@ import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Action, Role } from "./permissions";
+import { DAY_MS } from "./time";
 import { withTransaction } from "./tx";
 
 /**
@@ -26,6 +27,9 @@ export const KINDS = {
   "approver.create": { description: "Create an approver", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },
   "approver.raise_limit": { description: "Raise an approver's limit", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },
   "approver.deactivate": { description: "Deactivate an approver", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },
+  "staff.deactivate": { description: "Deactivate a sponsor or admin", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
+  "settings.global": { description: "Change a global setting", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
+  "student.edit_name": { description: "Change a student's name", initiators: ["admin"], approvers: ["admin", "sponsor"], matrix: "student.edit_name" },
   "rules.change": { description: "Change rules, caps or thresholds", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "limit.raise_daily_payment": { description: "Raise the daily payment limit", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "writeoff": { description: "Write off unaccounted money", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
@@ -36,7 +40,7 @@ export const KINDS = {
 export type Kind = keyof typeof KINDS;
 
 /** A request left unanswered for this long expires and must be asked again. */
-export const PENDING_TTL_MS = 7 * 24 * 3_600_000;
+export const PENDING_TTL_MS = 7 * DAY_MS;
 
 export class TwoPersonError extends Error {
   constructor(

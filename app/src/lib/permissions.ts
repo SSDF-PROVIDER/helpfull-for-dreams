@@ -5,6 +5,10 @@
  */
 export const ROLES = ["student", "approver", "sponsor", "admin", "owner"] as const;
 export type Role = (typeof ROLES)[number];
+/** Everyone except students. A person with a student account can never hold one of these. */
+export const STAFF_ROLES = ROLES.filter((r) => r !== "student") as Exclude<Role, "student">[];
+/** The staff roles an owner can create (two owners must approve). */
+export const CREATABLE_ROLES = ["sponsor", "admin"] as const;
 
 export interface Grant {
   /** "own" = only the person's own records; "limited" = a reduced view described in `note`. */

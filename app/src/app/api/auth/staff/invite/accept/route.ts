@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import { z } from "zod";
 import { parseEnv } from "@/lib/env";
 import { json, requestCtx, sameOrigin } from "@/lib/http";
@@ -12,7 +13,9 @@ export async function POST(req: Request) {
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
   try {
-    return json(await acceptInvite(getPool(), parsed.data, requestCtx(req)));
+    const { secret, uri } = await acceptInvite(getPool(), parsed.data, requestCtx(req));
+    // a picture of the code to scan with an authenticator app (an inline image, nothing is stored)
+    return json({ secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) });
   } catch (e) {
     if (e instanceof AuthError) return json({ error: e.code, details: e.details }, 400);
     throw e;

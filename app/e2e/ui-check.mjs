@@ -1,0 +1,196 @@
+// Real-browser checks: opens every page at phone and desktop size and runs the accessibility scan (axe, including colour
+// contrast), checks for sideways scrolling and small tap targets, then tries the key flows and the installable-app behaviour.
+// See e2e/README.md for how to run it.
+import { chromium } from "playwright";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const axeSource = fs.readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+const OUT = process.env.E2E_OUT ?? "./e2e-out";
+fs.mkdirSync(OUT + "/shots", { recursive: true });
+const S = JSON.parse(fs.readFileSync(process.env.E2E_SESSION ?? "./e2e-out/session.json", "utf8"));
+const base = process.env.E2E_BASE ?? "http://127.0.0.1:3300";
+const results = { pass: 0, fail: 0, lines: [] };
+const ok = (cond, msg) => { cond ? results.pass++ : results.fail++; results.lines.push(`${cond ? "PASS" : "FAIL"}  ${msg}`); };
+
+const b32 = (s) => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; let bits = 0, v = 0; const out = []; for (const c of s) { v = (v << 5) | A.indexOf(c); bits += 5; if (bits >= 8) { out.push((v >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); };
+const totp = (secret) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000))); const h = crypto.createHmac("sha1", b32(secret)).update(c).digest(); const o = h[h.length - 1] & 15; return String(((h[o] & 0x7f) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1e6).padStart(6, "0"); };
+
+const browser = await chromium.launch({ args: ["--no-sandbox"] });
+const ctxFor = async (cookie, viewport) => {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: "en-IN", ...(viewport.width < 500 ? { hasTouch: true, isMobile: true } : {}) });
+  if (cookie) await ctx.addCookies([{ name: "ssdf_session", value: S[cookie], url: base }]);
+  return ctx;
+};
+
+const PAGES = [
+  ["home", "/", null], ["staff-login", "/staff/login", null], ["student-login", "/student/login", null], ["student-signup", "/student/signup", null],
+  ["student-fallback", "/student/signup/fallback", null], ["student-forgot", "/student/forgot", null], ["offline", "/offline", null], ["report", "/report/sometoken", null],
+  ["staff-accept", "/staff/accept?token=abcdefghijklmnop", null],
+  ["owner-home", "/staff", "ownerB"], ["owner-team", "/staff/owner/team", "ownerB"], ["owner-settings", "/staff/owner/settings", "ownerB"], ["owner-approvals", "/staff/approvals", "ownerB"], ["owner-audit", "/staff/audit", "ownerB"],
+  ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.studentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
+  ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
+  ["student-home", "/student", "student"],
+];
+
+// ---------- interaction tests ----------
+async function flow(name, fn) { try { await fn(); } catch (e) { ok(false, `${name}: ${String(e).split("\n")[0]}`); } }
+const newPage = async (cookie, viewport = { width: 390, height: 800 }) => { const c = await ctxFor(cookie, viewport); const p = await c.newPage(); return { c, p }; };
+const text = (p, t, o = {}) => p.getByText(t, { exact: false, ...o });
+
+await flow("staff sign in with an authenticator code", async () => {
+  const { c, p } = await newPage(null);
+  await p.goto(base + "/staff/login");
+  await p.getByLabel("Email").fill(S.login.email);
+  await p.getByLabel("Password").fill("correct horse battery staple");
+  await p.getByLabel("Authenticator code").first().fill("000000");
+  await p.getByRole("button", { name: "Sign in" }).click();
+  await text(p, "Sign-in failed").first().waitFor({ timeout: 8000 });
+  ok(true, "staff sign in: a wrong code shows a clear message");
+  await new Promise((r) => setTimeout(r, 30500)); // a fresh code step
+  await p.getByLabel("Authenticator code").first().fill(totp(S.login.secret));
+  await p.getByRole("button", { name: "Sign in" }).click();
+  await p.waitForURL(base + "/staff", { timeout: 10000 });
+  ok(await p.getByRole("heading", { name: "Welcome" }).isVisible(), "staff sign in: the right code opens the staff home");
+  await p.screenshot({ path: OUT + "/shots/flow-staff-home-after-login.png", fullPage: true });
+  await c.close();
+});
+
+await flow("owner approves a new sponsor and sees the invite link", async () => {
+  const { c, p } = await newPage("ownerB");
+  await p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
+  const card = p.locator("article", { hasText: S.kavithaEmail }).first();
+  ok(await card.isVisible(), "approvals: the request from the other owner is listed in plain words");
+  await card.getByRole("button", { name: "Approve" }).click();
+  await text(p, "Copy the link").first().waitFor({ timeout: 8000 });
+  ok(await p.locator(".mono", { hasText: "/staff/accept?token=" }).first().isVisible(), "approvals: approving shows the one-time invite link");
+  await p.screenshot({ path: OUT + "/shots/flow-owner-approved.png", fullPage: true });
+  await c.close();
+});
+
+await flow("owner cannot approve their own request", async () => {
+  const { c, p } = await newPage("ownerA");
+  await p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
+  ok((await p.locator("article", { hasText: S.kavithaEmail }).count()) === 0, "approvals: your own requests are not offered to you");
+  await c.close();
+});
+
+await flow("admin views a proof and approves it", async () => {
+  const { c, p } = await newPage("admin");
+  await p.goto(base + "/staff/admin/fallback", { waitUntil: "networkidle" });
+  const mine = p.locator("article", { hasText: S.fbStudentId });
+  await mine.getByRole("button", { name: "Show the proof" }).click();
+  const img = mine.getByRole("img", { name: "Proof uploaded by the student" });
+  await img.waitFor({ timeout: 8000 });
+  ok((await img.evaluate((el) => el.naturalWidth)) > 0, "proof: the picture really loads");
+  await p.screenshot({ path: OUT + "/shots/flow-admin-proof.png", fullPage: true });
+  p.once("dialog", (d) => d.accept());
+  await mine.getByRole("button", { name: /Approve: they can sign in/ }).click();
+  await text(p, "Approved.").first().waitFor({ timeout: 8000 });
+  ok(true, "proof: approving shows a confirmation");
+  await c.close();
+});
+
+await flow("admin saves graduation decisions", async () => {
+  const { c, p } = await newPage("admin");
+  await p.goto(base + "/staff/admin/graduation", { waitUntil: "networkidle" });
+  const sel = p.getByLabel(/^Decision for/).first();
+  await sel.selectOption("keep_active");
+  await p.getByRole("button", { name: "Save decisions" }).click();
+  await text(p, "Please say why", { exact: false }).first().waitFor({ timeout: 4000 }).catch(() => {});
+  const reason = p.getByLabel(/^Reason for/).first();
+  await reason.fill("two backlogs " + Date.now());
+  await p.getByRole("button", { name: "Save decisions" }).click();
+  await text(p, "Saved:").first().waitFor({ timeout: 8000 });
+  ok(true, "graduation: keeping a student active with a reason is saved");
+  await p.screenshot({ path: OUT + "/shots/flow-admin-graduation.png", fullPage: true });
+  await c.close();
+});
+
+await flow("student sees messages and marks one read", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + "/student", { waitUntil: "networkidle" });
+  const n = await p.getByRole("button", { name: "Mark as read" }).count();
+  ok(n > 0, "student: unread messages are shown with a Mark-as-read button");
+  await p.getByRole("button", { name: "Mark as read" }).first().click();
+  await p.waitForTimeout(800);
+  ok((await p.getByRole("button", { name: "Mark as read" }).count()) === n - 1, "student: marking one read removes its button");
+  await c.close();
+});
+
+await flow("admin edits a student, and cannot touch contact details", async () => {
+  const { c, p } = await newPage("admin");
+  await p.goto(base + `/staff/admin/students?studentId=${S.studentId}`, { waitUntil: "networkidle" });
+  ok(await text(p, "You cannot see or change these").first().isVisible(), "students: contact and bank details are clearly off limits");
+  await p.getByLabel("Status", { exact: true }).selectOption("suspended");
+  await p.getByRole("button", { name: "Save the change" }).click();
+  await p.waitForTimeout(500);
+  ok((await p.getByRole("alert").count()) > 0 || (await text(p, "Please say why").count()) > 0 || (await p.locator(":invalid").count()) > 0, "students: a change without a reason is refused");
+  await p.getByLabel("Why are you changing this?").fill("complaint under review");
+  await p.getByRole("button", { name: "Save the change" }).click();
+  await text(p, "Saved.").first().waitFor({ timeout: 8000 });
+  ok(true, "students: a change with a reason is saved");
+  await p.screenshot({ path: OUT + "/shots/flow-admin-student-saved.png", fullPage: true });
+  await c.close();
+});
+
+await flow("the app is installable and works offline", async () => {
+  const { c, p } = await newPage(null);
+  await p.goto(base + "/", { waitUntil: "networkidle" });
+  const manifestHref = await p.locator('link[rel="manifest"]').getAttribute("href");
+  ok(!!manifestHref, "install: the page links a manifest");
+  const m = await (await p.request.get(base + manifestHref)).json();
+  ok(m.display === "standalone" && m.start_url === "/" && m.name && m.short_name, "install: the manifest has name, start page and standalone display");
+  ok(m.icons.some((i) => i.sizes === "192x192") && m.icons.some((i) => i.sizes === "512x512") && m.icons.some((i) => i.purpose === "maskable"), "install: 192, 512 and maskable icons are declared");
+  for (const i of m.icons) ok((await p.request.get(base + i.src)).status() === 200, `install: icon ${i.src} is served`);
+  ok((await p.locator('meta[name="theme-color"]').count()) === 1 && (await p.locator('meta[name="viewport"]').getAttribute("content")).includes("width=device-width"), "install: theme colour and mobile viewport are set");
+  await p.evaluate(async () => { await navigator.serviceWorker.ready; });
+  const sw = await p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return { scope: r?.scope, active: !!r?.active }; });
+  ok(sw.active && sw.scope === base + "/", "install: the service worker is active for the whole app");
+  await p.reload({ waitUntil: "networkidle" }); // now controlled by the worker
+  await c.setOffline(true);
+  await p.goto(base + "/student/login").catch(() => {});
+  ok(await p.getByRole("heading", { name: "Offline" }).isVisible().catch(() => false), "offline: with no connection the offline page is shown");
+  await p.screenshot({ path: OUT + "/shots/flow-offline.png" });
+  await c.setOffline(false);
+  const cached = await p.evaluate(async () => (await (await caches.open("ssdf-static-v1")).keys()).map((r) => new URL(r.url).pathname));
+  ok(!cached.some((x) => x.startsWith("/api/") || x.startsWith("/staff") || x.startsWith("/student")), `offline: nothing private is cached (${cached.length} files, none are API or account pages)`);
+  await c.close();
+});
+
+const report = [];
+for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["desktop", { width: 1280, height: 800 }]]) {
+  for (const [name, path, who] of PAGES) {
+    const ctx = await ctxFor(who, viewport);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+    const res = await page.goto(base + path, { waitUntil: "networkidle" });
+    await page.screenshot({ path: `${OUT}/shots/${vpName}-${name}.png`, fullPage: true });
+    await page.addScriptTag({ content: axeSource });
+    const axe = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] } })).violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, n: v.nodes.length, sample: v.nodes[0]?.html.slice(0, 140) })));
+    const facts = await page.evaluate(() => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+      const small = [...document.querySelectorAll("a[href], button, input:not([type=hidden]):not([type=checkbox]), select, textarea, summary")].filter(vis).filter((el) => { const r = el.getBoundingClientRect(); return r.height < 44 && !(el.tagName === "A" && el.closest("p, li") && getComputedStyle(el).display === "inline"); })
+        .map((el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)} "${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
+      return { overflow: document.documentElement.scrollWidth - window.innerWidth, h1: document.querySelectorAll("h1").length, title: document.title, lang: document.documentElement.lang, main: !!document.querySelector("main"), small };
+    });
+    report.push({ vp: vpName, name, status: res.status(), axe, facts, errors });
+    await ctx.close();
+  }
+}
+for (const r of report) {
+  ok(r.status === 200, `${r.vp}/${r.name}: loads (HTTP ${r.status})`);
+  ok(r.axe.length === 0, `${r.vp}/${r.name}: no accessibility violations${r.axe.length ? " -> " + JSON.stringify(r.axe) : ""}`);
+  ok(r.facts.overflow <= 1, `${r.vp}/${r.name}: no sideways scrolling (${r.facts.overflow}px over)`);
+  ok(r.facts.h1 === 1 && r.facts.title.length > 0 && r.facts.lang === "en" && r.facts.main, `${r.vp}/${r.name}: one heading, a title, language set, a main area`);
+  ok(r.errors.length === 0, `${r.vp}/${r.name}: no browser errors${r.errors.length ? " -> " + r.errors.join(" | ") : ""}`);
+  if (r.vp === "phone") ok(r.facts.small.length === 0, `phone/${r.name}: every control is at least 44px tall${r.facts.small.length ? " -> " + r.facts.small.join("; ") : ""}`);
+}
+
+fs.writeFileSync(OUT + "/results.json", JSON.stringify(results.lines));
+console.log(results.lines.filter((l) => l.startsWith("FAIL")).join("\n") || "(no failures)");
+console.log(`\nALL CHECKS: ${results.pass} passed, ${results.fail} failed of ${results.pass + results.fail}`);
+await browser.close();

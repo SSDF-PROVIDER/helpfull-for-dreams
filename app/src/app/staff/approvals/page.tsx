@@ -1,0 +1,36 @@
+import { t } from "@/i18n";
+import { Card, EmptyState, PageHeader, fmtDate } from "@/components/ui";
+import { AppShell, roleLabel, staffNav } from "@/components/shell";
+import { ApproveRequest } from "@/components/client/admin-tools";
+import { ActionButton } from "@/components/client/action-button";
+import { getPool } from "@/lib/db";
+import { requireStaff } from "@/lib/page-auth";
+import { listPendingApprovals } from "@/lib/staff-admin";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Waiting for you" };
+
+export default async function Approvals() {
+  const p = await requireStaff();
+  const items = await listPendingApprovals(getPool(), p.personId);
+  return (
+    <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
+      <PageHeader title={t("Waiting for you")} subtitle={t("Some actions need a second person. These were asked for by someone else, and only you or another person with the right role can approve them.")} />
+      {items.length === 0 ? <EmptyState title={t("Nothing is waiting for you.")} /> : (
+        <div className="stack">
+          {items.map((i) => (
+            <Card key={i.id} as="article" title={i.description}>
+              <p>{i.detail}</p>
+              {i.reason ? <p className="muted">{t("Reason given:")} {i.reason}</p> : null}
+              <p className="muted">{t("Asked on {when}", { when: fmtDate(i.initiatedAt) })}</p>
+              <div className="row">
+                <ApproveRequest id={i.id} kind={i.kind} />
+                <ActionButton endpoint={`/api/approvals/${i.id}/reject`} label={t("Reject")} variant="secondary" askReason reasonLabel={t("Why are you rejecting it?")} successText={t("Rejected.")} />
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </AppShell>
+  );
+}

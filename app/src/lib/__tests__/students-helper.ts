@@ -6,9 +6,8 @@ import { signupStart, signupVerify } from "../student-auth";
 import { assignRole } from "../users";
 import { testKeys, uid } from "./helpers";
 
-export const PASSWORD = "correct horse battery staple";
-export const mins = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
-export const hours = (d: Date, h: number) => new Date(d.getTime() + h * 3_600_000);
+export { PASSWORD, hours, mins } from "./helpers";
+import { PASSWORD } from "./helpers";
 let ipn = Math.floor(Math.random() * 60_000); // different on every run
 export const ip = () => `10.99.${Math.floor(ipn / 250) % 250}.${ipn++ % 250}`;
 
