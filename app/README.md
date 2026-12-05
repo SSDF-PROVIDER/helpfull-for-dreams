@@ -108,6 +108,9 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Only active claims count: drafts, rejected, cancelled and expired claims never do, so their bills and files can be used again. A file that was replaced on a claim does not count; the one finally relied on does.
 - **The student learns only that the claim is "Being checked"**: the timeline note is neutral and nothing names the other claim (it may be someone else's).
 - Claims carrying the same file or bill, submitted at the same moment, take turns (locks keyed on the file hash and the bill key, always taken in the same order), so exactly one is clean and the others flagged. Tests hold the lock from outside and check that submitting waits for it.
+- A rejected claim does not count, so its bill can be used again; if it is then **appealed**, whatever it matches is recorded on it for the approver (`recordHitsOnAppeal`, called by the status machine when a claim becomes "appealed").
+- The only way a student's claim is submitted is `submitDraft` (a test guards that nothing else uses the bare moves in `claims.ts`).
+- **Known gaps:** claims submitted before migration 0023 have no bill key (none exist outside test data yet); an advance's bill, or an emergency's proof, that arrives AFTER submit is not compared (the details are frozen at submit and that comparison belongs with the bill upload, Phase 5).
 - Not here: routing a flagged claim to an approver and showing the flags on the review screen (Phase 3), the post-check that flags a student (Phase 3), the write-off that does (Phase 4).
 
 ## File uploads and the virus scan (issue #33)

@@ -6,12 +6,13 @@ import { claimTimeline, getClaim, moveClaim } from "../claims";
 import { CURRENT_DECLARATION } from "../declaration";
 import { sha256Hex } from "../file-check";
 import { billKey, claimFlags, flagStudent, isStudentFlagged, lockFraudKeys } from "../fraud";
+import { rescanPending } from "../documents";
 import { rupees } from "../money";
 import { ADVISORY_LOCKS } from "../locks";
 import { istDate } from "../time";
 import { FakeScanner } from "../virus-scan";
 import { ADVANCE_PATH, categoryWith, student, walk } from "./claim-flow-helper";
-import { jpeg, png } from "./files";
+import { infectedJpeg, jpeg, png } from "./files";
 import { hasDb, k, testPool } from "./helpers";
 import { expectTruncateRefused } from "./truncate-helper";
 
@@ -52,6 +53,17 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const clean = await submitted({ categoryId: cat });
       expect(clean.status).toBe("submitted");
       expect(await claimFlags(db, clean.id)).toEqual([]);
+    });
+    it("a document whose newest version was found infected later still counts by its older clean version, on both sides", async () => {
+      const cat = await categoryWith(db), shared = jpeg("older clean version");
+      await submitted({ categoryId: cat, file: shared });
+      const c = await prepare({ categoryId: cat, file: shared });
+      const docId = (await db.query<{ id: string }>("SELECT id FROM documents WHERE subject_id = $1", [c.id])).rows[0]!.id;
+      const down = new FakeScanner(); down.down = true;
+      await attachDocument(db, { studentPersonId: c.studentId, claimId: c.id, file: infectedJpeg(), documentId: docId }, {}, new Date(), { scanner: down }, k); // waits in quarantine
+      await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k); // found infected later: wiped
+      expect((await db.query<{ scan_status: string }>("SELECT scan_status FROM document_versions WHERE document_id = $1 AND version = 2", [docId])).rows[0]!.scan_status).toBe("infected");
+      expect((await c.submit()).status).toBe("flagged"); // the file it can still rely on is the duplicate
     });
     it("the same file twice on ONE claim is not a duplicate (two pages that happen to be identical)", async () => {
       const cat = await categoryWith(db), file = jpeg("twice");
@@ -130,6 +142,38 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       expect((await submitted(same)).status).toBe("submitted");
       await moveClaim(db, { claimId: draft.id, to: "expired", actor: { kind: "system" } }, new Date(), k);
       expect((await submitted(same)).status).toBe("flagged"); // the claim submitted above is active; the expired draft is not what matched
+    });
+  });
+
+  describe("a claim that was rejected and is then appealed", () => {
+    const rejectedThenSameBill = async (same: { number: string; vendor: string; amount: number }) => {
+      const cat = await categoryWith(db);
+      const a = await submitted({ categoryId: cat, ...same });
+      await walk(db, a.id, a.studentId, ...ADVANCE_PATH.rejected!);
+      const b = await submitted({ categoryId: cat, ...same });
+      expect(b.status).toBe("submitted"); // the rejected claim does not count, so the new one is clean
+      return { a, b, cat };
+    };
+    it("coming back into review, it is recorded as matching the newer claim, so the approver sees both are live", async () => {
+      const tag = unique(), { a, b } = await rejectedThenSameBill({ number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 640 });
+      expect(await claimFlags(db, a.id)).toEqual([]);
+      await walk(db, a.id, a.studentId, "appealed");
+      expect(await claimFlags(db, a.id)).toEqual([expect.objectContaining({ kind: "same_bill", matchedClaimId: b.id, matchedRef: b.ref })]);
+    });
+    it("the same file is recorded too, and appealing again does not repeat what is already recorded", async () => {
+      const cat = await categoryWith(db), file = jpeg("appeal file");
+      const a = await submitted({ categoryId: cat, file });
+      await walk(db, a.id, a.studentId, ...ADVANCE_PATH.rejected!);
+      const b = await submitted({ categoryId: cat, file });
+      await walk(db, a.id, a.studentId, "appealed");
+      await walk(db, a.id, a.studentId, "rejected", "appealed"); // rejected again, appealed again
+      expect(await claimFlags(db, a.id)).toEqual([expect.objectContaining({ kind: "same_file", matchedClaimId: b.id })]);
+    });
+    it("an appeal that matches nothing records nothing", async () => {
+      const cat = await categoryWith(db), a = await submitted({ categoryId: cat });
+      await walk(db, a.id, a.studentId, ...ADVANCE_PATH.rejected!, "appealed");
+      expect(await claimFlags(db, a.id)).toEqual([]);
+      expect(await status(a.id)).toBe("appealed"); // and the claim itself is not moved
     });
   });
 

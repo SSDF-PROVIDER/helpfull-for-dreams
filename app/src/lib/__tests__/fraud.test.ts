@@ -19,6 +19,22 @@ describe("bill text for comparing", () => {
     expect(normalizeBillText("ＩＮＶ－００１")).toBe("inv001");
     expect(normalizeBillText("ﬁle 1")).toBe("file1");
   });
+  it("a digit is the same digit in any script: Devanagari, Tamil, Arabic-Indic and Bengali digits equal ASCII ones", () => {
+    const digits = (zero: number) => Array.from({ length: 10 }, (_, i) => String.fromCodePoint(zero + i)).join("");
+    for (const [script, zero] of [["Devanagari", 0x966], ["Tamil", 0xbe6], ["Arabic-Indic", 0x660], ["Bengali", 0x9e6], ["Gujarati", 0xae6], ["Telugu", 0xc66], ["Kannada", 0xce6], ["Malayalam", 0xd66]] as const) {
+      expect(normalizeBillText(digits(zero)), script).toBe("0123456789");
+    }
+    expect(normalizeBillText("INV-123")).toBe(normalizeBillText("INV-१२३"));
+    expect(normalizeBillText("INV-123")).toBe(normalizeBillText("INV-௧௨௩"));
+    expect(normalizeBillText("INV-123")).not.toBe(normalizeBillText("INV-१२४")); // a different number stays different
+  });
+  it("a capital dotted I does not leave a stray dot, so it matches the plain letter", () => {
+    expect(normalizeBillText("İNV1")).toBe("inv1");
+    expect(normalizeBillText("İSTANBUL")).toBe(normalizeBillText("istanbul"));
+  });
+  it("the key of the same bill written with another script's digits is the same", () => {
+    expect(billKey({ billNumber: "BILL ४५६", vendor: "Store", amountPaise: 100 })).toBe(billKey({ billNumber: "bill 456", vendor: "store", amountPaise: 100 }));
+  });
   it("nothing but punctuation is nothing", () => expect(normalizeBillText("--- . ,")).toBe(""));
 });
 

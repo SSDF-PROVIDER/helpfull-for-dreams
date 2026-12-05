@@ -5,7 +5,6 @@ import { ClaimError, getClaim, transition } from "./claims";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { FlagKind, StudentFlagReason } from "./domain";
-import { documentsFor } from "./documents";
 import { ADVISORY_LOCKS } from "./locks";
 
 /**
@@ -20,8 +19,22 @@ import { ADVISORY_LOCKS } from "./locks";
 /** Claims in these statuses are not "active": a bill or file used only on one of them can be used again. */
 export const INACTIVE_STATUSES = ["draft", "rejected", "cancelled", "expired"] as const;
 
-/** Text as it is compared: capitals, spaces and punctuation do not matter, letters and digits in any script do. */
-export const normalizeBillText = (s: string): string => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+/**
+ * The value 0 to 9 of a decimal digit in any script (Devanagari, Tamil, Arabic-Indic...): each script's digits are a run of ten
+ * in a row, so it is the distance from the start of that run.
+ */
+function digitValue(ch: string): number {
+  let start = ch.codePointAt(0)!;
+  while (/^\p{Nd}$/u.test(String.fromCodePoint(start - 1))) start--;
+  return (ch.codePointAt(0)! - start) % 10;
+}
+
+/**
+ * Text as it is compared: capitals, spaces and punctuation do not matter; letters and digits in any script do, and a digit is the
+ * same digit whichever script it is written in ("INV-123" and "INV-१२३" are one bill). A capital dotted I leaves no stray dot behind.
+ */
+export const normalizeBillText = (s: string): string =>
+  s.normalize("NFKC").toLowerCase().replace(/\u0307/g, "").replace(/\p{Nd}/gu, (d) => String(digitValue(d))).replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 
 /** One text for "this bill": number, seller and amount, or null when any of the three is missing (then there is nothing to match). */
 export function billKey(d: { billNumber: string; vendor: string; amountPaise: number | null }): string | null {
@@ -42,9 +55,15 @@ export async function lockFraudKeys(db: Db, keys: (string | null)[]): Promise<vo
   }
 }
 
-/** The fingerprints of the files a claim carries now: the latest version of each document (an infected one is not kept). */
+/**
+ * The fingerprints of the files a claim carries now: the newest version of each document that was not found infected. This is the
+ * same rule the comparison below applies to the OTHER claim, so both sides always look at the same version of a document.
+ */
 export async function claimFileHashes(db: Db, claimId: string): Promise<string[]> {
-  return [...new Set((await documentsFor(db, "claim", claimId)).filter((d) => d.scanStatus !== "infected").map((d) => d.sha256))];
+  const { rows } = await db.query<{ sha256: string }>(
+    `SELECT DISTINCT ON (v.document_id) v.sha256 FROM document_versions v JOIN documents d ON d.id = v.document_id
+      WHERE d.subject_type = 'claim' AND d.subject_id = $1 AND v.scan_status <> 'infected' ORDER BY v.document_id, v.version DESC`, [claimId]);
+  return [...new Set(rows.map((r) => r.sha256))];
 }
 
 /** What the claim matches. Looks at the claim's stored bill key and the files attached to it now. */
@@ -91,6 +110,23 @@ export async function checkAndFlag(db: Db, claimId: string, now = new Date(), ke
   for (const h of hits) await db.query("INSERT INTO claim_flags (claim_id, kind, matched_claim_id, detail, created_at) VALUES ($1,$2,$3,$4,$5)", [claimId, h.kind, h.matchedClaimId, h.detail, now]);
   const moved = await transition(db, { claimId, to: "flagged", actor: { kind: "system" }, reason: "automatic checks" }, now, keys);
   return { hits, claim: moved.claim };
+}
+
+/**
+ * A rejected claim does not count in the checks, so its bill can be used again; but a rejected claim can be APPEALED and come back
+ * into review beside the new one. So when a claim is appealed, whatever it matches is recorded on it for the approver. (It cannot
+ * move to FLAGGED from "appealed": the flags are what the approver sees.) Matches already recorded are not repeated.
+ */
+export async function recordHitsOnAppeal(db: Db, claimId: string, now = new Date()): Promise<FraudHit[]> {
+  const claim = await getClaim(db, claimId);
+  if (!claim) throw new ClaimError("not_found", "Unknown claim");
+  const hits = await findHits(db, claim);
+  const have = new Set((await db.query<{ kind: string; matched_claim_id: string | null }>("SELECT kind, matched_claim_id FROM claim_flags WHERE claim_id = $1", [claimId])).rows.map((r) => `${r.kind}:${r.matched_claim_id}`));
+  for (const h of hits) {
+    if (have.has(`${h.kind}:${h.matchedClaimId}`)) continue;
+    await db.query("INSERT INTO claim_flags (claim_id, kind, matched_claim_id, detail, created_at) VALUES ($1,$2,$3,$4,$5)", [claimId, h.kind, h.matchedClaimId, h.detail, now]);
+  }
+  return hits;
 }
 
 /** What flagged a claim, for the approver and the sponsor (never for the student): the reason and the claim it matched. */

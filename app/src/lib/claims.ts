@@ -131,6 +131,8 @@ export async function transition(
   sets.push(`timer_due_at = $${vals.length - 1}`, `timer_to = $${vals.length}`);
   const r = (await db.query<Row>(`UPDATE claims SET ${sets.join(", ")} WHERE id = $1 RETURNING *`, vals)).rows[0]!;
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
+  // An appealed claim is back in review: whatever it matches by now (its bill may have been used on a newer claim) is recorded for the approver.
+  if (p.to === "appealed") await (await import("./fraud")).recordHitsOnAppeal(db, c.id, now);
   return { claim: toClaim(r), from: c.status };
 }
 
@@ -138,6 +140,10 @@ export async function transition(
 export const moveClaim = (pool: Pool, p: Parameters<typeof transition>[1], now = new Date(), keys: Keys = getKeys()) =>
   withTransaction(pool, (db) => transition(db, p, now, keys));
 
+/**
+ * The bare move from draft to submitted, WITHOUT the fraud checks and without the bill key: for tests and tools only. A student's
+ * submit goes through `submitDraft` (claim-form.ts), which does both; a test guards that nothing else in the app calls this.
+ */
 export const submitClaim = (pool: Pool, p: { claimId: string; studentPersonId: string }, now = new Date(), keys: Keys = getKeys()) =>
   moveClaim(pool, { claimId: p.claimId, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
 
