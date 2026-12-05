@@ -6,6 +6,7 @@ import type { Keys } from "./crypto";
 import { CLAIM_TYPES, SUPPORT_PERIODS } from "./domain";
 import type { ClaimType, SupportPeriod } from "./domain";
 import { DomainError } from "./domain-error";
+import { ADVISORY_LOCKS } from "./locks";
 import { formatRupees } from "./money";
 import { approveAndExecute, assertMayInitiate, rejectAction, requestAction } from "./two-person";
 import { withTransaction } from "./tx";
@@ -42,6 +43,9 @@ export interface CategoryVersion extends CategoryData {
 /** The limits the database also enforces (CHECK constraints), so a mistake is caught with a clear message first. */
 export const CATEGORY_LIMITS = { nameMin: 2, nameMax: 80, groupMin: 2, groupMax: 60, descriptionMax: 300, minPaiseFloor: 100, maxPaiseCeiling: 100_000_000 } as const;
 
+/** The message for amounts out of order. One definition, used by the check and by the tests. */
+export const ORDER_PROBLEM = "Min, Typical and Max must go up in that order";
+
 export type CategoryOp = "create" | "edit" | "retire" | "restore";
 const OPS: readonly CategoryOp[] = ["create", "edit", "retire", "restore"];
 
@@ -76,7 +80,7 @@ export function categoryProblems(d: Partial<CategoryData>): string[] {
     const [min, typical, max] = [d.minPaise!, d.typicalPaise!, d.maxPaise!];
     if (min < L.minPaiseFloor) out.push(`Min: at least ${formatRupees(L.minPaiseFloor)}`);
     if (max > L.maxPaiseCeiling) out.push(`Max: at most ${formatRupees(L.maxPaiseCeiling)}`);
-    if (!(min <= typical && typical <= max)) out.push("Min, Typical and Max must go up in that order");
+    if (!(min <= typical && typical <= max)) out.push(ORDER_PROBLEM);
   }
   const types = d.claimTypes;
   if (!Array.isArray(types) || types.some((x) => !CLAIM_TYPES.includes(x))) out.push(`claim types: only ${CLAIM_TYPES.join(", ")}`);
@@ -207,7 +211,7 @@ const VERB: Record<CategoryOp, string> = { create: "created", edit: "edited", re
 export async function approveCategoryChange(pool: Pool, p: { id: string; approvedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<{ categoryId: string; versionId: string; version: number }> {
   return approveAndExecute(pool, p, async (db, action) => {
     const payload = action.payload as unknown as CategoryPayload;
-    await db.query("SELECT pg_advisory_xact_lock(72024003)"); // one change at a time, so names stay unique and versions stay in order
+    await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.categories]); // one change at a time, so names stay unique and versions stay in order
     const r = await resolve(db, payload); // re-checked against what is in force NOW, not when it was asked
     let categoryId = payload.categoryId;
     if (payload.op === "create") categoryId = (await db.query<{ id: string }>("INSERT INTO categories DEFAULT VALUES RETURNING id")).rows[0]!.id;
