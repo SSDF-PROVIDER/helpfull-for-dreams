@@ -12,7 +12,7 @@ import { withTransaction } from "./tx";
  * A claim stores the version that decided it and is always judged by that version, so lowering a cap
  * never touches claims already in flight. Money is in whole paise.
  */
-interface IntDef { kind: "int"; default: number; min: number; max: number; unit: string; description: string }
+interface IntDef { kind: "int"; default: number; min: number; max: number; unit: string; description: string; scope?: "global" }
 interface EnumDef { kind: "enum"; default: string; options: readonly string[]; description: string }
 const rupees = (n: number) => n * 100; // paise
 
@@ -37,7 +37,7 @@ export const SETTINGS = {
   course_first_part_pct: { kind: "int", default: 60, min: 40, max: 60, unit: "percent", description: "Share of a course paid before completion (60, or 40)" },
   course_proof_due_days: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Days after the course ends to submit proof" },
   course_unfinished_per_student: { kind: "int", default: 1, min: 1, max: 5, unit: "courses", description: "Unfinished staged courses per student" },
-  academic_year_start_month: { kind: "int", default: 6, min: 1, max: 12, unit: "month", description: "Month the academic year starts (6 = June); allowances reset and graduation happens then" },
+  academic_year_start_month: { kind: "int", default: 6, min: 1, max: 12, unit: "month", scope: "global", description: "Month the academic year starts (6 = June); allowances reset and graduation happens then" },
   graduation_review_days_before: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Admin gets the graduation review list, and final-year students a notice, this many days before the rollover" },
   graduate_claim_window_years: { kind: "int", default: 3, min: 0, max: 10, unit: "years", description: "Years after the passing year a graduate can still claim" },
   // time limits
@@ -66,13 +66,18 @@ export type RuleValues = { [K in SettingKey]: (typeof SETTINGS)[K] extends { kin
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 export const DEFAULTS = Object.fromEntries(SETTING_KEYS.map((k) => [k, SETTINGS[k].default])) as RuleValues;
 
-export function validateChanges(changes: Record<string, unknown>): { ok: true; changes: Partial<RuleValues> } | { ok: false; problems: string[] } {
+/** "global" settings are changed by two owners; all the others ("rules") by two sponsors. */
+export type SettingScope = "rules" | "global" | "any";
+export const scopeOf = (key: SettingKey): "rules" | "global" => ((SETTINGS[key] as { scope?: "global" }).scope === "global" ? "global" : "rules");
+
+export function validateChanges(changes: Record<string, unknown>, scope: SettingScope = "any"): { ok: true; changes: Partial<RuleValues> } | { ok: false; problems: string[] } {
   const problems: string[] = [];
   const out: Record<string, unknown> = {};
   if (Object.keys(changes).length === 0) problems.push("no changes given");
   for (const [key, value] of Object.entries(changes)) {
     const def = (SETTINGS as Record<string, IntDef | EnumDef>)[key];
     if (!def) { problems.push(`${key}: unknown setting`); continue; }
+    if (scope !== "any" && scopeOf(key as SettingKey) !== scope) { problems.push(`${key}: ${scope === "rules" ? "this is a global setting, changed by two owners" : "this is a rule, changed by two sponsors"}`); continue; }
     if (def.kind === "int") {
       if (typeof value !== "number" || !Number.isInteger(value)) problems.push(`${key}: must be a whole number${def.unit === "paise" ? " of paise" : ""}`);
       else if (value < def.min || value > def.max) problems.push(`${key}: must be between ${def.min} and ${def.max}`);
@@ -127,15 +132,25 @@ export const stampRuleVersion = async (db: Db): Promise<number> => (await curren
 export async function proposeRuleChange(
   pool: Pool, p: { proposedBy: string; changes: Record<string, unknown>; reason: string }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<string> {
-  await assertMayInitiate(pool, "rules.change", p.proposedBy); // first, so nobody without the role learns what the rules are
+  return propose(pool, "rules.change", p, now, keys);
+}
+
+/** The same for global settings (the academic year start): two owners instead of two sponsors. */
+export const proposeGlobalChange = (pool: Pool, p: { proposedBy: string; changes: Record<string, unknown>; reason: string }, now = new Date(), keys: Keys = getKeys()) =>
+  propose(pool, "settings.global", p, now, keys);
+
+async function propose(
+  pool: Pool, kind: "rules.change" | "settings.global", p: { proposedBy: string; changes: Record<string, unknown>; reason: string }, now: Date, keys: Keys,
+): Promise<string> {
+  await assertMayInitiate(pool, kind, p.proposedBy); // first, so nobody without the role learns what the rules are
   if (!p.reason.trim()) throw new SettingsError("reason_required", "Say why the rule is changing");
-  const v = validateChanges(p.changes);
+  const v = validateChanges(p.changes, kind === "rules.change" ? "rules" : "global");
   if (!v.ok) throw new SettingsError("invalid", "Some values are not allowed", v.problems);
   return withTransaction(pool, async (db) => {
     const cur = await currentRuleSet(db);
     const same = Object.entries(v.changes).filter(([k, val]) => cur.values[k as SettingKey] === val).map(([k]) => k);
     if (same.length === Object.keys(v.changes).length) throw new SettingsError("no_effect", "These values are already in force", same);
-    return requestAction(db, { kind: "rules.change", initiatedBy: p.proposedBy, payload: { changes: v.changes }, reason: p.reason.trim() }, now, keys);
+    return requestAction(db, { kind, initiatedBy: p.proposedBy, payload: { changes: v.changes }, reason: p.reason.trim() }, now, keys);
   });
 }
 
@@ -143,9 +158,11 @@ export async function proposeRuleChange(
  * The second sponsor approves: a new version is created from the CURRENT values plus the proposed
  * changes (so two approvals in a row both take effect), in the same transaction as the approval.
  */
+export const approveGlobalChange = (pool: Pool, p: { id: string; approvedBy: string }, now = new Date(), keys: Keys = getKeys()) => approveRuleChange(pool, p, now, keys);
+
 export async function approveRuleChange(pool: Pool, p: { id: string; approvedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<{ version: number }> {
   return approveAndExecute(pool, p, async (db, action) => {
-    const v = validateChanges((action.payload as { changes?: Record<string, unknown> }).changes ?? {});
+    const v = validateChanges((action.payload as { changes?: Record<string, unknown> }).changes ?? {}, action.kind === "settings.global" ? "global" : "rules");
     if (!v.ok) throw new SettingsError("invalid", "The proposed values are no longer valid", v.problems);
     await db.query("SELECT pg_advisory_xact_lock($1)", [VERSION_LOCK]);
     const cur = await currentRuleSet(db);
@@ -156,7 +173,7 @@ export async function approveRuleChange(pool: Pool, p: { id: string; approvedBy:
       [version, JSON.stringify(next), action.initiatedBy, p.approvedBy, action.id, action.reason, now],
     );
     const diff = Object.fromEntries(Object.entries(v.changes).map(([k, to]) => [k, { from: cur.values[k as SettingKey], to }]));
-    await appendAudit(db, { actorPersonId: p.approvedBy, actorRole: "sponsor", action: "settings.changed", entityType: "rule_set", entityId: String(version), reason: JSON.stringify({ proposedBy: action.initiatedBy, changes: diff }) }, keys);
+    await appendAudit(db, { actorPersonId: p.approvedBy, actorRole: action.kind === "settings.global" ? "owner" : "sponsor", action: "settings.changed", entityType: "rule_set", entityId: String(version), reason: JSON.stringify({ proposedBy: action.initiatedBy, changes: diff }) }, keys);
     return { version };
   }, now, keys);
 }

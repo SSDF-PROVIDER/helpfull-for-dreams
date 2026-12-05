@@ -27,32 +27,53 @@ export type LoginResult = typeof loginFail | { ok: true; token: string; personId
 
 const auditCtx = (c: RequestCtx) => ({ ip: c.ip ?? null, device: c.device ?? null, requestId: c.requestId ?? null });
 
+const isStaffRoles = (roles: Role[]) => roles.length > 0 && roles.every((r) => STAFF_ROLES.includes(r));
+
+/**
+ * Finds or creates the person behind a staff invite and stores their name and email (encrypted). Nothing is
+ * granted yet. Refuses a person who already has a finished staff account or who is a student.
+ */
+export async function prepareStaffPerson(db: Db, p: { name: string; email: string }, keys: Keys = getKeys()): Promise<string> {
+  let personId = await findPersonByLookup(db, "email", p.email, keys);
+  if (personId) {
+    if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'student'", [personId])).rows.length > 0) {
+      throw new AuthError("bad_roles", "This email belongs to a student, who cannot hold a staff role");
+    }
+    const done = await db.query("SELECT 1 FROM staff_credentials WHERE person_id = $1 AND totp_enabled_at IS NOT NULL", [personId]);
+    if (done.rows.length > 0) throw new AuthError("account_exists", "This person already has an account");
+  } else {
+    personId = await createPerson(db, keys);
+    await setField(db, personId, "name", p.name, {}, keys);
+    await setField(db, personId, "email", p.email, { lookup: true }, keys);
+  }
+  return personId;
+}
+
+/** Issues the one-time invite token for a prepared person. Only a hash of the token is stored. */
+export async function issueInvite(
+  db: Db, p: { personId: string; roles: Role[]; invitedBy: string | null }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<{ token: string; expiresAt: Date }> {
+  if (!isStaffRoles(p.roles)) throw new AuthError("bad_roles", "Invites are for staff roles only");
+  const token = newToken();
+  const expiresAt = new Date(now.getTime() + AUTH.inviteTtlMs);
+  const inv = await db.query<{ id: string }>(
+    "INSERT INTO staff_invites (person_id, token_hash, roles, invited_by, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+    [p.personId, hashToken(token), p.roles, p.invitedBy, expiresAt, now],
+  );
+  await appendAudit(db, { actorPersonId: p.invitedBy, action: "staff.invite", entityType: "staff_invite", entityId: inv.rows[0]!.id, subjectPersonId: p.personId, reason: p.roles.join(","), ...auditCtx(ctx) }, keys);
+  return { token, expiresAt };
+}
+
 /** Creates an invite. Roles are granted only when the person finishes setting up (password + authenticator). */
 export async function createStaffInvite(
   pool: Pool,
   p: { invitedBy: string | null; name: string; email: string; roles: Role[] },
   ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
 ): Promise<{ token: string; personId: string; expiresAt: Date }> {
-  if (p.roles.length === 0 || p.roles.some((r) => !STAFF_ROLES.includes(r))) {
-    throw new AuthError("bad_roles", "Invites are for staff roles only");
-  }
+  if (!isStaffRoles(p.roles)) throw new AuthError("bad_roles", "Invites are for staff roles only");
   return withTransaction(pool, async (db) => {
-    let personId = await findPersonByLookup(db, "email", p.email, keys);
-    if (personId) {
-      const done = await db.query("SELECT 1 FROM staff_credentials WHERE person_id = $1 AND totp_enabled_at IS NOT NULL", [personId]);
-      if (done.rows.length > 0) throw new AuthError("account_exists", "This person already has an account");
-    } else {
-      personId = await createPerson(db, keys);
-      await setField(db, personId, "name", p.name, {}, keys);
-      await setField(db, personId, "email", p.email, { lookup: true }, keys);
-    }
-    const token = newToken();
-    const expiresAt = new Date(now.getTime() + AUTH.inviteTtlMs);
-    const inv = await db.query<{ id: string }>(
-      "INSERT INTO staff_invites (person_id, token_hash, roles, invited_by, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-      [personId, hashToken(token), p.roles, p.invitedBy, expiresAt, now],
-    );
-    await appendAudit(db, { actorPersonId: p.invitedBy, action: "staff.invite", entityType: "staff_invite", entityId: inv.rows[0]!.id, subjectPersonId: personId, reason: p.roles.join(","), ...auditCtx(ctx) }, keys);
+    const personId = await prepareStaffPerson(db, p, keys);
+    const { token, expiresAt } = await issueInvite(db, { personId, roles: p.roles, invitedBy: p.invitedBy }, ctx, now, keys);
     return { token, personId, expiresAt };
   });
 }

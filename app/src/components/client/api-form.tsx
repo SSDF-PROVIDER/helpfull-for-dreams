@@ -1,0 +1,83 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+import { t } from "@/i18n";
+import { Alert, Button, CheckboxField, SelectField, TextAreaField, TextField } from "@/components/ui";
+import { useApi } from "./api";
+import { errorText } from "./messages";
+import { toast } from "./toast";
+
+export interface FieldDef {
+  name: string; label: string; type?: "text" | "email" | "password" | "number" | "tel" | "select" | "textarea" | "checkbox" | "hidden";
+  hint?: string; required?: boolean; autoComplete?: string; inputMode?: "numeric" | "text" | "tel" | "email"; pattern?: string;
+  maxLength?: number; minLength?: number; options?: { value: string; label: string }[]; defaultValue?: string; value?: string;
+  /** Send the value as a number (for a select whose options are numbers). */
+  numeric?: boolean;
+}
+
+/**
+ * A form that sends JSON to an endpoint. Shows what went wrong in plain words, moves focus to the message,
+ * asks for a fresh authenticator code when the server needs one, and then refreshes the page or goes on.
+ */
+export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest }: {
+  endpoint: string; fields: FieldDef[]; submitLabel: string; method?: string; success?: string; then?: "refresh" | "redirect" | "none";
+  redirectTo?: string; reset?: boolean; confirm?: string; variant?: "primary" | "danger" | "secondary";
+  /** Moves the named fields into a nested object, for example {changes: ["passingYear", "status"]} sends {changes: {...}, ...rest}. */
+  nest?: Record<string, string[]>;
+}) {
+  const router = useRouter();
+  const call = useApi();
+  const msg = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "error" | "done"; text?: string; problems?: string[] }>({ kind: "idle" });
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    if (confirm && !window.confirm(confirm)) return;
+    const fd = new FormData(form);
+    const body: Record<string, unknown> = {};
+    for (const f of fields) {
+      if (f.type === "checkbox") body[f.name] = fd.get(f.name) === "on";
+      else {
+        const raw = f.value ?? String(fd.get(f.name) ?? "");
+        if (raw === "" && !f.required) continue;
+        body[f.name] = f.type === "number" || f.numeric ? Number(raw) : raw;
+      }
+    }
+    for (const [group, names] of Object.entries(nest ?? {})) {
+      const inner: Record<string, unknown> = {};
+      for (const n of names) if (n in body) { inner[n] = body[n]; delete body[n]; }
+      body[group] = inner;
+    }
+    setState({ kind: "busy" });
+    const r = await call(endpoint, { method, body });
+    if (!r.ok) {
+      setState({ kind: "error", text: errorText(r.data.error, r.data.message), problems: r.data.problems ?? r.data.details });
+      setTimeout(() => msg.current?.focus(), 0);
+      return;
+    }
+    setState({ kind: "done", text: success });
+    if (success) toast(success);
+    if (reset) form.reset();
+    setTimeout(() => msg.current?.focus(), 0);
+    if (then === "redirect" && redirectTo) router.push(redirectTo);
+    else if (then === "refresh") router.refresh();
+  }
+
+  return (
+    <form onSubmit={submit} className="stack" noValidate={false}>
+      <div ref={msg} tabIndex={-1} aria-live="polite">
+        {state.kind === "error" ? <Alert kind="error" title={state.text}>{state.problems?.length ? <ul>{state.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}</Alert> : null}
+        {state.kind === "done" && state.text ? <Alert kind="success" title={state.text} /> : null}
+      </div>
+      {fields.map((f) => {
+        if (f.type === "hidden") return <input key={f.name} type="hidden" name={f.name} defaultValue={f.value ?? f.defaultValue} />;
+        if (f.type === "select") return <SelectField key={f.name} label={f.label} name={f.name} options={f.options ?? []} hint={f.hint} required={f.required} defaultValue={f.defaultValue} />;
+        if (f.type === "textarea") return <TextAreaField key={f.name} label={f.label} name={f.name} hint={f.hint} required={f.required} maxLength={f.maxLength} defaultValue={f.defaultValue} />;
+        if (f.type === "checkbox") return <CheckboxField key={f.name} label={f.label} name={f.name} hint={f.hint} defaultChecked={f.defaultValue === "on"} />;
+        return <TextField key={f.name} label={f.label} name={f.name} type={f.type ?? "text"} hint={f.hint} required={f.required} autoComplete={f.autoComplete} inputMode={f.inputMode} pattern={f.pattern} maxLength={f.maxLength} minLength={f.minLength} defaultValue={f.defaultValue} />;
+      })}
+      <div><Button type="submit" variant={variant} disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : submitLabel}</Button></div>
+    </form>
+  );
+}
