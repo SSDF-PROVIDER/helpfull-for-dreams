@@ -107,6 +107,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - A **change** reuses the contact-change mechanism (field `bank`): a code to the registered mobile and email (`POST /api/student/bank/verify`), a new photo, a sponsor check, 48 hours of cooling-off, and an alert to the old contacts with "Not you? Report" (which throws the new details away).
 - `payeeFor(db, student)` is the only way to find where a payment may go: nothing before verification, nothing while a change is checked, nothing to a changed account until its 48 hours are over. Payments store the version id as the payee snapshot (`bankVersion` reads it back).
 
+## Payments (Phase 4, issues #62 and #63)
+- `src/lib/payments.ts`. **Ready to pay** (`GET /api/money/ready-to-pay`): claims with money set aside, Emergency first, with the payee from the student's verified bank details to copy into net banking, or why it is held. `POST /api/money/ready-to-pay/{claimId}/open` marks "being paid by".
+- **Record payment** (`POST /api/money/payments`, step-up; JSON or multipart with an optional bank screenshot): UTR, mode, date, amount (must equal the amount set aside), from-account. One locked step: READY TO PAY → PAID (unconfirmed), payment row with the payee snapshot (bank-account version), ledger reserved → payments_unconfirmed, and the student's SMS queued so it goes out only after the commit. One payment per claim part and each UTR once (the database enforces both); two sponsors at once, one succeeds.
+- **Confirm** (`POST /api/money/payments/{id}/confirm`): a different person (also a database check), or a matching statement line (`confirmPaymentFromStatement`, for #64). PAID; ledger payments_unconfirmed → paid_to_students; a reimbursement is then settled, a course's first part waits for its completion proof, an advance stays PAID for its bill (Phase 5). Sponsors are told daily about payments unconfirmed for more than 3 days.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

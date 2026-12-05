@@ -1,0 +1,251 @@
+import type { Pool } from "pg";
+import { appendAudit } from "./audit";
+import { payeeFor } from "./bank";
+import type { Payee } from "./bank";
+import { getClaim, transition } from "./claims";
+import type { Claim } from "./claims";
+import { getKeys } from "./crypto";
+import type { Keys } from "./crypto";
+import type { Db } from "./db-types";
+import { uploadDocument } from "./documents";
+import { DomainError } from "./domain-error";
+import { move, sourceBalances } from "./ledger";
+import { notify, notifyRole } from "./notifications";
+import { auditCtx } from "./request-context";
+import type { RequestCtx } from "./request-context";
+import { nextReference } from "./references";
+import { currentRuleSet } from "./settings";
+import { DAY_MS, istDate } from "./time";
+import { withTransaction } from "./tx";
+import type { Scanner } from "./virus-scan";
+
+/**
+ * Manual payments (issues #62 and #63, plan v0 sections 6 and 20). The app never moves money: a sponsor pays in
+ * net banking and records it here.
+ *
+ * - Ready to pay: claims whose money is set aside, Emergency first, with the payee from the student's verified bank
+ *   details (payeeFor) and a "being paid by" marker once a sponsor opens one.
+ * - Record payment: UTR, mode, date, amount, from-account, optional screenshot. In ONE locked step the claim goes
+ *   READY TO PAY → PAID (unconfirmed), the payment row is written (one per claim part; a UTR only once) and the
+ *   ledger moves reserved → payments_unconfirmed. Two sponsors recording at once: one succeeds. The student's SMS is
+ *   queued in the same transaction, so it is sent only after the commit.
+ * - Confirm: a DIFFERENT person, or a matching bank-statement line (#64), moves it to PAID; the ledger moves
+ *   payments_unconfirmed → paid_to_students; a reimbursement is then settled and a course goes on to its proof.
+ *   Payments unconfirmed for more than 3 days are reported to sponsors daily.
+ */
+export const PAYMENT_MODES = ["neft", "rtgs", "imps", "upi", "cheque"] as const;
+export type PaymentMode = (typeof PAYMENT_MODES)[number];
+
+export class PaymentError extends DomainError {
+  constructor(
+    code: "invalid" | "not_found" | "not_ready" | "payee_hold" | "amount_mismatch" | "duplicate_utr" | "already_paid" | "not_unconfirmed" | "same_person",
+    message: string, extra: Record<string, unknown> = {},
+  ) {
+    super(code, message, { invalid: 400, not_found: 404, not_ready: 409, payee_hold: 409, amount_mismatch: 400, duplicate_utr: 409, already_paid: 409, not_unconfirmed: 409, same_person: 403 }[code], extra);
+  }
+}
+
+export const normaliseUtr = (s: string) => s.replace(/\s+/g, "").toUpperCase();
+const rupees = (paise: number) => (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const HOLD_WORDS: Record<Exclude<Payee, { ok: true }>["reason"], string> = {
+  no_bank_details: "The student has not entered bank details",
+  not_verified: "The student's bank details are not verified yet",
+  change_in_progress: "The student is changing bank details; payments wait until a sponsor checks the new ones",
+  cooling_off: "The new bank details are in their 48 hour waiting time",
+};
+
+/** 2 only for the second part of a course, once the first part has been paid. */
+async function trancheFor(db: Db, c: Claim): Promise<1 | 2> {
+  if (c.claimType !== "staged") return 1;
+  const r = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND tranche_no = 1 AND status <> 'returned'", [c.id]);
+  return r.rows.length > 0 ? 2 : 1;
+}
+
+const reservedFor = async (db: Db, claimId: string) => (await sourceBalances(db, "claim", claimId)).reserved ?? 0;
+
+export interface ReadyItem {
+  claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: 1 | 2;
+  payee: { holderName: string; accountNumber: string; ifsc: string; upiId: string | null; last4: string } | null;
+  hold: string | null;
+  beingPaidBy: { personId: string; openedAt: Date; isYou: boolean } | null;
+}
+
+/** The ready-to-pay list: Emergency pinned to the top, then oldest approval. */
+export async function readyToPay(db: Db, viewer: string, now = new Date(), keys: Keys = getKeys()): Promise<ReadyItem[]> {
+  const { rows } = await db.query<{ id: string; emergency: boolean; opened_by: string | null; opened_at: Date | null }>(
+    `SELECT c.id, v.emergency, o.opened_by, o.opened_at,
+            (SELECT min(e.occurred_at) FROM claim_events e WHERE e.claim_id = c.id AND e.to_status IN ('approved', 'auto_approved')) AS approved_at
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id LEFT JOIN payment_openings o ON o.claim_id = c.id
+      WHERE c.status = 'ready_to_pay' ORDER BY v.emergency DESC, approved_at, c.ref`,
+  );
+  const out: ReadyItem[] = [];
+  for (const r of rows) {
+    const c = (await getClaim(db, r.id))!;
+    const payee = await payeeFor(db, c.studentPersonId, now, keys);
+    out.push({
+      claimId: c.id, ref: c.ref, emergency: r.emergency, studentPersonId: c.studentPersonId, amountPaise: await reservedFor(db, c.id), trancheNo: await trancheFor(db, c),
+      payee: payee.ok ? { holderName: payee.holderName, accountNumber: payee.accountNumber, ifsc: payee.ifsc, upiId: payee.upiId, last4: payee.last4 } : null,
+      hold: payee.ok ? null : HOLD_WORDS[payee.reason],
+      beingPaidBy: r.opened_by ? { personId: r.opened_by, openedAt: r.opened_at!, isYou: r.opened_by === viewer } : null,
+    });
+  }
+  return out;
+}
+
+/** A sponsor opens a claim to pay it; others see "being paid by". Returns who had it open before, if someone else. */
+export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPersonId: string }, now = new Date()): Promise<{ alreadyOpenedBy: string | null }> {
+  return withTransaction(pool, async (db) => {
+    const c = await getClaim(db, p.claimId);
+    if (!c || c.status !== "ready_to_pay") throw new PaymentError("not_ready", "This claim is not waiting to be paid");
+    const before = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1 FOR UPDATE", [p.claimId])).rows[0];
+    await db.query(
+      "INSERT INTO payment_openings (claim_id, opened_by, opened_at) VALUES ($1,$2,$3) ON CONFLICT (claim_id) DO UPDATE SET opened_by = EXCLUDED.opened_by, opened_at = EXCLUDED.opened_at",
+      [p.claimId, p.sponsorPersonId, now],
+    );
+    return { alreadyOpenedBy: before && before.opened_by !== p.sponsorPersonId ? before.opened_by : null };
+  });
+}
+
+export interface RecordInput {
+  claimId: string; paidBy: string; utr: string; mode: PaymentMode; paidOn: string; amountPaise: number; fromAccount: string;
+  screenshot?: Buffer | null;
+}
+
+export function paymentProblems(p: Omit<RecordInput, "claimId" | "paidBy">, now = new Date()): string[] {
+  const problems: string[] = [];
+  if (!/^[A-Z0-9]{6,30}$/.test(normaliseUtr(p.utr ?? ""))) problems.push("UTR: 6 to 30 letters and digits, as shown by the bank");
+  if (!PAYMENT_MODES.includes(p.mode)) problems.push(`mode: one of ${PAYMENT_MODES.join(", ")}`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(p.paidOn ?? "") || Number.isNaN(Date.parse(`${p.paidOn}T00:00:00Z`))) problems.push("date paid: YYYY-MM-DD");
+  else if (p.paidOn > istDate(now)) problems.push("date paid: cannot be in the future");
+  if (!Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0) problems.push("amount: a positive amount in paise");
+  const from = p.fromAccount?.trim() ?? "";
+  if (from.length < 2 || from.length > 60) problems.push("from account: which trust account it was paid from");
+  return problems;
+}
+
+const uniqueViolation = (e: unknown) => ((e as { code?: string }).code === "23505" ? (e as { constraint?: string }).constraint : undefined);
+
+/** Records a payment the sponsor has made. One locked step; see the module comment. */
+export async function recordPayment(
+  pool: Pool, p: RecordInput, ctx: RequestCtx = {}, now = new Date(), deps: { scanner?: Scanner } = {}, keys: Keys = getKeys(),
+): Promise<{ paymentId: string; ref: string }> {
+  const problems = paymentProblems(p, now);
+  if (problems.length > 0) throw new PaymentError("invalid", "The payment has mistakes", { problems });
+  const utr = normaliseUtr(p.utr);
+  const before = await getClaim(pool, p.claimId);
+  if (!before) throw new PaymentError("not_found", "Unknown claim");
+  // The screenshot is checked and scanned before the payment's transaction (it is encrypted under the student's key).
+  const shot = p.screenshot
+    ? await uploadDocument(pool, { ownerPersonId: before.studentPersonId, uploadedBy: p.paidBy, file: p.screenshot, kind: "payment_proof", subjectType: "claim", subjectId: before.id }, ctx, now, deps, keys)
+    : null;
+
+  return withTransaction(pool, async (db) => {
+    const c = (await getClaim(db, p.claimId, { lock: true }))!; // two sponsors at once: the second waits here, then finds it paid
+    if (c.status !== "ready_to_pay") throw new PaymentError("not_ready", c.status === "paid_unconfirmed" || c.status === "paid" ? "This claim has already been paid" : "This claim is not ready to pay");
+    const payee = await payeeFor(db, c.studentPersonId, now, keys);
+    if (!payee.ok) throw new PaymentError("payee_hold", HOLD_WORDS[payee.reason], { reason: payee.reason, until: payee.until ?? null });
+    const due = await reservedFor(db, c.id);
+    if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupees(due)}`, { duePaise: due });
+    const tranche = await trancheFor(db, c);
+    const ref = await nextReference(db, "payment", now);
+    let paymentId: string;
+    try {
+      paymentId = (await db.query<{ id: string }>(
+        `INSERT INTO payments (ref, claim_id, tranche_no, bank_account_version_id, amount_paise, mode, utr, paid_on, from_account, screenshot_document_id, paid_by, recorded_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+        [ref, c.id, tranche, payee.versionId, due, p.mode, utr, p.paidOn, p.fromAccount.trim(), shot?.documentId ?? null, p.paidBy, now],
+      )).rows[0]!.id;
+    } catch (e) {
+      if (uniqueViolation(e) === "payments_utr") throw new PaymentError("duplicate_utr", "This UTR is already recorded for another payment");
+      if (uniqueViolation(e) === "payments_one_per_part") throw new PaymentError("already_paid", "This part of the claim has already been paid");
+      throw e;
+    }
+    await move(db, { kind: "payment.record", ref, sourceType: "claim", sourceId: c.id, createdBy: p.paidBy, from: "reserved", to: "payments_unconfirmed", amountPaise: due, memo: `UTR ${utr}` }, now);
+    await transition(db, { claimId: c.id, to: "paid_unconfirmed", actor: { kind: "staff", personId: p.paidBy, role: "sponsor" }, reason: `${ref}, UTR ${utr}` }, now, keys);
+    await db.query("DELETE FROM payment_openings WHERE claim_id = $1", [c.id]);
+    await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
+    // Queued now, sent by the dispatcher only after this transaction commits.
+    await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupees(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
+    // Phase 5 (#71): an advance's bill clock starts here.
+    return { paymentId, ref };
+  });
+}
+
+interface PaymentRow {
+  id: string; ref: string; claim_id: string; tranche_no: 1 | 2; amount_paise: string; mode: PaymentMode; utr: string; paid_on: string;
+  from_account: string; status: "unconfirmed" | "confirmed" | "returned"; paid_by: string; recorded_at: Date; confirmed_via: string | null; confirmed_by: string | null; confirmed_at: Date | null;
+}
+const PCOLS = "id, ref, claim_id, tranche_no, amount_paise, mode, utr, to_char(paid_on, 'YYYY-MM-DD') AS paid_on, from_account, status, paid_by, recorded_at, confirmed_via, confirmed_by, confirmed_at";
+
+async function lockUnconfirmed(db: Db, id: string): Promise<PaymentRow> {
+  const r = (await db.query<PaymentRow>(`SELECT ${PCOLS} FROM payments WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+  if (!r) throw new PaymentError("not_found", "Unknown payment");
+  if (r.status !== "unconfirmed") throw new PaymentError("not_unconfirmed", `This payment is already ${r.status}`);
+  return r;
+}
+
+/** PAID (unconfirmed) → PAID, then what follows a payment: a reimbursement is settled, a course waits for its proof. */
+async function markConfirmed(db: Db, pay: PaymentRow, via: { by: string | null; statementLineId?: string }, now: Date, keys: Keys): Promise<void> {
+  await db.query(
+    "UPDATE payments SET status = 'confirmed', confirmed_via = $2, confirmed_by = $3, statement_line_id = $4, confirmed_at = $5 WHERE id = $1",
+    [pay.id, via.by ? "person" : "statement", via.by, via.statementLineId ?? null, now],
+  );
+  const amount = Number(pay.amount_paise);
+  await move(db, { kind: "payment.confirm", ref: pay.ref, sourceType: "claim", sourceId: pay.claim_id, createdBy: via.by, from: "payments_unconfirmed", to: "paid_to_students", amountPaise: amount }, now);
+  const actor = via.by ? { kind: "staff" as const, personId: via.by, role: "sponsor" as const } : { kind: "system" as const };
+  const { claim } = await transition(db, { claimId: pay.claim_id, to: "paid", actor, reason: via.statementLineId ? `${pay.ref} matched on the bank statement` : `${pay.ref} confirmed` }, now, keys);
+  const next = claim.claimType === "reimbursement" || (claim.claimType === "staged" && pay.tranche_no === 2) ? "settled"
+    : claim.claimType === "staged" ? "awaiting_completion_proof" : null; // an advance stays PAID until its bill (Phase 5)
+  if (next) await transition(db, { claimId: claim.id, to: next, actor: { kind: "system" }, reason: next === "settled" ? "paid in full" : "first part paid; completion proof due" }, now, keys);
+  await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "payment.confirmed", entityType: "payment", entityId: pay.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : pay.ref }, keys);
+}
+
+/** A second person confirms the payment left the trust account. The person who paid cannot. */
+export async function confirmPayment(pool: Pool, p: { paymentId: string; confirmedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
+  await withTransaction(pool, async (db) => {
+    const pay = await lockUnconfirmed(db, p.paymentId);
+    if (pay.paid_by === p.confirmedBy) throw new PaymentError("same_person", "A different person must confirm a payment you recorded");
+    await markConfirmed(db, pay, { by: p.confirmedBy }, now, keys);
+  });
+}
+
+/** For the bank statement import (#64): a matching debit line confirms the payment. Runs in the caller's transaction. */
+export async function confirmPaymentFromStatement(db: Db, p: { paymentId: string; statementLineId: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
+  await markConfirmed(db, await lockUnconfirmed(db, p.paymentId), { by: null, statementLineId: p.statementLineId }, now, keys);
+}
+
+/** The unconfirmed payment with this UTR (for the statement import), or null. */
+export async function findUnconfirmedByUtr(db: Db, utr: string): Promise<{ id: string; amountPaise: number; paidOn: string } | null> {
+  const r = (await db.query<PaymentRow>(`SELECT ${PCOLS} FROM payments WHERE utr = $1 AND status = 'unconfirmed'`, [normaliseUtr(utr)])).rows[0];
+  return r ? { id: r.id, amountPaise: Number(r.amount_paise), paidOn: r.paid_on } : null;
+}
+
+export interface PaymentItem {
+  id: string; ref: string; claimId: string; trancheNo: 1 | 2; amountPaise: number; mode: PaymentMode; utr: string; paidOn: string; fromAccount: string;
+  status: "unconfirmed" | "confirmed" | "returned"; paidBy: string; recordedAt: Date; confirmedVia: string | null; confirmedAt: Date | null; canConfirm: boolean;
+}
+
+/** Sponsors' payment list, newest first. */
+export async function listPayments(db: Db, viewer: string, opts: { status?: "unconfirmed" | "confirmed" | "returned"; limit?: number } = {}): Promise<PaymentItem[]> {
+  const { rows } = await db.query<PaymentRow>(
+    `SELECT ${PCOLS} FROM payments WHERE ($1::text IS NULL OR status = $1) ORDER BY recorded_at DESC, ref DESC LIMIT $2`, [opts.status ?? null, Math.min(opts.limit ?? 100, 500)],
+  );
+  return rows.map((r) => ({
+    id: r.id, ref: r.ref, claimId: r.claim_id, trancheNo: r.tranche_no, amountPaise: Number(r.amount_paise), mode: r.mode, utr: r.utr, paidOn: r.paid_on,
+    fromAccount: r.from_account, status: r.status, paidBy: r.paid_by, recordedAt: r.recorded_at, confirmedVia: r.confirmed_via, confirmedAt: r.confirmed_at,
+    canConfirm: r.status === "unconfirmed" && r.paid_by !== viewer,
+  }));
+}
+
+/** Daily: every payment still unconfirmed after the set days is reported to sponsors (once per payment). */
+export async function alertUnconfirmedPayments(pool: Pool, now = new Date()): Promise<{ overdue: number; alerted: number }> {
+  return withTransaction(pool, async (db) => {
+    const days = (await currentRuleSet(db)).values.unconfirmed_alert_days;
+    const { rows } = await db.query<{ id: string; ref: string }>(
+      "SELECT id, ref FROM payments WHERE status = 'unconfirmed' AND recorded_at <= $1 ORDER BY recorded_at", [new Date(now.getTime() - days * DAY_MS)],
+    );
+    let alerted = 0;
+    for (const r of rows) alerted += await notifyRole(db, "sponsor", { template: "payment.unconfirmed", vars: { ref: r.ref, days }, dedupeKey: `payment.unconfirmed:${r.id}` }, now);
+    return { overdue: rows.length, alerted };
+  });
+}

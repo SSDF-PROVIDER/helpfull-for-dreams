@@ -1,5 +1,6 @@
 import { runClaimTimers } from "./claims";
 import { alertIfPoolLow, processFundsQueue } from "./funds";
+import { alertUnconfirmedPayments } from "./payments";
 import { closeFinishedBankChanges } from "./bank";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
@@ -31,6 +32,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
     { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
+    { name: "unconfirmed-payments-alert", schedule: dailyAt("09:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnconfirmedPayments(pool, now)) }) },
     { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
     { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
