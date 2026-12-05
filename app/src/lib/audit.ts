@@ -1,3 +1,4 @@
+import { ADVISORY_LOCKS } from "./locks";
 import { createHash } from "node:crypto";
 import type { Db } from "./db-types";
 import { encryptValue, getKeys, unwrapKey } from "./crypto";
@@ -30,7 +31,6 @@ export interface AuditInput {
 }
 
 export const GENESIS_HASH = "0".repeat(64);
-const CHAIN_LOCK_ID = 7_2024_001; // arbitrary constant for pg_advisory_xact_lock
 
 interface HashedFields {
   seq: number;
@@ -83,7 +83,7 @@ export async function appendAudit(db: Db, input: AuditInput, keys: Keys = getKey
   }
 
   // One writer at a time, so the chain has no forks. Released when the transaction ends.
-  await db.query("SELECT pg_advisory_xact_lock($1)", [CHAIN_LOCK_ID]);
+  await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.auditChain]);
   const last = await db.query<{ seq: string; hash: string }>(
     "SELECT seq, hash FROM audit_events ORDER BY seq DESC LIMIT 1",
   );

@@ -1,0 +1,12 @@
+/**
+ * Database advisory locks: each serialises one kind of change across the whole app. Every number is defined here, so
+ * two can never be the same by accident (a test checks they are all different).
+ */
+export const ADVISORY_LOCKS = {
+  /** The audit log chain: one row is appended at a time so each hash can follow the one before. */
+  auditChain: 72_024_001,
+  /** Rule-set versions: one new version at a time, numbered in order. */
+  ruleSets: 72_024_002,
+  /** Category changes: one at a time, so names stay unique and versions stay in order. */
+  categories: 72_024_003,
+} as const;
