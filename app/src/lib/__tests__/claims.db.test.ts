@@ -1,15 +1,13 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { approveCategoryChange, proposeCategoryChange } from "../categories";
 import { CLAIM_STATUSES, TRANSITIONS } from "../claim-status";
 import type { ClaimStatus } from "../claim-status";
-import { cancelClaim, claimTimeline, createDraft, getClaim, moveClaim, runClaimTimers, submitClaim } from "../claims";
+import { cancelClaim, claimTimeline, getClaim, moveClaim, runClaimTimers, submitClaim } from "../claims";
 import type { Actor } from "../claims";
-import { rupees } from "../money";
 import { currentRuleSet } from "../settings";
 import { DAY_MS, deadlineAfterDays } from "../time";
 import { hasDb, k, testPool } from "./helpers";
+import { draftClaim } from "./claims-helper";
 import { makeStaff, makeStudent } from "./students-helper";
 
 const at = (d: Date, days: number) => new Date(d.getTime() + days * DAY_MS);
@@ -17,22 +15,10 @@ const at = (d: Date, days: number) => new Date(d.getTime() + days * DAY_MS);
 describe.skipIf(!hasDb)("claim status machine, timeline and timers (#40)", () => {
   const db = testPool();
   afterAll(() => db.end());
-  let categoryId: string | undefined;
-  async function category() {
-    if (categoryId) return categoryId;
-    const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
-      name: `Exam fees ${randomUUID().slice(0, 8)}`, group: "Education", description: "", supportPeriod: "per_semester",
-      minPaise: rupees(500), typicalPaise: rupees(2000), maxPaise: rupees(5000), claimTypes: ["reimbursement", "advance"], health: false, emergency: false,
-    } }, new Date(), k);
-    categoryId = (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId;
-    return categoryId;
-  }
   async function setup(now = new Date()) {
-    const s = await makeStudent(db);
+    const draft = await draftClaim(db, { at: now });
     const approver: Actor = { kind: "staff", personId: await makeStaff(db, "approver"), role: "approver" };
-    const draft = await createDraft(db, { studentPersonId: s.personId, categoryId: await category(), claimType: "reimbursement", amountRequestedPaise: rupees(1500) }, now, k);
-    return { s, me: { kind: "student", personId: s.personId } as Actor, approver, draft };
+    return { me: { kind: "student", personId: draft.student } as Actor, approver, draft };
   }
   /** Walks a claim along the map with the right actor for each move. */
   async function walk(id: string, path: ClaimStatus[], student: Actor, staff: Actor, now = new Date()) {
@@ -83,9 +69,8 @@ describe.skipIf(!hasDb)("claim status machine, timeline and timers (#40)", () =>
 
   it("submitting stamps the rule version and academic year; a draft with no amount cannot be submitted", async () => {
     const now = new Date("2026-12-05T06:00:00Z");
-    const s = await makeStudent(db);
-    const c = await createDraft(db, { studentPersonId: s.personId, categoryId: await category(), claimType: "reimbursement" }, now, k);
-    await expect(submitClaim(db, { claimId: c.id, studentPersonId: s.personId }, now, k)).rejects.toMatchObject({ code: "incomplete" });
+    const c = await draftClaim(db, { amountRupees: null, at: now });
+    await expect(submitClaim(db, { claimId: c.id, studentPersonId: c.student }, now, k)).rejects.toMatchObject({ code: "incomplete" });
     const { draft, me } = await setup(now);
     const { claim } = await submitClaim(db, { claimId: draft.id, studentPersonId: (me as { personId: string }).personId }, now, k);
     expect(claim).toMatchObject({ status: "submitted", academicYearEnd: 2027, submittedAt: now, timerDueAt: null, timerTo: null });
@@ -135,7 +120,7 @@ describe.skipIf(!hasDb)("claim status machine, timeline and timers (#40)", () =>
     const t0 = new Date("2026-12-05T06:00:00Z");
     const a = await setup(t0);
     const b = await setup(t0);
-    const empty = await createDraft(db, { studentPersonId: (a.me as { personId: string }).personId, categoryId: await category(), claimType: "reimbursement" }, t0, k); // saved without an amount
+    const empty = await draftClaim(db, { amountRupees: null, at: t0 }); // saved without an amount
     await walk(b.draft.id, ["submitted", "awaiting_approver", "info_requested"], b.me, b.approver, t0);
     const later = at(t0, 120);
     await runClaimTimers(db, later, k);

@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { LEDGER_ACCOUNTS, LedgerError, balances, checkLines, move, poolSummary, post, release, reserve, reverse, sourceBalances, verifyLedger } from "../ledger";
+import { LEDGER_ACCOUNTS, LedgerError, balances, checkLines, move, poolSummary, release, reserve, reverse, sourceBalances, verifyLedger } from "../ledger";
 import { withTransaction } from "../tx";
 import { hasDb, testPool } from "./helpers";
+import { addToPool } from "./money-helper";
 
 describe("ledger lines", () => {
   it("must have two or more entries, whole non-zero paise, and sum to zero", () => {
@@ -17,11 +18,7 @@ describe.skipIf(!hasDb)("double-entry ledger and pool balance (#58)", () => {
   const db = testPool();
   afterAll(() => db.end());
   const src = () => `test-${Math.random().toString(36).slice(2)}`;
-  /** Puts confirmed money in the pool, as a confirmed donation would. */
-  const fund = (amountPaise: number) => withTransaction(db, (c) => post(c, {
-    kind: "test.fund", createdBy: null, sourceType: "test", sourceId: src(),
-    lines: [{ account: "trust_bank", amountPaise }, { account: "sponsor_funds", amountPaise: -amountPaise }],
-  }));
+  const fund = (paise: number) => addToPool(db, paise);
 
   it("every account in the code exists in the database", async () => {
     expect(Object.keys(await balances(db)).sort()).toEqual([...LEDGER_ACCOUNTS].sort());
