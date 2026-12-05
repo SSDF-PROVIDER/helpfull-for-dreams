@@ -12,7 +12,7 @@ import { rupeesText } from "./money";
 import { notifyRole } from "./notifications";
 import { approveResume, currentPause, openPause } from "./payment-safety";
 import { markReturned } from "./payment-returns";
-import { confirmPaymentFromStatement, normaliseUtr } from "./payments";
+import { confirmPaymentFromStatement, normaliseUtr, utrProblem } from "./payments";
 import { uniqueViolation } from "./pg-errors";
 import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
@@ -217,7 +217,8 @@ export async function importStatement(pool: Pool, p: { file: Buffer; uploadedBy:
 export async function correctPaymentUtr(pool: Pool, p: { paymentId: string; correctedBy: string; utr: string; reason: string }, now = new Date(), keys: Keys = getKeys()) {
   const utr = normaliseUtr(p.utr ?? "");
   const reason = p.reason?.trim() ?? "";
-  if (!/^[A-Z0-9]{6,30}$/.test(utr)) throw new StatementError("invalid", "UTR: 6 to 30 letters and digits, as shown by the bank");
+  const problem = utrProblem(utr);
+  if (problem) throw new StatementError("invalid", problem);
   if (reason.length < 3 || reason.length > 500) throw new StatementError("invalid", "Say what was wrong (3 to 500 characters)");
   return withTransaction(pool, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.statements]);
