@@ -93,6 +93,7 @@ export const ROUTING_WORDS: Record<RoutingReason, string> = {
   monthly_limit: tr("The student already had the most automatic approvals allowed this month."),
   auto_reimbursement: tr("Approved automatically: within Typical and the automatic limit, with the bill attached."),
   auto_advance: tr("Approved automatically: an advance within the category's Min."),
+  no_approver: tr("No approver could take it (limit, daily cap, conflicts or health clearance): a sponsor decides it."),
   auto_recurring: tr("Approved automatically: this month of a monthly repeat, at the same amount as the first month, with its receipt."),
 };
 
@@ -152,6 +153,8 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
   } else if (claim.status === "submitted") {
     await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, now, keys);
   }
+  // Given to an approver at once when one is free (round-robin, #48); if none is, the assignment job sends it to the sponsors.
+  if (decision.route === "approver") await (await import("./assignment")).assignClaim(db, claim.id, now, keys, { noFallback: true });
   return { claim: (await getClaim(db, claim.id))!, decision };
 }
 

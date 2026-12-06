@@ -16,6 +16,8 @@ import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
+import { pauseInactiveApprovers } from "./approvers";
+import { runAssignment, sendDailySummaries } from "./assignment";
 import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
@@ -35,6 +37,11 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
+    // Approvers (#46): no activity for 14 days and an empty queue pauses an approver; the sponsors are told.
+    { name: "approvers-inactive", schedule: dailyAt("06:00"), catchUp: "once", run: async ({ pool, now }) => ({ paused: (await pauseInactiveApprovers(pool, now)).paused.length }) },
+    // Assignment (#48): round-robin to approvers, reminders near the response time, reassignment past it.
+    { name: "claim-assignment", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runAssignment(pool, now)) }) },
+    { name: "approver-daily-summary", schedule: dailyAt("08:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendDailySummaries(pool, now)) }) },
     // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
     { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.

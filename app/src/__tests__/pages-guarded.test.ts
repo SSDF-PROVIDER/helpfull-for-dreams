@@ -36,6 +36,6 @@ describe("pages check who is signed in", () => {
     expect(staffNav(["owner"]).some((i) => i.href === "/staff/owner/team")).toBe(true);
     expect(staffNav(["sponsor"]).some((i) => i.href === "/staff/sponsor/categories")).toBe(true);
     expect(staffNav(["admin", "approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
-    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff", "/staff/approvals", "/staff/audit"]);
+    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff", "/staff/approvals", "/staff/approver", "/staff/audit"]);
   });
 });

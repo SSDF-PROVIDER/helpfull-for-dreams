@@ -72,6 +72,10 @@ export async function checkBill(
     const c = await getClaim(db, p.claimId, { lock: true });
     if (!c) throw new BillCheckError("not_found", "Unknown claim");
     if (c.claimType !== "advance" || c.status !== "bill_submitted") throw new BillCheckError("not_submitted", "This claim has no bill waiting to be checked");
+    // A bill assigned to an approver (#48) is theirs to check; a sponsor may check any.
+    if (p.checker.role === "approver" && (await db.query("SELECT 1 FROM claims WHERE id = $1 AND assigned_approver_id IS NOT NULL AND assigned_approver_id <> $2", [c.id, p.checker.personId])).rows.length > 0) {
+      throw new BillCheckError("not_found", "This bill is in another approver's queue");
+    }
     const { paidPaise } = await netPaid(db, c.id);
     const bill = p.mismatch ? null : p.billPaise!;
     const outcome: BillOutcome = bill === null ? "mismatch" : bill === paidPaise ? "match" : bill < paidPaise ? "spent_less" : "spent_more";
