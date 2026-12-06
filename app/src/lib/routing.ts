@@ -1,3 +1,4 @@
+import { sampledForPostCheck, selectForPostCheck } from "./post-checks";
 import type { Db } from "./db-types";
 import { periodWindow } from "./allowance";
 import { getCategoryVersion } from "./categories";
@@ -150,6 +151,8 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
   if (decision.route === "auto") {
     await transition(db, { claimId: claim.id, to: "auto_approved", actor: system, reason: "automatic approval" }, now, keys);
     await fundApprovedClaim(db, { claimId: claim.id, actor: system }, now, keys); // sets the money aside, or queues it
+    // A share of automatic approvals is checked by a person afterwards (#55), under the rules the claim was submitted under.
+    if (sampledForPostCheck(claim.id, rules.post_check_sample_pct)) await selectForPostCheck(db, claim.id, now, keys);
   } else if (claim.status === "submitted") {
     await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, now, keys);
   }

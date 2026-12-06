@@ -18,6 +18,7 @@ import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
 import { pauseInactiveApprovers } from "./approvers";
 import { runAssignment, sendDailySummaries } from "./assignment";
+import { runPostChecks } from "./post-checks";
 import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
@@ -41,6 +42,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "approvers-inactive", schedule: dailyAt("06:00"), catchUp: "once", run: async ({ pool, now }) => ({ paused: (await pauseInactiveApprovers(pool, now)).paused.length }) },
     // Assignment (#48): round-robin to approvers, reminders near the response time, reassignment past it.
     { name: "claim-assignment", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runAssignment(pool, now)) }) },
+    // Post-checks (#55): taken back from an approver no longer active, and offered again to the approvers.
+    { name: "post-checks", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runPostChecks(pool, now)) }) },
     { name: "approver-daily-summary", schedule: dailyAt("08:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendDailySummaries(pool, now)) }) },
     // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
     { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },

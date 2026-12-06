@@ -278,6 +278,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Framing: every response is `X-Frame-Options: DENY`, except the document route, which only this site's own pages may frame (`SAMEORIGIN`, `frame-ancestors 'self'`, `src/lib/security-headers.ts`).
 - Masking: the review shows the student's name, student ID and the last 4 digits of the bank account only; never mobile, email or the full account number.
 
+## Post-check of automatic approvals (Phase 3, issue #55)
+- `src/lib/post-checks.ts`; migration `0048_post_checks.sql`.
+- **Chosen:** right after a claim is approved automatically (routing), a share of them is chosen for a person to check: the rule `post_check_sample_pct` (5% by default, the rules the claim was submitted under). The choice is a hash of the claim's id, so it is random across claims and the same every time it is worked out.
+- **Who checks:** an approver who could have approved the claim (limit, no conflict with the student, health-cleared for a health claim; the daily cap does not apply), in a rotation of its own (claims' round-robin is untouched). With none free, the sponsors are told once and may do it themselves; the hourly `post-checks` job hands it to an approver once one is free, and takes it back from one who is no longer active. It shows on the approver's "My claims" and on the sponsors' "Post-checks" page; the checker opens the claim on the review page and its documents in the watermarked viewer.
+- **Result** (step-up, like a decision): passed (a note is optional), or failed with a note. A failure flags the claim (`claim_flags` kind `failed_post_check`, with the note), flags the student (`student_flags`, so every later claim needs a person), and tells the sponsors. The claim's own status does not change (it may already be paid). A result stands once given.
+- **Recovery** (sponsors, `/staff/sponsor/post-checks`, `money.record_pay_confirm`): recover nothing, ask the student to return an amount, or deduct it from their next payment (only while they are still a student), up to what was paid on the claim (all of it by default). Before anything is paid only "nothing" can be decided. Decided once; recorded in the claim's timeline and the audit log. A recovery moves the money in the ledger, so the unaccounted-money clocks (#73) never count it twice.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;
