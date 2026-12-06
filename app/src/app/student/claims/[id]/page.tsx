@@ -12,6 +12,7 @@ import { BUILT_ACTIONS, actionsFor } from "@/lib/claim-actions";
 import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
+import { appealState } from "@/lib/appeals";
 import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
 import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
@@ -55,7 +56,9 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const emergency = await emergencyInfo(db, claim.id);
   const [messages, helpOpen] = [await threadFor(db, { claimId: claim.id, viewer: { personId: p.personId, role: "student" } }), (await ticketsOfStudent(db, p.personId)).find((x) => x.claimId === claim.id && x.kind === "help" && x.status !== "closed")];
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
-  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a));
+  const appeal = await appealState(db, claim, new Date());
+  // A rejection can be appealed once, within the appeal time (#51).
+  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (
@@ -85,6 +88,12 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
         ) : null}
         {actions.length > 0 ? (
           <Card title={t("What you can do")}>
+            {actions.includes("appeal") && appeal.canAppeal ? (
+              <div className="stack">
+                <p>{t("You may appeal this rejection once, until {date}. Someone who did not decide it before reviews it, and their decision is final.", { date: lastDayBefore(appeal.until) })}</p>
+                <ActionButton endpoint={`/api/student/claims/${claim.id}/appeal`} label={t("Appeal this decision")} askReason reasonLabel={t("Why should it be approved? Add anything the approver did not have.")} successText={t("Your appeal was sent.")} />
+              </div>
+            ) : null}
             {actions.includes("cancel") ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
             ) : null}
