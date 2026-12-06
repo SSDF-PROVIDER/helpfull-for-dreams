@@ -12,6 +12,7 @@ import { notifyRole } from "./notifications";
 import { currentRuleSet, ruleSetVersion } from "./settings";
 import { DAY_MS, istDate } from "./time";
 import { withTransaction } from "./tx";
+import { deductionToTake, takeDeductions } from "./recovery";
 
 /**
  * Reservation and the waiting-for-funds queue (issue #61, plan v0 section 6).
@@ -67,8 +68,11 @@ export async function inPaymentOrder(db: Db, status: "waiting_for_funds" | "read
 }
 
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
-  const r = await reserve(db, { amountPaise: await amountDueNow(db, c), sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId }, now);
+  const due = await amountDueNow(db, c);
+  const take = await deductionToTake(db, c.studentPersonId, due); // money the student owes the fund comes off this payment (#73)
+  const r = await reserve(db, { amountPaise: due - take, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId }, now);
   if (!r.ok) return false;
+  if (take > 0) await takeDeductions(db, c, take, due - take, now);
   await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: "money set aside" }, now, keys);
   return true;
 }
