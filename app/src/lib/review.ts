@@ -13,6 +13,7 @@ import { DomainError } from "./domain-error";
 import { documentsFor } from "./documents";
 import { claimFlags } from "./fraud";
 import type { ClaimFlag } from "./fraud";
+import { priorDeciders } from "./appeals";
 import { assignClaim, firstApprover } from "./assignment";
 import { fundApprovedClaim } from "./funds";
 import { rupeesText } from "./money";
@@ -125,6 +126,8 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   if (!who.roles.includes("sponsor") || category.claimTypes.includes("staged") || c.claimType === "staged") return null;
   if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'sponsor' AND status = 'active'", [who.personId])).rows.length === 0) return null;
   if (c.status === "awaiting_second_approval") return assignee === null && (await firstApprover(db, c.id)) !== who.personId ? "sponsor" : null;
+  // An appeal no approver holds: a sponsor who made no earlier decision on the claim (#51).
+  if (c.status === "appealed") return assignee === null && !(await priorDeciders(db, c.id)).includes(who.personId) ? "sponsor" : null;
   if (DECIDABLE.includes(c.status) && assignee === null && (await latestRouting(db, c.id))?.route === "sponsor") return "sponsor";
   return null;
 }
@@ -135,7 +138,8 @@ export async function sponsorQueue(db: Db, sponsorPersonId: string): Promise<{ i
     `SELECT c.id, c.ref, c.status, v.emergency, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, v.name, c.submitted_at
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
       WHERE c.assigned_approver_id IS NULL AND NOT ('staged' = ANY(v.claim_types)) AND c.claim_type <> 'staged'
-        AND ((c.status = ANY($1) AND (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'sponsor')
+        AND ((c.status = ANY($1) AND c.status <> 'appealed' AND (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'sponsor')
+          OR (c.status = 'appealed' AND NOT EXISTS (SELECT 1 FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.actor_person_id = $2 AND e.actor_role IN ('approver', 'sponsor')))
           OR (c.status = 'awaiting_second_approval' AND (SELECT e.actor_person_id FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.to_status = 'awaiting_second_approval' ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM $2))
       ORDER BY v.emergency DESC, c.submitted_at, c.ref LIMIT 200`, [DECIDABLE, sponsorPersonId],
   );
@@ -213,6 +217,8 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     if (!c || !as) throw new ReviewError("not_found", "This claim is not in your queue", 404);
     const second = c.status === "awaiting_second_approval";
     if (!second && !DECIDABLE.includes(c.status)) throw new ReviewError("not_waiting", "This claim is not waiting for a decision", 409);
+    // An appeal is never decided by someone who decided the claim before, however it reached them (#51).
+    if (c.status === "appealed" && (await priorDeciders(db, c.id)).includes(p.personId)) throw new ReviewError("same_person", "You decided this claim before; its appeal is decided by someone else", 403);
     if (as === "approver") {
       const a = await getApprover(db, p.personId, { lock: true });
       if (!a) throw new ApproverError("not_approver", "You are not an approver");
