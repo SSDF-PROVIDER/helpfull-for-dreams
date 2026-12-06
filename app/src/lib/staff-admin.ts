@@ -185,7 +185,7 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
       await approveRefund(pool, p, now, keys);
       return { kind: row.kind };
     }
-    case "write_off": {
+    case "writeoff": {
       const { approveWriteOff } = await import("./recovery");
       await approveWriteOff(pool, p, now, keys);
       return { kind: row.kind };
