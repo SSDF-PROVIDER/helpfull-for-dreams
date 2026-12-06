@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { setPrincipalResolver, withPermission, withSession } from "../authz";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setAgreementCheck, setPrincipalResolver, withPermission, withSession } from "../authz";
+import type { Role } from "../permissions";
 
 const req = new Request("http://localhost/x");
 const ok = () => Response.json({ ok: true });
 
-afterEach(() => setPrincipalResolver(async () => null));
+// Without a database: approvers count as having accepted the agreement unless a test says otherwise.
+beforeEach(() => setAgreementCheck(async () => true));
+afterEach(() => { setPrincipalResolver(async () => null); setAgreementCheck(null); });
 
 describe("withPermission", () => {
   it("answers 401 when nobody is signed in", async () => {
@@ -18,6 +21,50 @@ describe("withPermission", () => {
   it("runs the handler when the role is allowed", async () => {
     setPrincipalResolver(async () => ({ personId: "p1", roles: ["approver"] }));
     expect((await withPermission("claim.decide", ok)(req, {})).status).toBe(200);
+  });
+});
+
+describe("an approver opens nothing before accepting the confidentiality agreement (#47)", () => {
+  const asked: string[] = [];
+  const handler = vi.fn(() => Response.json({ ok: true }));
+  const as = (roles: Role[]) => setPrincipalResolver(async () => ({ personId: "p9", roles }));
+  beforeEach(() => { asked.length = 0; handler.mockClear(); setAgreementCheck(async (id) => { asked.push(id); return false; }); });
+
+  it("refuses an approver who has not accepted, with a clear answer, and never runs the handler", async () => {
+    as(["approver"]);
+    const res = await withPermission("claim.decide", handler)(req, {});
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "agreement_required" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(asked).toEqual(["p9"]);
+  });
+  it("covers every approver action, not only deciding", async () => {
+    as(["approver"]);
+    for (const a of ["bill.verify", "student.view_identity", "student.view_bank_last4", "audit.view"] as const) expect((await withPermission(a, handler)(req, {})).status, a).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+  });
+  it("lets an approver who has accepted through", async () => {
+    setAgreementCheck(async () => true);
+    as(["approver"]);
+    expect((await withPermission("claim.decide", handler)(req, {})).status).toBe(200);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+  it("does not ask, and does not block, anyone who is not relying on the approver role", async () => {
+    for (const roles of [["sponsor"], ["owner"], ["admin"], ["approver", "sponsor"]] as Role[][]) {
+      as(roles);
+      expect((await withPermission("claim.decide", handler)(req, {})).status === 200, roles.join()).toBe(roles.includes("sponsor"));
+    }
+    expect(asked).toEqual([]);
+  });
+  it("a role that is refused anyway is refused as before (no agreement question for a student)", async () => {
+    as(["student"]);
+    expect((await withPermission("claim.decide", handler)(req, {})).status).toBe(403);
+    expect(asked).toEqual([]);
+  });
+  it("is checked before a fresh authenticator code is asked for", async () => {
+    as(["approver"]);
+    const res = await withPermission("claim.decide", handler, { stepUp: true })(req, {});
+    expect(await res.json()).toMatchObject({ error: "agreement_required" });
   });
 });
 

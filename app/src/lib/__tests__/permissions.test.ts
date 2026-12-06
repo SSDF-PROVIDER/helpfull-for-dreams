@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, MATRIX, ROLES, authorize } from "../permissions";
+import { ACTIONS, MATRIX, ROLES, authorize, isApproverOnly, reliesOnApproverRole } from "../permissions";
 import type { Role } from "../permissions";
 
 describe("permission matrix (plan section 1)", () => {
@@ -52,6 +52,29 @@ describe("permission matrix (plan section 1)", () => {
     expect(authorize(["admin", "sponsor", "owner", "approver"], "student.edit_name")).toMatchObject({ allowed: true, twoPerson: true });
     expect(authorize(["admin"], "account.recovery_review").allowed).toBe(true);
     expect(authorize(["sponsor", "owner", "approver", "student"], "account.recovery_review").allowed).toBe(false);
+  });
+
+  describe("what waits for the confidentiality agreement (#47): approver actions that no other held role grants", () => {
+    const approverActions = ACTIONS.filter((a) => "approver" in MATRIX[a].grants);
+    it("there are approver actions, and they are exactly what an approver alone can do", () => {
+      expect(approverActions.length).toBeGreaterThan(0);
+      for (const a of ACTIONS) expect(reliesOnApproverRole(["approver"], a), a).toBe(authorize(["approver"], a).allowed);
+    });
+    it("an action a person's other role also grants does not wait: a sponsor who is also an approver can still do sponsor work", () => {
+      for (const a of approverActions) {
+        const alsoSponsor = "sponsor" in MATRIX[a].grants;
+        expect(reliesOnApproverRole(["approver", "sponsor"], a), a).toBe(!alsoSponsor);
+      }
+      expect(reliesOnApproverRole(["approver", "sponsor"], "claim.decide")).toBe(false);
+      expect(reliesOnApproverRole(["approver", "sponsor"], "student.view_bank_last4")).toBe(true); // only approvers hold this
+    });
+    it("nobody else waits for it", () => {
+      for (const roles of [["student"], ["sponsor"], ["admin"], ["owner"], ["owner", "sponsor"], []] as Role[][]) for (const a of ACTIONS) expect(reliesOnApproverRole(roles, a)).toBe(false);
+    });
+    it("only a person whose one staff role is approver is sent to the agreement page first", () => {
+      expect(isApproverOnly(["approver"])).toBe(true);
+      for (const roles of [["approver", "sponsor"], ["approver", "admin"], ["sponsor"], ["student"], []] as Role[][]) expect(isApproverOnly(roles), roles.join()).toBe(false);
+    });
   });
 
   it("no roles means no access", () => {

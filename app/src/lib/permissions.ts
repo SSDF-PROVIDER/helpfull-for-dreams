@@ -57,6 +57,18 @@ export type Decision =
   | { allowed: false }
   | { allowed: true; scope?: "own" | "limited"; twoPerson: boolean; note?: string };
 
+/**
+ * True when the person can do this action only because they are an approver: no other role they hold grants it. Those are the actions
+ * that wait for the confidentiality agreement (issue #47). Worked out from the matrix, so a new approver action is covered by itself.
+ */
+export function reliesOnApproverRole(roles: readonly Role[], action: Action): boolean {
+  const grants = MATRIX[action].grants as Partial<Record<Role, Grant>>;
+  return roles.includes("approver") && "approver" in grants && !roles.some((r) => r !== "approver" && r in grants);
+}
+
+/** A staff person whose only staff role is approver: the one kind of person who is sent to the agreement page first. */
+export const isApproverOnly = (roles: readonly Role[]): boolean => roles.includes("approver") && !roles.some((r) => r !== "approver" && r !== "student");
+
 /** The most permissive grant among the person's roles (a person may hold several). */
 export function authorize(roles: readonly Role[], action: Action): Decision {
   const grants = MATRIX[action].grants as Partial<Record<Role, Grant>>;

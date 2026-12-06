@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
+import { CURRENT_CONFIDENTIALITY, confidentialityStatus } from "./confidentiality";
 import type { Db } from "./db-types";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
@@ -64,13 +65,20 @@ export async function getApprover(db: Db, personId: string, o: { lock?: boolean 
   return r ? toApprover(r) : null;
 }
 
-/** For sponsors: every approver, with name, open queue and what they approved today. */
-export async function listApprovers(db: Db, now = new Date(), keys: Keys = getKeys()): Promise<(Approver & { openClaims: number; approvedTodayPaise: number })[]> {
+/**
+ * For sponsors: every approver, with name, open queue, what they approved today, and when they accepted the confidentiality agreement in
+ * force (null: not yet, or only an older version, so they cannot open claims until they do).
+ */
+export async function listApprovers(db: Db, now = new Date(), keys: Keys = getKeys()): Promise<(Approver & { openClaims: number; approvedTodayPaise: number; agreementAcceptedAt: Date | null })[]> {
   const { rows } = await db.query<Row>("SELECT * FROM approvers ORDER BY status, created_at");
   const out = [];
   for (const r of rows) {
     const name = (await getFields(db, r.person_id, ["name"], keys).catch(() => ({ name: null }))).name;
-    out.push({ ...toApprover(r, name), openClaims: await openClaimsOf(db, r.person_id), approvedTodayPaise: await approvedToday(db, r.person_id, now) });
+    const agreed = await confidentialityStatus(db, r.person_id);
+    out.push({
+      ...toApprover(r, name), openClaims: await openClaimsOf(db, r.person_id), approvedTodayPaise: await approvedToday(db, r.person_id, now),
+      agreementAcceptedAt: agreed?.version === CURRENT_CONFIDENTIALITY ? agreed.acceptedAt : null,
+    });
   }
   return out;
 }

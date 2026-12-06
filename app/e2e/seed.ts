@@ -22,7 +22,7 @@ import { academicYearEnd } from "../src/lib/lifecycle";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const db = getPool();
 const tag = Date.now().toString(36);
-const staff = async (name: string, roles: ("owner" | "admin" | "sponsor")[]) => {
+const staff = async (name: string, roles: ("owner" | "admin" | "sponsor" | "approver")[]) => {
   const p = await createPerson(db);
   await setField(db, p, "name", name); await setField(db, p, "email", `${name.split(" ")[0]!.toLowerCase()}.${tag}@example.org`, { lookup: true });
   for (const r of roles) await assignRole(db, p, r);
@@ -33,6 +33,7 @@ const staff = async (name: string, roles: ("owner" | "admin" | "sponsor")[]) => 
 const ownerA = await staff("Asha Owner", ["owner"]), ownerB = await staff("Bala Owner", ["owner", "sponsor"]);
 const admin = await staff("Ravi Admin", ["admin"]), sponsor = await staff("Sundar Sponsor", ["sponsor"]);
 const sponsor2 = await staff("Meena Sponsor", ["sponsor"]);
+const approver = await staff("Kavi Approver", ["approver"]); // has not accepted the confidentiality agreement yet
 // a category already in force (approved by the second sponsor), so the sponsor screens have something to show
 const catId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Books ${tag}`, group: "Education", description: "Textbooks and notes", supportPeriod: "per_year", minPaise: 50000, typicalPaise: 150000, maxPaise: 300000, claimTypes: ["reimbursement", "advance"], health: false, emergency: false } });
 const category = await approveCategoryChange(db, { id: catId, approvedBy: sponsor2.personId });
@@ -93,6 +94,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, courseCategoryId: courseCategory.categoryId, courseCategoryName: `Course ${tag}`, fraudCategoryId: fraudCategory.categoryId, emergencyCategoryId: emergencyCategory.categoryId, emergencyCategoryName: `Emergency ${tag}`, fraudCategoryName: `Stationery ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, editStudentId: editId, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, approver: approver.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, courseCategoryId: courseCategory.categoryId, courseCategoryName: `Course ${tag}`, fraudCategoryId: fraudCategory.categoryId, emergencyCategoryId: emergencyCategory.categoryId, emergencyCategoryName: `Emergency ${tag}`, fraudCategoryName: `Stationery ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, editStudentId: editId, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();
