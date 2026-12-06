@@ -216,6 +216,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Each month needs the student's confirmation**: the daily `recurring-claims` job reminds them, and nothing is claimed until they confirm with that month's receipt (`POST /api/student/recurring/{id}/confirm`, multipart: file, billNumber, billDate, amountPaise, declarationVersion, accepted). That makes and submits the month's claim, once per month. The same amount as the first month is approved automatically (routing reason `auto_recurring`, unless the fraud checks flag it or it needs a second approver); a different amount goes through normal approval.
 - **It stops** on any change of the student's status (at once), when the category is retired, at the end of the semester, or when the student turns it off. A stopped repeat stays stopped; the student turns on a new one.
 
+## Approvers, managed by sponsors (Phase 3, issue #46)
+- `src/lib/approvers.ts`. A sponsor proposes an approver with a **limit** (most per claim) and a **daily cap** (most per Indian day, `approver_daily_cap_paise` [Rs 50,000] by default): `POST /api/sponsor/approvers`. A second sponsor approves (`POST /api/approvals/{id}/approve`, kind `approver.create`); only then does the approver exist and the invite go out. The term is one year.
+- `POST /api/sponsor/approvers/{id}` changes the limit, daily cap, health clearance or term. Anything that widens what the approver may do (higher limit or cap, health clearance, a new term) waits for a second sponsor (kind `approver.raise_limit`); narrowing applies at once. At most 2 approvers are health-cleared.
+- **Conflicts** (`POST`/`DELETE /api/sponsor/approvers/{id}/conflicts`) keep an approver away from one student's claims. **Pause**/**resume** take one sponsor; **deactivate** takes two (kind `approver.deactivate`), signs the approver out and is final. Pausing, deactivating and a new conflict send the affected open claims back to round-robin (`claims.assigned_approver_id` cleared; the assignment engine, #48, hands them out again).
+- `assertMayApprove` is the server's check before any approval: active, in term, within the limit and today's cap. `eligibleApprovers` lists who may be given a claim (limit, cap, no conflict, health-cleared for health claims).
+- The daily `approvers-inactive` job pauses an approver with no activity (decision or sign-in) for 14 days and nothing in their queue, and tells the sponsors.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

@@ -8,6 +8,7 @@ import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
 import { parseEnv } from "./env";
 import { isEmail, normalizeEmail } from "./identity";
+import { rupeesText } from "./money";
 import { getFields } from "./personal-data";
 import type { Role } from "./permissions";
 import { revokeAllSessions } from "./sessions";
@@ -137,7 +138,15 @@ export async function listPendingApprovals(db: Db, personId: string, now = new D
   for (const a of items) {
     const payload = a.payload as { personId?: string; role?: string; changes?: Record<string, unknown> };
     let detail = "";
-    if (payload.personId && (a.kind.startsWith("staff.") || a.kind === "student.edit_name")) {
+    if (payload.personId && a.kind.startsWith("approver.")) {
+      const f = await getFields(db, payload.personId, ["name", "email"], keys).catch(() => ({ name: null, email: null }));
+      const c = (payload.changes ?? {}) as { limitPaise?: number; dailyCapPaise?: number; healthCleared?: boolean; renewTerm?: boolean };
+      const what = [
+        c.limitPaise !== undefined && `limit to Rs ${rupeesText(c.limitPaise)}`, c.dailyCapPaise !== undefined && `daily cap to Rs ${rupeesText(c.dailyCapPaise)}`,
+        c.healthCleared !== undefined && (c.healthCleared ? "health-cleared" : "no longer health-cleared"), c.renewTerm && "term renewed for a year",
+      ].filter(Boolean).join(", ");
+      detail = `approver ${f.name ?? "?"} (${f.email ?? "no email"})${what ? `: ${what}` : ""}`;
+    } else if (payload.personId && (a.kind.startsWith("staff.") || a.kind === "student.edit_name")) {
       const f = await getFields(db, payload.personId, ["name", "email", "pending_name", "student_id"], keys).catch(() => ({ name: null, email: null, pending_name: null, student_id: null }));
       if (a.kind === "student.edit_name") detail = `student ${f.student_id ?? "?"}: "${f.name ?? "?"}" to "${f.pending_name ?? "?"}"`;
       else detail = `${payload.role ?? ""}: ${f.name ?? "?"} (${f.email ?? "no email"})`;
@@ -163,6 +172,20 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
     case "staff.create_sponsor":
     case "staff.create_admin": return { kind: row.kind, ...(await approveStaff(pool, p, deps, now, keys)) };
     case "staff.deactivate": await approveDeactivation(pool, p, now, keys); return { kind: row.kind };
+    case "approver.create": {
+      const { approveApproverCreation } = await import("./approvers");
+      return { kind: row.kind, ...(await approveApproverCreation(pool, p, deps, now, keys)) };
+    }
+    case "approver.raise_limit": {
+      const { approveApproverChange } = await import("./approvers");
+      await approveApproverChange(pool, p, now, keys);
+      return { kind: row.kind };
+    }
+    case "approver.deactivate": {
+      const { approveApproverDeactivation } = await import("./approvers");
+      await approveApproverDeactivation(pool, p, now, keys);
+      return { kind: row.kind };
+    }
     case "settings.global":
     case "rules.change": return { kind: row.kind, ...(await approveRuleChange(pool, p, now, keys)) };
     case "category.change": {
