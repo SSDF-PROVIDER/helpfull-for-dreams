@@ -191,6 +191,10 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
   - **Spent more:** SETTLED. The student may file one reimbursement for the difference, in the same category, linked to the advance (`linkedClaimId` on the draft), for no more than the difference.
   - **Mismatch:** back to BILL OVERDUE and blocked at once, until a bill that fits is uploaded and checked.
 - **One extension** (`POST /api/claims/{id}/bill/extend`, with a reason): `bill_extension_days` [7] more, from the deadline, or from today if it has passed. An extended overdue claim blocks nothing until the new date; when that passes it blocks again and the student is told again.
+## Course completion proof (Phase 5, issue #74)
+- `src/lib/course-proof.ts`. After a course's first part is paid the claim is AWAITING COMPLETION PROOF until `proof_due_at` (course end + `course_proof_due_days` [30], India time). Reminders go 7 days before and on the last day (`proof-clocks` job, quiet hours respected).
+- The student uploads the certificate, result or letter (`POST /api/student/claims/{id}/proof`) before the due date. A sponsor reviews it (`POST /api/sponsor/claims/{id}/proof-review`, `course.decide_and_verify_proof`). **Verified:** part 2, the rest of the approved amount, is set aside (READY TO PAY), or joins the funds queue when the fund is short (a new move, PROOF SUBMITTED → WAITING FOR FUNDS). Once paid and confirmed the claim is SETTLED. **Rejected** (with what is wrong): the student uploads again before the due date. After the due date it is PROOF OVERDUE. Every review is kept.
+- Past the due date with no proof: new claims are blocked at once (not Emergency, checked against the date), the claim moves to PROOF OVERDUE, and part 2 is never paid. The part already paid goes to recovery (#73). A proof under review is not overdue.
 
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
