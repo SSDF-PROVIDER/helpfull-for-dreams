@@ -155,7 +155,7 @@ describe.skipIf(!hasDb)("money never accounted for: recovery and write-off (#73)
     expect(await status(a.claim.id)).toBe("bill_overdue"); // nothing happens on one person's word
     expect((await listUnaccounted(db, a.day46, 5000)).find((u) => u.claimId === a.claim.id)).toMatchObject({ writeOffPending: true });
     await expect(approvePending(db, { id: pendingId, approvedBy: first }, {}, a.day46, k)).rejects.toMatchObject({ code: "same_person" });
-    expect(await approvePending(db, { id: pendingId, approvedBy: second }, {}, a.day46, k)).toEqual({ kind: "write_off" });
+    expect(await approvePending(db, { id: pendingId, approvedBy: second }, {}, a.day46, k)).toEqual({ kind: "writeoff" });
 
     expect(await status(a.claim.id)).toBe("written_off");
     const wo = (await db.query("SELECT ref, amount_paise, requested_by, approved_by FROM write_offs WHERE claim_id = $1", [a.claim.id])).rows[0];
