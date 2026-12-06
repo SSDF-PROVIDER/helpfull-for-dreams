@@ -3,10 +3,12 @@ import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
+import { MessageList } from "@/components/message-list";
 import { isClaimId } from "@/lib/claims";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
+import { MESSAGE_LIMITS, MessageError, threadFor } from "@/lib/messaging";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
 import { DECIDABLE, REJECT_REASONS, reviewClaim } from "@/lib/review";
@@ -22,6 +24,8 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
     if (e instanceof DomainError) notFound();
     throw e;
   });
+  // The conversation with the student: the claim's own approver and the sponsors have it. A second approver does not, and sees no card.
+  const thread = await threadFor(getPool(), { claimId: v.claim.id, viewer: { personId: p.personId, role: v.as } }).catch((e: unknown) => { if (e instanceof MessageError) return null; throw e; });
   const c = v.claim, endpoint = `/api/approver/claims/${c.id}/decision`, asked = c.amountRequestedPaise ?? 0;
   const second = c.status === "awaiting_second_approval";
   const open = DECIDABLE.includes(c.status) || second;
@@ -69,6 +73,16 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           { header: t("Submitted"), cell: (r) => fmtDate(r.submittedAt) },
         ]} />
       </div>
+      {thread ? (
+        <div className="stack" style={{ marginTop: "1rem" }}>
+          <Card title={t("Messages with the student")}>
+            <p className="muted">{t("This is how you reach the student: their phone number and email are not shown to you.")}</p>
+            <MessageList messages={thread} empty={t("No messages yet.")} />
+            <ApiForm endpoint={`/api/${v.as}/claims/${c.id}/messages`} submitLabel={t("Send message")} success={t("Sent.")}
+              fields={[{ name: "body", label: t("Your message"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
+          </Card>
+        </div>
+      ) : null}
       {open ? (
         <div className="stack" style={{ marginTop: "1rem" }}>
           {second ? (
