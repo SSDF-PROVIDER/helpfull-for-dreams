@@ -70,7 +70,7 @@ describe.skipIf(!hasDb)("approver confidentiality agreement (#47)", () => {
   });
   it("a new version asks again: an approver who accepted only an older one is not ready", async () => {
     const person = await makeApprover(db);
-    await db.query("INSERT INTO consents (person_id, kind, version, accepted_at) VALUES ($1,$2,'2019-1',now())", [person, CONFIDENTIALITY_KIND]);
+    await db.query("INSERT INTO consents (person_id, kind, version, accepted_at) VALUES ($1,$2,'2019-1',now() - interval '1 day')", [person, CONFIDENTIALITY_KIND]);
     expect(await hasAcceptedConfidentiality(db, person)).toBe(false);
     await accept(person);
     expect(await hasAcceptedConfidentiality(db, person)).toBe(true);
