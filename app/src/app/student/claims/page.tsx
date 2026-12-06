@@ -1,6 +1,6 @@
 import { t } from "@/i18n";
 import { Badge, DataTable, EmptyState, LinkButton, PageHeader, fmtDate } from "@/components/ui";
-import { AppShell } from "@/components/shell";
+import { AppShell, studentNav } from "@/components/shell";
 import { listMyClaims } from "@/lib/claim-form";
 import type { ClaimSummary } from "@/lib/claim-form";
 import { STATUS_LABELS } from "@/lib/claim-status";
@@ -15,7 +15,7 @@ export default async function MyClaims() {
   const p = await requireStudent();
   const claims = await listMyClaims(getPool(), p.personId, 200);
   return (
-    <AppShell home="/student" nav={[{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }]} roleLabel={t("Student")}>
+    <AppShell home="/student" nav={studentNav()} roleLabel={t("Student")}>
       <PageHeader title={t("My claims")} subtitle={t("Every claim you have made, newest first.")} />
       {claims.length === 0 ? <EmptyState title={t("You have not made a claim yet.")}><LinkButton href="/student/claims/new">{t("Start a claim")}</LinkButton></EmptyState> : (
         <DataTable<ClaimSummary> caption={t("My claims")} rows={claims} rowKey={(c) => c.id} columns={[

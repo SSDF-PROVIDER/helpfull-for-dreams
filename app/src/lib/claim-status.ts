@@ -28,7 +28,7 @@ export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> 
   rejected: ["appealed"],
   appealed: ["rejected", "partly_approved", "approved", "awaiting_second_approval", "cancelled"],
   partly_approved: ["approved", "cancelled"],
-  awaiting_second_approval: ["approved", "rejected", "cancelled"],
+  awaiting_second_approval: ["approved", "partly_approved", "rejected", "cancelled"], // a part over the threshold goes to the student after the second approval (#50)
   approved: ["waiting_for_funds", "ready_to_pay", "cancelled"],
   waiting_for_funds: ["ready_to_pay", "cancelled", "expired"],
   ready_to_pay: ["paid_unconfirmed", "waiting_for_funds", "cancelled"],

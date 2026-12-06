@@ -37,7 +37,9 @@ const PAGES = [
   ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.editStudentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
   ["approver-agreement", "/staff/approver/agreement", "approver"],
+  ["sponsor-tickets", "/staff/sponsor/tickets", "sponsor"],
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
+  ["student-tickets", "/student/tickets", "student"],
   ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"], ["student-claims", "/student/claims", "student"],
 ];
 
@@ -281,6 +283,51 @@ await flow("an approver must accept the confidentiality agreement before anythin
   await c.close();
 });
 
+await flow("a student writes to the approver and asks the fund for help, and a sponsor answers", async () => {
+  const s = await newPage("student");
+  await s.p.goto(base + "/student/claims", { waitUntil: "networkidle" });
+  await s.p.getByRole("link", { name: `Open ${firstRef}` }).click();
+  await s.p.getByRole("heading", { name: /^Claim SSDF-/ }).waitFor({ timeout: 8000 });
+  ok(await text(s.p, "Messages").first().isVisible(), "messages: the claim page has a conversation with the approver");
+  await s.p.getByLabel("Your message").first().fill("Is anything missing from my bill?");
+  await s.p.getByRole("button", { name: "Send message" }).click();
+  await text(s.p, "Is anything missing from my bill?").first().waitFor({ timeout: 8000 });
+  ok(true, "messages: what the student wrote appears in the conversation");
+  await s.p.getByText("Ask for help", { exact: true }).click();
+  await s.p.getByLabel("What do you need help with?").fill("I do not know what happens next.");
+  await scan(s.p, "claim detail: messages and help");
+  await s.p.getByRole("button", { name: "Send request" }).click();
+  await s.p.getByRole("link", { name: "See your help request" }).waitFor({ timeout: 8000 });
+  ok(true, "help: the request is sent and the claim page now points to it");
+  await s.p.goto(base + "/student/tickets", { waitUntil: "networkidle" });
+  ok(await s.p.locator("tr", { hasText: firstRef }).getByText("Waiting for the fund").isVisible(), "help: My help requests lists it as waiting for the fund");
+  await scan(s.p, "student help requests");
+  const a = await newPage("sponsor");
+  await a.p.goto(base + "/staff/sponsor/tickets", { waitUntil: "networkidle" });
+  const row = a.p.locator("tr", { hasText: firstRef });
+  ok(await row.getByText("Waiting").isVisible(), "help: the sponsor sees the request, with when an answer is due");
+  await row.getByRole("link", { name: `Open ${firstRef}` }).click();
+  await text(a.p, "I do not know what happens next.").first().waitFor({ timeout: 8000 });
+  ok(true, "help: the sponsor reads what the student wrote");
+  await a.p.getByLabel("Your reply").fill("We are looking at your claim and will tell you soon.");
+  await scan(a.p, "sponsor help request");
+  await a.p.getByRole("button", { name: "Send reply" }).click();
+  await text(a.p, "We are looking at your claim and will tell you soon.").first().waitFor({ timeout: 8000 });
+  ok(true, "help: the sponsor's reply appears");
+  await s.p.goto(base + "/student/tickets", { waitUntil: "networkidle" });
+  ok(await s.p.locator("tr", { hasText: firstRef }).getByText("Answered").isVisible(), "help: the student sees that it has been answered");
+  await s.p.getByRole("link", { name: `Open ${firstRef}` }).click();
+  await text(s.p, "We are looking at your claim and will tell you soon.").first().waitFor({ timeout: 8000 });
+  ok(true, "help: and can read the answer");
+  await a.p.goto(base + "/staff/sponsor/tickets", { waitUntil: "networkidle" });
+  await a.p.locator("tr", { hasText: firstRef }).getByRole("link").click();
+  a.p.once("dialog", (d) => d.accept());
+  await a.p.getByRole("button", { name: "Close this request" }).click();
+  await text(a.p, "This request is closed.").first().waitFor({ timeout: 8000 });
+  ok(true, "help: the sponsor can close it");
+  await s.c.close(); await a.c.close();
+});
+
 await flow("a bill used on an earlier claim flags the new one, and the student is told only that it is being checked", async () => {
   const { c, p } = await newPage("student");
   await p.goto(base + `/student/claims/new?category=${S.fraudCategoryId}`, { waitUntil: "networkidle" });
@@ -388,7 +435,7 @@ await flow("a submitted claim shows its history, documents and declaration, and 
   p.on("dialog", (d) => d.accept()); // the button asks "Cancel this claim?" first
   await p.getByRole("button", { name: "Cancel this claim" }).click();
   await p.getByLabel(/^Why are you cancelling/).fill("changed my mind");
-  await p.getByRole("button", { name: "Send" }).click();
+  await p.getByRole("button", { name: "Send", exact: true }).click(); // exact: the page also has "Send message" and "Send request"
   await text(p, "The claim was cancelled.").first().waitFor({ timeout: 8000 });
   ok(true, "claim detail: the claim can be cancelled and says so");
   await c.close();

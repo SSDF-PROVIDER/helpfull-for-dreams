@@ -1,6 +1,6 @@
 import { t } from "@/i18n";
 import { Alert, Badge, Card, EmptyState, LinkButton, PageHeader, fmtDate } from "@/components/ui";
-import { AppShell } from "@/components/shell";
+import { AppShell, studentNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
 import { periodPhrase } from "@/components/category-fields";
 import { blocksFor } from "@/lib/claim-checks";
@@ -28,7 +28,7 @@ export default async function StudentHome() {
   const claims = await listMyClaims(db, p.personId, 10);
   const billsDue = await listBillsDue(db, p.personId);
   return (
-    <AppShell home="/student" nav={[{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }]} roleLabel={t("Student")}>
+    <AppShell home="/student" nav={studentNav()} roleLabel={t("Student")}>
       <PageHeader title={t("My account")} />
       <div className="stack">
         {blocks.length === 0

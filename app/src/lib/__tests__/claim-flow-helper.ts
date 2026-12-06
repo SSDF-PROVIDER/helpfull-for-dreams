@@ -17,13 +17,13 @@ import { k } from "./helpers";
 import { makeStaff, makeStudent } from "./students-helper";
 
 /** A new category in force, with the period and Max the test needs (names are unique, so runs never clash). */
-export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; minRupees?: number; typicalRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean } = {}): Promise<string> {
+export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; minRupees?: number; typicalRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean; health?: boolean } = {}): Promise<string> {
   const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
   const max = o.maxRupees ?? 100_000;
   const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
     name: `Flow ${randomUUID().slice(0, 8)}`, group: "Test", description: "", supportPeriod: o.period ?? "per_incident",
     minPaise: rupees(o.minRupees ?? Math.min(100, max)), typicalPaise: rupees(o.typicalRupees ?? Math.min(1000, max)), maxPaise: rupees(max),
-    claimTypes: o.claimTypes ?? ["reimbursement", "advance"], health: false, emergency: o.emergency ?? false,
+    claimTypes: o.claimTypes ?? ["reimbursement", "advance"], health: o.health ?? false, emergency: o.emergency ?? false,
   } }, new Date(), k);
   return (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId;
 }

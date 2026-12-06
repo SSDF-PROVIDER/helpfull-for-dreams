@@ -2,14 +2,17 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, LinkButton, PageHeader, fmtDate } from "@/components/ui";
-import { AppShell } from "@/components/shell";
+import { AppShell, studentNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
+import { ApiForm } from "@/components/client/api-form";
 import { EmergencyProofForm } from "@/components/client/emergency-proof";
+import { MessageList } from "@/components/message-list";
 import { ClaimWizard } from "@/components/client/claim-wizard";
 import { BUILT_ACTIONS, actionsFor } from "@/lib/claim-actions";
 import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
+import { appealState } from "@/lib/appeals";
 import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
 import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
@@ -18,6 +21,7 @@ import { CURRENT_DECLARATION, declarationText } from "@/lib/declaration";
 import { getPool } from "@/lib/db";
 import type { DocumentKind } from "@/lib/domain";
 import { documentsFor } from "@/lib/documents";
+import { MESSAGE_LIMITS, threadFor, ticketsOfStudent } from "@/lib/messaging";
 import { formatRupees } from "@/lib/money";
 import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
@@ -37,7 +41,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const view = await getDraftView(db, id, p.personId).catch((e) => { if (e instanceof ClaimError) return null; throw e; });
   if (!view) notFound(); // someone else's claim looks exactly like one that is not there
   const { claim, details, category, course } = view;
-  const nav = [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }];
+  const nav = studentNav();
 
   if (claim.status === "draft") {
     const ctx = await loadWizardContext(db, p.personId);
@@ -50,8 +54,11 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   }
 
   const emergency = await emergencyInfo(db, claim.id);
+  const [messages, helpOpen] = [await threadFor(db, { claimId: claim.id, viewer: { personId: p.personId, role: "student" } }), (await ticketsOfStudent(db, p.personId)).find((x) => x.claimId === claim.id && x.kind === "help" && x.status !== "closed")];
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
-  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a));
+  const appeal = await appealState(db, claim, new Date());
+  // A rejection can be appealed once, within the appeal time (#51).
+  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (
@@ -81,11 +88,34 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
         ) : null}
         {actions.length > 0 ? (
           <Card title={t("What you can do")}>
+            {actions.includes("appeal") && appeal.canAppeal ? (
+              <div className="stack">
+                <p>{t("You may appeal this rejection once, until {date}. Someone who did not decide it before reviews it, and their decision is final.", { date: lastDayBefore(appeal.until) })}</p>
+                <ActionButton endpoint={`/api/student/claims/${claim.id}/appeal`} label={t("Appeal this decision")} askReason reasonLabel={t("Why should it be approved? Add anything the approver did not have.")} successText={t("Your appeal was sent.")} />
+              </div>
+            ) : null}
             {actions.includes("cancel") ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
             ) : null}
+            {actions.includes("help") ? (
+              helpOpen ? (
+                <p><LinkButton href={`/student/tickets/${helpOpen.id}`} variant="secondary">{t("See your help request")}</LinkButton></p>
+              ) : (
+                <details>
+                  <summary>{t("Ask for help")}</summary>
+                  <ApiForm endpoint={`/api/student/claims/${claim.id}/help`} submitLabel={t("Send request")} success={t("Your request was sent to the fund.")}
+                    fields={[{ name: "body", label: t("What do you need help with?"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
+                </details>
+              )
+            ) : null}
           </Card>
         ) : null}
+        <Card title={t("Messages")}>
+          <p className="muted">{t("Write here if the approver looking at your claim needs to ask you something, or you want to tell them something. They cannot see your phone number or email.")}</p>
+          <MessageList messages={messages} empty={t("No messages yet.")} />
+          <ApiForm endpoint={`/api/student/claims/${claim.id}/messages`} submitLabel={t("Send message")} success={t("Sent.")}
+            fields={[{ name: "body", label: t("Your message"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
+        </Card>
         <DataTable<TimelineItem> caption={t("What happened")} rows={timeline} rowKey={(i) => `${i.at.toISOString()}-${i.to}`} columns={[
           { header: t("When"), cell: (i) => fmtDate(i.at) },
           { header: t("What"), cell: (i) => t(i.label) },
