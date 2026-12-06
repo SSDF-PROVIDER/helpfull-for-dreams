@@ -115,7 +115,7 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 
 ## Reimbursement and advance claims (issue #42)
 - The student picks the **category first**, then the **type** from what that category offers (every category allows reimbursement; an advance only where the category lists it). The server enforces it (`versionForNewClaim`), not only the form.
-- A **reimbursement** comes with its bill (details and photo, needed to submit) and has **no bill clock**: once its payment is confirmed it is SETTLED, with no due date, no clock note and no reminder, and nothing ever blocks the student for its bill (`claim-types.db.test.ts`).
+- A **reimbursement** comes with its bill (details and photo, needed to submit: `claim-form.db.test.ts`) and has **no bill clock**: once its payment is confirmed it is SETTLED, with no due date, no clock note and no reminder, and nothing ever blocks the student for its bill (`claim-types.db.test.ts`).
 - An **advance** is paid first; its payment starts the 14-day bill clock (`bills.ts`, #71), and **one unbilled advance per student** (a rule) blocks a second until the first bill is verified (`claim-checks.ts`, tested at the edges in `claim-limits.db.test.ts`).
 - Where each part lives: the form and the one-advance rule are Phase 2 (#35, #37); the clock, upload and verification of the bill are Phase 5 (#71, #72).
 

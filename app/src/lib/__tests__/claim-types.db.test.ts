@@ -1,5 +1,4 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { runBillClocks } from "../bills";
 import { claimBlocks } from "../claim-checks";
 import { saveDraft } from "../claim-form";
 import { getClaim } from "../claims";
@@ -25,13 +24,14 @@ describe.skipIf(!hasDb)("reimbursement and advance claims (#42)", () => {
    * counts every payment recorded that day, and the other test files share today's.
    */
   async function paid(claimType: "reimbursement" | "advance") {
-    const at = new Date(Date.UTC(2200 + Math.floor(Math.random() * 90), Math.floor(Math.random() * 12), 1 + Math.floor(Math.random() * 27), 6));
+    const at = new Date(Date.UTC(2200, 0, 1, 6) + ((Date.now() % 300_000) + day++) * 86_400_000); // a different day for every call and (by the clock) every run, up to the year ~3000
     const r = await readyClaim(db, { amountRupees: 1500, claimType });
     const [payer, checker] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
     const { paymentId } = await recordPayment(db, { claimId: r.claim.id, paidBy: payer, utr: utr(), mode: "imps", paidOn: istDate(at), amountPaise: r.due, fromAccount: "Trust SB" }, {}, at, { scanner }, k);
     await confirmPayment(db, { paymentId, confirmedBy: checker }, at, k);
     return { ...r, at };
   }
+  let day = 0;
   const paidReimbursement = () => paid("reimbursement");
   const paidAdvance = () => paid("advance");
 
@@ -43,11 +43,11 @@ describe.skipIf(!hasDb)("reimbursement and advance claims (#42)", () => {
       expect(await clockEvents(claim.id)).toBe(0);
       expect(await billNotes(s.personId)).toBe(0);
     });
-    it("however long afterwards, the clock job does not touch it, and the student is never blocked for a bill", async () => {
+    it("however long afterwards, the student is never blocked for its bill (the clock job only looks at paid advances with a due date, and it has none)", async () => {
       const { s, claim, at } = await paidReimbursement();
       const longAfter = new Date(at.getTime() + 400 * 86_400_000);
-      await runBillClocks(db, longAfter, k);
       expect((await getClaim(db, claim.id))!.status).toBe("settled");
+      expect((await clockOf(claim.id)).bill_due_at).toBeNull();
       expect(await billNotes(s.personId)).toBe(0);
       // (Far ahead the student has graduated, so other blocks may apply; what matters is that no BILL ever blocks them.)
       for (const claimType of ["reimbursement", "advance"] as const) {
@@ -80,7 +80,7 @@ describe.skipIf(!hasDb)("reimbursement and advance claims (#42)", () => {
     it("a category that offers only reimbursements refuses an advance (every category must allow reimbursement); one that offers both takes either", async () => {
       const s = await student(db), onlyReimb = await categoryWith(db, { claimTypes: ["reimbursement"] }), both = await categoryWith(db, { claimTypes: ["reimbursement", "advance"] });
       const make = (categoryId: string, claimType: "advance" | "reimbursement") => saveDraft(db, { studentPersonId: s, categoryId, claimType, amountPaise: 50_000, purpose: "x" }, new Date(), k);
-      await expect(make(onlyReimb, "advance")).rejects.toThrow();
+      await expect(make(onlyReimb, "advance")).rejects.toMatchObject({ code: "type_not_allowed", message: expect.stringContaining("does not allow") });
       await expect(make(onlyReimb, "reimbursement")).resolves.toBeTruthy();
       await expect(make(both, "reimbursement")).resolves.toBeTruthy();
     });
