@@ -64,7 +64,7 @@ describe.skipIf(!hasDb)("course claims, paid in two parts (#43)", () => {
     const first = await submittedClaim(db, s, cat, "staged", 3000);
     await expect(submit(s, second.claim.id)).rejects.toMatchObject({ code: "not_eligible", message: expect.stringContaining(first.ref) });
     await walk(db, first.id, s, "cancelled");
-    await expect(submit(s, second.claim.id)).resolves.toMatchObject({ status: "submitted" }); // the first one ended: the next may go
+    await expect(submit(s, second.claim.id)).resolves.toMatchObject({ status: "awaiting_approver" }); // the first one ended: the next may go
   });
   it("only a course claim carries the two-part terms: the database refuses them anywhere else, or one without the other", async () => {
     const s = await student(db), cat = await categoryWith(db, { claimTypes: COURSE_TYPES });

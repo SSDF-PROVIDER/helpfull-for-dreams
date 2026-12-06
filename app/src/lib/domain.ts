@@ -39,3 +39,14 @@ export type FlagKind = (typeof FLAG_KINDS)[number];
 /** Why a student is flagged: all their later claims then need manual approval. */
 export const STUDENT_FLAG_REASONS = ["write_off", "failed_post_check"] as const;
 export type StudentFlagReason = (typeof STUDENT_FLAG_REASONS)[number];
+
+/** Who decides a claim: nobody (automatic), an approver, or a sponsor (courses). */
+export const ROUTES = ["auto", "approver", "sponsor"] as const;
+export type Route = (typeof ROUTES)[number];
+
+/** Why a claim went where it went (plan section 5). The first group stops an automatic approval; the last two say which rule passed. */
+export const ROUTING_REASONS = [
+  "flagged", "course", "emergency", "over_typical", "over_auto_limit", "no_documents", "advance_over_min", "advance_auto_off", "needs_second_approval", "monthly_limit",
+  "auto_reimbursement", "auto_advance",
+] as const;
+export type RoutingReason = (typeof ROUTING_REASONS)[number];

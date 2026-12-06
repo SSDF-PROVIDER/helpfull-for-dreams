@@ -175,7 +175,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const { student, id } = await complete();
       const at = new Date();
       const claim = await submit(student, id, {}, at);
-      expect(claim).toMatchObject({ status: "submitted", submittedAt: at });
+      expect(claim).toMatchObject({ status: "awaiting_approver", submittedAt: at }); // above Typical, so it waits for an approver
       const view = await getDraftView(db, id, student);
       expect(view.details.declarationVersion).toBe(CURRENT_DECLARATION);
       expect(view.details.declarationAt).toEqual(at);
@@ -249,7 +249,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const cat = await categoryWith(db, { period: "per_year", maxRupees: 2000 });
       const d = await draftIn(cat, 1500);
       await reMax(cat, 6000);
-      expect((await submit(d.student, d.id)).status).toBe("submitted");
+      expect((await submit(d.student, d.id)).status).toBe("awaiting_approver");
       const stored = (await getDraftView(db, d.id, d.student)).category;
       expect(stored.id).not.toBe(d.version); // the newer version
       expect(stored.maxPaise).toBe(rupees(6000));
@@ -313,7 +313,7 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       const { student, id } = await start("normal", reimbursement());
       const down = new FakeScanner(); down.down = true;
       expect(await bill(student, id, png(), down)).toMatchObject({ scanStatus: "pending" });
-      expect(await submit(student, id)).toMatchObject({ status: "submitted" });
+      expect(await submit(student, id)).toMatchObject({ status: "awaiting_approver" });
     });
     it("a document of another claim cannot be given a new version through this one", async () => {
       const a = await start("normal", reimbursement()), b = await start("normal", reimbursement());

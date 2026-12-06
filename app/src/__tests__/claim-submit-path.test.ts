@@ -29,5 +29,6 @@ describe("the only way to submit a claim is the checked one", () => {
     expect(submit.indexOf("lockFraudKeys")).toBeGreaterThan(-1);
     expect(submit.indexOf("lockFraudKeys")).toBeLessThan(submit.indexOf('to: "submitted"'));
     expect(submit.indexOf('to: "submitted"')).toBeLessThan(submit.indexOf("checkAndFlag"));
+    expect(submit.indexOf("checkAndFlag")).toBeLessThan(submit.indexOf("routeClaim")); // routing only after the fraud checks
   });
 });
