@@ -36,6 +36,7 @@ const PAGES = [
   ["owner-home", "/staff", "ownerB"], ["owner-team", "/staff/owner/team", "ownerB"], ["owner-settings", "/staff/owner/settings", "ownerB"], ["owner-approvals", "/staff/approvals", "ownerB"], ["owner-audit", "/staff/audit", "ownerB"],
   ["admin-home", "/staff", "admin"], ["admin-students", `/staff/admin/students?studentId=${S.editStudentId}`, "admin"], ["admin-graduation", "/staff/admin/graduation", "admin"], ["admin-rolllist", "/staff/admin/rolllist", "admin"],
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
+  ["approver-agreement", "/staff/approver/agreement", "approver"],
   ["sponsor-tickets", "/staff/sponsor/tickets", "sponsor"],
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
   ["student-tickets", "/student/tickets", "student"],
@@ -256,6 +257,29 @@ await flow("an emergency claim is sent without its bill, and the proof follows f
   await text(p, "We have your proof.").first().waitFor({ timeout: 8000 });
   ok(true, "emergency: after sending, the page says the proof was received");
   await scan(p, "claim detail: an emergency claim with its proof");
+  await c.close();
+});
+
+await flow("an approver must accept the confidentiality agreement before anything else", async () => {
+  const { c, p } = await newPage("approver");
+  await p.goto(base + "/staff", { waitUntil: "networkidle" });
+  ok(p.url().endsWith("/staff/approver/agreement"), "approver: the first page is the agreement, not the home page");
+  ok(await text(p, "What you agree to").first().isVisible(), "approver: the agreement words are shown");
+  await p.goto(base + "/staff/audit", { waitUntil: "networkidle" });
+  ok(p.url().endsWith("/staff/approver/agreement"), "approver: other staff pages send them back to the agreement");
+  await scan(p, "approver agreement");
+  await p.getByRole("button", { name: "I accept" }).click();
+  await text(p, "Please read the agreement and tick that you accept it.").first().waitFor({ timeout: 4000 });
+  ok(true, "approver: accepting without ticking the box says what to do");
+  await p.getByLabel(/I have read this agreement and I accept it/).check();
+  await p.getByRole("button", { name: "I accept" }).click();
+  await p.waitForURL(base + "/staff", { timeout: 8000 });
+  ok(true, "approver: after accepting they go on to their home page");
+  await p.goto(base + "/staff/approver/agreement", { waitUntil: "networkidle" });
+  ok(await text(p, "You accepted this agreement on").first().isVisible(), "approver: the agreement page now shows when they accepted");
+  ok((await p.getByRole("button", { name: "I accept" }).count()) === 0, "approver: there is nothing left to accept");
+  await p.goto(base + "/staff/audit", { waitUntil: "networkidle" });
+  ok(p.url().endsWith("/staff/audit"), "approver: other staff pages now open");
   await c.close();
 });
 

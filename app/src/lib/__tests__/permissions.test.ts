@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, MATRIX, ROLES, authorize } from "../permissions";
+import { ACTIONS, MATRIX, ROLES, authorize, reliesOnApproverRole } from "../permissions";
 import type { Role } from "../permissions";
 
 describe("permission matrix (plan section 1)", () => {
@@ -52,6 +52,31 @@ describe("permission matrix (plan section 1)", () => {
     expect(authorize(["admin", "sponsor", "owner", "approver"], "student.edit_name")).toMatchObject({ allowed: true, twoPerson: true });
     expect(authorize(["admin"], "account.recovery_review").allowed).toBe(true);
     expect(authorize(["sponsor", "owner", "approver", "student"], "account.recovery_review").allowed).toBe(false);
+  });
+
+  describe("what waits for the confidentiality agreement (#47): where the approver role changes what a person may do", () => {
+    it("for an approver on their own, exactly what the approver role allows", () => {
+      expect(ACTIONS.filter((a) => "approver" in MATRIX[a].grants).length).toBeGreaterThan(0);
+      for (const a of ACTIONS) expect(reliesOnApproverRole(["approver"], a), a).toBe(authorize(["approver"], a).allowed);
+    });
+    it("a person's other role that already gives the same access does not wait; one that gives less, or needs a second person, does", () => {
+      const cases: [Role[], Parameters<typeof reliesOnApproverRole>[1], boolean][] = [
+        [["approver", "sponsor"], "claim.decide", true], // a sponsor needs a second person; the approver role lets them decide alone
+        [["approver", "sponsor"], "bill.verify", false], // both may, in the same way
+        [["approver", "sponsor"], "student.view_identity", false],
+        [["approver", "sponsor"], "audit.view", false], // the sponsor's view is wider than the approver's
+        [["approver", "sponsor"], "student.view_bank_last4", true], // only approvers hold it
+        [["approver", "sponsor"], "money.record_pay_confirm", false], // not an approver action at all
+        [["approver", "admin"], "student.view_identity", false],
+        [["approver", "admin"], "student.view_bank_last4", true],
+        [["approver", "student"], "student.view_identity", true], // a student sees only their own; the approver role widens it (the system never combines them, but the rule must still be right)
+        [["approver", "student"], "claim.submit_and_follow", false],
+      ];
+      for (const [roles, action, expected] of cases) expect(reliesOnApproverRole(roles, action), `${roles.join("+")} ${action}`).toBe(expected);
+    });
+    it("nobody without the approver role waits for it, whatever else they hold", () => {
+      for (const roles of [["student"], ["sponsor"], ["admin"], ["owner"], ["owner", "sponsor"], []] as Role[][]) for (const a of ACTIONS) expect(reliesOnApproverRole(roles, a), `${roles.join("+")} ${a}`).toBe(false);
+    });
   });
 
   it("no roles means no access", () => {

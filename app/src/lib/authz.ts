@@ -1,7 +1,8 @@
 import { AUTH } from "./auth-config";
+import { hasAcceptedConfidentiality } from "./confidentiality";
 import { getPool } from "./db";
 import { readCookie, sameOrigin } from "./http";
-import { authorize } from "./permissions";
+import { authorize, reliesOnApproverRole } from "./permissions";
 import type { Action, Decision, Role } from "./permissions";
 import { resolveSession, stepUpValid } from "./sessions";
 
@@ -32,6 +33,14 @@ export function setPrincipalResolver(r: Resolver): void {
   resolver = r;
 }
 
+/** Whether an approver has accepted the confidentiality agreement in force. Replaceable in tests, like the principal resolver. */
+type AgreementCheck = (personId: string) => Promise<boolean>;
+const databaseCheck: AgreementCheck = (personId) => hasAcceptedConfidentiality(getPool(), personId);
+let agreementCheck: AgreementCheck = databaseCheck;
+export function setAgreementCheck(c: AgreementCheck | null): void {
+  agreementCheck = c ?? databaseCheck;
+}
+
 export interface AuthorizedContext {
   principal: Principal;
   decision: Extract<Decision, { allowed: true }>;
@@ -53,6 +62,10 @@ export function withPermission<Ctx = unknown>(
     if (!principal) return Response.json({ error: "unauthenticated" }, { status: 401 });
     const decision = authorize(principal.roles, action);
     if (!decision.allowed) return FORBIDDEN();
+    // An approver opens nothing until they have accepted the confidentiality agreement (issue #47).
+    if (reliesOnApproverRole(principal.roles, action) && !(await agreementCheck(principal.personId))) {
+      return Response.json({ error: "agreement_required", message: "Please accept the confidentiality agreement first" }, { status: 403 });
+    }
     // Approving, recording money and changing records need a fresh authenticator check (10 minutes).
     if (opts.stepUp && !stepUpValid(principal.stepUpAt ?? null)) {
       return Response.json({ error: "step_up_required" }, { status: 403 });
