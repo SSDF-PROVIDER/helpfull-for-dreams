@@ -1,0 +1,28 @@
+import { t } from "@/i18n";
+import { Badge, DataTable, PageHeader, fmtDate } from "@/components/ui";
+import { AppShell, roleLabel, staffNav } from "@/components/shell";
+import { STATUS_LABELS } from "@/lib/claim-status";
+import { getPool } from "@/lib/db";
+import { formatRupees } from "@/lib/money";
+import { requireStaff } from "@/lib/page-auth";
+import { sponsorQueue } from "@/lib/review";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Claims to decide" };
+
+export default async function SponsorClaims() {
+  const p = await requireStaff({ roles: ["sponsor"] });
+  const rows = await sponsorQueue(getPool(), p.personId);
+  return (
+    <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
+      <PageHeader title={t("Claims to decide")} subtitle={t("Claims no approver could take, and second approvals no approver holds. Your approval of a claim always needs a second person.")} />
+      <DataTable caption={t("Waiting for a sponsor")} rowKey={(r) => r.id} rows={rows} empty={t("Nothing is waiting for a sponsor.")} columns={[
+        { header: t("Claim"), cell: (r) => <a href={`/staff/approver/claims/${r.id}`}>{r.ref}</a> },
+        { header: t("Category"), cell: (r) => <>{r.categoryName} {r.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null}</> },
+        { header: t("Amount"), cell: (r) => (r.amountPaise === null ? "-" : formatRupees(r.amountPaise)) },
+        { header: t("Status"), cell: (r) => t(STATUS_LABELS[r.status]) },
+        { header: t("Submitted"), cell: (r) => fmtDate(r.submittedAt) },
+      ]} />
+    </AppShell>
+  );
+}
