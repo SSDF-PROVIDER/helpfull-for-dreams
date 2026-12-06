@@ -252,6 +252,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Sponsor fall-back:** a claim no approver could take (routing reason `no_approver`) is decided by a sponsor (`/staff/sponsor/claims`, `GET /api/sponsor/claims`). A sponsor may reject or ask for information alone; a sponsor's approval always waits for a second person (another sponsor, or an approver it is then assigned to). Course claims are not here (#54).
 - The review and decision routes (`/api/approver/claims/{id}`, `.../decision`) serve sponsors too; the server decides in which role from the claim.
 
+## Appeals (Phase 3, issue #51)
+- `src/lib/appeals.ts`; `POST /api/student/claims/{id}/appeal`; an "Appeal this decision" button on the student's claim page while an appeal is allowed.
+- A student may appeal a rejection **once**, within `appeal_window_days` [7] of it (the claim's rule version), saying why.
+- The appeal goes round-robin (#48) to an approver who made **no earlier decision** on the claim; it never goes to the one who rejected it (the decision also refuses them, `same_person`, however it reached them). No such approver free: the sponsors are told once, and a sponsor who made no earlier decision decides it (#50: a sponsor's approval still needs a second person).
+- The decision on the appeal is final: a claim rejected again cannot be appealed again. Course claims are the sponsors' (#54).
 ## Watermarked document viewer and masking (Phase 3, issue #52)
 - `src/lib/watermark.ts` (uses `pdf-lib`), `src/lib/viewer.ts`; `GET /api/approver/claims/{id}/documents/{versionId}`; page `/staff/approver/claims/{id}/documents/{versionId}`, linked from each document on the review page.
 - A claim's document opens only for whoever may review the claim (`accessOf`: the approver it is assigned to, health-cleared for a health claim; a sponsor deciding it). Only after the virus scan passed; every opening is in the audit log.

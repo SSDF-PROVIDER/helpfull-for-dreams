@@ -38,5 +38,5 @@ describe("actions by status (plan 13.1): each appears only in its own status", (
     for (const s of CLAIM_STATUSES) for (const a of of(s)) expect(CLAIM_ACTIONS).toContain(a);
     for (const s of ["settled", "cancelled", "expired", "returned", "written_off", "adjusted"] as const) expect(of(s, "advance", "monthly").filter((a) => a !== "help" && a !== "repeat_monthly"), s).toEqual([]);
   });
-  it("only the actions that work today are offered as buttons: cancel", () => expect([...BUILT_ACTIONS]).toEqual(["cancel"]));
+  it("only the actions that work today are offered as buttons: cancel and appeal", () => expect([...BUILT_ACTIONS]).toEqual(["cancel", "appeal"]));
 });

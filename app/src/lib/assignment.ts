@@ -29,7 +29,7 @@ import { withTransaction } from "./tx";
  */
 
 /** Statuses an approver works on, and so are assigned. */
-export const ASSIGNABLE: readonly ClaimStatus[] = ["awaiting_approver", "flagged", "bill_submitted", "awaiting_second_approval"];
+export const ASSIGNABLE: readonly ClaimStatus[] = ["awaiting_approver", "flagged", "bill_submitted", "awaiting_second_approval", "appealed"];
 
 /** Who gave a claim's first approval (the person who sent it to AWAITING 2ND APPROVAL last): never its second approver (#50). */
 export async function firstApprover(db: Db, claimId: string): Promise<string | null> {
@@ -105,32 +105,34 @@ export async function assignClaim(db: Db, claimId: string, now: Date, keys: Keys
   const c = await getClaim(db, claimId, { lock: true });
   if (!c || !ASSIGNABLE.includes(c.status)) return { to: "none" };
   if ((await db.query("SELECT 1 FROM claims WHERE id = $1 AND assigned_approver_id IS NOT NULL", [c.id])).rows.length > 0) return { to: "none" };
-  const isBill = c.status === "bill_submitted", isSecond = c.status === "awaiting_second_approval";
+  const isBill = c.status === "bill_submitted", isSecond = c.status === "awaiting_second_approval", isAppeal = c.status === "appealed";
   const category = (await getCategoryVersion(db, c.categoryVersionId))!;
-  if (isSecond && (category.claimTypes.includes("staged") || c.claimType === "staged")) return { to: "none" }; // a course's second approval is a second sponsor's (#54)
-  if (!isBill && !isSecond && (await latestRoute(db, c.id)) !== "approver") return { to: "none" };
+  // A course's second approval and appeal are the sponsors' (#54).
+  if ((isSecond || isAppeal) && (category.claimTypes.includes("staged") || c.claimType === "staged")) return { to: "none" };
+  if (!isBill && !isSecond && !isAppeal && (await latestRoute(db, c.id)) !== "approver") return { to: "none" };
   const amountPaise = c.amountApprovedPaise ?? c.amountRequestedPaise ?? 0;
   const exclude = new Set(o.exclude ?? []);
   const first = isSecond ? await firstApprover(db, c.id) : null;
   if (first) exclude.add(first); // the same person never gives both approvals
+  if (isAppeal) for (const p of await (await import("./appeals")).priorDeciders(db, c.id)) exclude.add(p); // an appeal never goes back to who decided (#51)
   const eligible = (await eligibleApprovers(db, { amountPaise, studentPersonId: c.studentPersonId, health: category.health }, now)).filter((p) => !exclude.has(p));
 
   if (eligible.length === 0) {
     if (o.noFallback) return { to: "none" };
     // A bill or a second approval is tried again on every pass (an approver may become free); the sponsors, who may
     // also give it, are told once each time it starts waiting.
-    if ((isBill || isSecond) && (await db.query(
+    if ((isBill || isSecond || isAppeal) && (await db.query(
       `SELECT 1 FROM claim_events e WHERE e.claim_id = $1 AND e.kind = 'assignment' AND e.reason LIKE 'no approver%'
           AND e.occurred_at >= (SELECT max(x.occurred_at) FROM claim_events x WHERE x.claim_id = $1 AND x.kind = 'status')`, [c.id],
     )).rows.length > 0) return { to: "sponsor" };
-    if (!isBill && !isSecond) {
+    if (!isBill && !isSecond && !isAppeal) {
       await db.query(
         "INSERT INTO claim_routing (claim_id, route, reasons, second_approval, rule_version, autos_before, decided_at) SELECT claim_id, 'sponsor', ARRAY['no_approver'], second_approval, rule_version, autos_before, $2 FROM claim_routing WHERE claim_id = $1 ORDER BY id DESC LIMIT 1",
         [c.id, now],
       );
     }
     await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [c.id, "no approver available: sent to the sponsors", now]);
-    await notifyRole(db, "sponsor", { template: isBill ? "bill.no_approver" : isSecond ? "claim.second_no_approver" : "claim.no_approver", vars: { claim: c.ref }, dedupeKey: `assign.no_approver:${c.id}:${now.getTime()}` }, now);
+    await notifyRole(db, "sponsor", { template: isBill ? "bill.no_approver" : isSecond ? "claim.second_no_approver" : isAppeal ? "claim.appeal_no_approver" : "claim.no_approver", vars: { claim: c.ref }, dedupeKey: `assign.no_approver:${c.id}:${now.getTime()}` }, now);
     return { to: "sponsor" };
   }
 
@@ -146,8 +148,8 @@ export async function assignClaim(db: Db, claimId: string, now: Date, keys: Keys
   await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [c.id, `assigned to ${name}`, now]);
   await appendAudit(db, { actorPersonId: null, actorRole: "system", action: "claim.assigned", entityType: "claim", entityId: c.id, subjectPersonId: next, reason: `due ${dueAt.toISOString()}` }, keys);
 
-  await notify(db, { personId: next, template: isBill ? "bill.to_verify" : isSecond ? "claim.second_approval" : "claim.assigned", vars: { claim: c.ref, due: dueWords(dueAt) }, dedupeKey: `assigned:${c.id}:${now.getTime()}` }, now);
-  if (category.emergency && !isBill && !isSecond) {
+  await notify(db, { personId: next, template: isBill ? "bill.to_verify" : isSecond ? "claim.second_approval" : isAppeal ? "claim.appeal_assigned" : "claim.assigned", vars: { claim: c.ref, due: dueWords(dueAt) }, dedupeKey: `assigned:${c.id}:${now.getTime()}` }, now);
+  if (category.emergency && !isBill && !isSecond && !isAppeal) {
     // Emergency: every approver who could take it is also told (SMS), once, so whoever is free can help.
     for (const p of eligible) await notify(db, { personId: p, template: "emergency.claim_to_approvers", vars: { claim: c.ref }, dedupeKey: `emergency.claim_to_approvers:${c.id}` }, now);
   }
@@ -211,7 +213,7 @@ export async function runAssignment(pool: Pool, now = new Date(), keys: Keys = g
   const waiting = await pool.query<{ id: string }>(
     `SELECT c.id FROM claims c
       WHERE c.assigned_approver_id IS NULL AND c.status = ANY($1) AND ($2::uuid[] IS NULL OR c.id = ANY($2))
-        AND (c.status IN ('bill_submitted', 'awaiting_second_approval') OR (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'approver')
+        AND (c.status IN ('bill_submitted', 'awaiting_second_approval', 'appealed') OR (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'approver')
       ORDER BY c.submitted_at, c.ref LIMIT 1000`, [ASSIGNABLE, only],
   );
   for (const { id } of waiting.rows) {
