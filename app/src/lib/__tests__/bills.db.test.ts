@@ -4,6 +4,7 @@ import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
 import { academicYearStart, sendLifecycleNotices } from "../lifecycle";
 import { confirmPayment, recordPayment } from "../payments";
+import { ruleSetVersion } from "../settings";
 import { addIstDays, istDate } from "../time";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
@@ -29,16 +30,19 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
   const notes = async (student: string, template: string) =>
     (await db.query<{ id: string; dedupe_key: string }>("SELECT id, dedupe_key FROM notifications WHERE person_id = $1 AND template = $2 ORDER BY created_at", [student, template])).rows;
   const status = async (id: string) => (await getClaim(db, id))!.status;
+  /** The claim's own bill window (other test files change the rules; a claim keeps the version it was submitted under). */
+  const graceOf = async (id: string) => (await ruleSetVersion(db, (await getClaim(db, id))!.ruleVersion))!.values.bill_grace_days;
   const blockCodes = async (student: string, at: Date, o: { claimType?: "advance" | "reimbursement"; emergency?: boolean } = {}) =>
     (await claimBlocks(db, student, o, at)).map((b) => b.code);
 
   it("day 13 and day 14 are allowed; from the first moment of day 15 new claims are blocked (not Emergency), then BILL OVERDUE", async () => {
     const { s, claim, t0 } = await paidAdvance();
     const { bill_due_at } = await clock(claim.id);
-    expect(bill_due_at).toEqual(addIstDays(t0, 15)); // the end of day 14, India time
+    const grace = await graceOf(claim.id);
+    expect(bill_due_at).toEqual(addIstDays(t0, grace + 1)); // the end of the last day (day 14 by default), India time
     expect(await notes(s.personId, "bill.upload_within")).toHaveLength(1);
 
-    const day13 = new Date(addIstDays(t0, 13).getTime() + 10 * HOUR);
+    const day13 = new Date(addIstDays(t0, grace - 1).getTime() + 10 * HOUR);
     const lastMinute = new Date(bill_due_at.getTime() - 60_000); // 11:59 PM on day 14
     expect(await blockCodes(s.personId, day13)).toEqual([]);
     expect(await blockCodes(s.personId, lastMinute)).toEqual([]);
@@ -47,9 +51,9 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
     expect(await blockCodes(s.personId, bill_due_at, { emergency: true })).toEqual([]);
     expect(await status(claim.id)).toBe("paid");
 
-    // Reminders: day 7, then day 12 (that one also by SMS), each once.
-    const t = billReminderTimes(bill_due_at, 14);
-    expect([t.first, t.second]).toEqual([addIstDays(t0, 7), addIstDays(t0, 12)]);
+    // Reminders: halfway, then 2 days before the end (day 7 and day 12 of 14; the second also by SMS), each once.
+    const t = billReminderTimes(bill_due_at, grace);
+    expect(billReminderTimes(addIstDays(t0, 15), 14)).toEqual({ first: addIstDays(t0, 7), second: addIstDays(t0, 12) });
     await runBillClocks(db, new Date(t.first.getTime() - 60_000), k);
     expect(await notes(s.personId, "bill.reminder")).toHaveLength(0);
     await runBillClocks(db, t.first, k);
@@ -73,12 +77,12 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
   it("a reminder that failed to send stops the clock; once one gets through, the deadline moves on by the time lost", async () => {
     const { s, claim, t0 } = await paidAdvance();
     const due0 = (await clock(claim.id)).bill_due_at;
-    const day7 = addIstDays(t0, 7);
+    const day7 = billReminderTimes(due0, await graceOf(claim.id)).first;
     await runBillClocks(db, day7, k);
     const [first] = await notes(s.personId, "bill.reminder");
     // Email is down: the dispatcher gives up on the day-7 reminder.
     await db.query("UPDATE notification_deliveries SET status = 'failed', error = 'smtp down' WHERE notification_id = $1", [first!.id]);
-    const day8 = addIstDays(t0, 8);
+    const day8 = addIstDays(day7, 1);
     await runBillClocks(db, day8, k);
     expect((await clock(claim.id)).bill_clock_paused_at).toEqual(day8);
     const resend = await notes(s.personId, "bill.reminder");
@@ -90,8 +94,8 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
     expect(await notes(s.personId, "bill.reminder")).toHaveLength(2); // one resend at a time
 
     // The resend got through on day 17: the clock runs again with the 9 days it stood still added.
-    await db.query("UPDATE notification_deliveries SET status = 'sent', sent_at = $2 WHERE notification_id = $1", [resend[1]!.id, addIstDays(t0, 17)]);
-    const day17 = addIstDays(t0, 17);
+    await db.query("UPDATE notification_deliveries SET status = 'sent', sent_at = $2 WHERE notification_id = $1", [resend[1]!.id, addIstDays(due0, 2)]);
+    const day17 = addIstDays(due0, 2); // after the old deadline
     await runBillClocks(db, day17, k);
     const after = await clock(claim.id);
     expect(after.bill_clock_paused_at).toBeNull();
