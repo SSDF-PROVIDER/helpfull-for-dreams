@@ -13,6 +13,7 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 | 5 | Which categories exist and their Min / Typical / Max | From the cost survey (cost-survey.md) | Sponsors | Open |
 | 6 | Which bank, and its statement CSV and bulk-upload formats | Pick on corporate net banking with maker-checker and CSV export (college-and-bank-checklists.md) | Founders | Open |
 | 7 | Bank statement upload frequency | Weekly (daily if payments exceed about 5 a day) | Sponsors | **Agreed** (weekly) |
+| 8a | **The college will not provide a roll list or an agreement.** Students get on a list by the team's own list or by the fallback sign-up (see README, "Without a college roll list") | Founders | Open: pick the way |
 | 8 | Sign-up identity check | **Agreed:** roll list + a second secret (date of birth or admission number) + fallback upload (ID card, marksheet, fee receipt or bonafide) reviewed by admin for exceptions. Ask the college which secret it can supply, and for mobile numbers. | College | Partly agreed |
 | 8b | Under-18 students | **Agreed:** rare; handled on paper by a sponsor outside the app. Lawyer to confirm. | Lawyer | Agreed |
 
