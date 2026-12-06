@@ -55,8 +55,8 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           <p className="muted">{t("Typical")} {formatRupees(v.typicalPaise)} - {t("Max")} {formatRupees(v.categoryMaxPaise)} - {t("allowance left")} {formatRupees(v.allowanceLeftPaise)}</p>
         </Card>
         <Card title={t("Documents")}>
-          {v.documents.length === 0 ? <p className="muted">{t("None attached.")}</p> : <ul>{v.documents.map((d) => <li key={d.versionId}>{t(d.kind)} (v{d.version}) {d.scanStatus === "clean" ? null : <Badge tone="warn">{t(d.scanStatus)}</Badge>}</li>)}</ul>}
-          <p className="muted">{t("The document viewer comes with the watermarked viewer.")}</p>
+          {v.documents.length === 0 ? <p className="muted">{t("None attached.")}</p> : <ul>{v.documents.map((d) => <li key={d.versionId}>{d.scanStatus === "clean" ? <a href={`/staff/approver/claims/${c.id}/documents/${d.versionId}`}>{t(d.kind)} (v{d.version})</a> : <>{t(d.kind)} (v{d.version}) <Badge tone="warn">{t(d.scanStatus)}</Badge></>}</li>)}</ul>}
+          <p className="muted">{t("Opened in the watermarked viewer: your name and the time are on every page, and each opening is recorded.")}</p>
         </Card>
       </div>
       <div className="stack" style={{ marginTop: "1rem" }}>
