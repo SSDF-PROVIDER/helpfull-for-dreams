@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { blocksFor } from "../claim-checks";
 import type { BlockFacts } from "../claim-checks";
 
-const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, unbilledAdvances: [], unfinishedCourses: [], maxUnbilledAdvances: 1, maxUnfinishedCourses: 1 };
+const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, overdueProof: null, unbilledAdvances: [], unfinishedCourses: [], maxUnbilledAdvances: 1, maxUnfinishedCourses: 1 };
 const facts = (over: Partial<BlockFacts>): BlockFacts => ({ ...clear, ...over });
 const codes = (f: BlockFacts, o: Parameters<typeof blocksFor>[1] = {}) => blocksFor(f, o).map((b) => b.code);
 const ref = (n: number) => ({ id: `id-${n}`, ref: `SSDF-2026-00000${n}` });

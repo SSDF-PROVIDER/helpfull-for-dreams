@@ -201,7 +201,7 @@ async function once(db: Db, key: string, now: Date): Promise<boolean> {
   return (await db.query("INSERT INTO lifecycle_markers (key, done_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key", [key, now])).rows.length > 0;
 }
 
-export interface NoticeReport { graduationWarnings: number; adminNotified: number; allowanceResets: number }
+export interface NoticeReport { graduationWarnings: number; adminNotified: number; allowanceResets: number; openBillReminders: number }
 
 /**
  * Yearly notices, each sent once: the graduation review reminder (admins) and the graduation notice (final-year
@@ -211,7 +211,7 @@ export async function sendLifecycleNotices(pool: Pool, now = new Date()): Promis
   const r = await rulesOf(pool);
   const E = academicYearEnd(now, r.academic_year_start_month);
   const rollover = academicYearStart(E + 1, r.academic_year_start_month);
-  const report: NoticeReport = { graduationWarnings: 0, adminNotified: 0, allowanceResets: 0 };
+  const report: NoticeReport = { graduationWarnings: 0, adminNotified: 0, allowanceResets: 0, openBillReminders: 0 };
 
   if (now >= new Date(rollover.getTime() - r.graduation_review_days_before * DAY_MS)) {
     await withTransaction(pool, async (db) => {
@@ -219,6 +219,13 @@ export async function sendLifecycleNotices(pool: Pool, now = new Date()): Promis
       const list = await graduationReviewList(db, now);
       for (const i of list.items) {
         if (await notify(db, { personId: i.personId, template: "student.graduation_warning", vars: { date: istDate(rollover), years: r.graduate_claim_window_years }, dedupeKey: `grad-warning-${E}` }, now)) report.graduationWarnings++;
+        // Open bills and course proofs: the student and whoever approved each claim are reminded (#71).
+        const open = await (await import("./bills")).openBillsOf(db, i.personId); // loaded here: bills.ts depends on claims.ts, which depends on this file
+        if (open.length === 0) continue;
+        await notify(db, { personId: i.personId, template: "bills.open_before_graduation", vars: { date: istDate(rollover), count: open.length, claims: open.map((o) => o.ref).join(", ") }, dedupeKey: `grad-bills-${E}` }, now);
+        for (const o of open) for (const a of o.approvers) {
+          if (await notify(db, { personId: a, template: "bills.student_graduating", vars: { claim: o.ref, date: istDate(rollover) }, dedupeKey: `grad-bills-${E}:${o.id}` }, now)) report.openBillReminders++;
+        }
       }
       report.adminNotified = await notifyRole(db, "admin", { template: "admin.graduation_review", vars: { count: list.items.length, date: istDate(rollover) }, dedupeKey: `grad-review-${E}` }, now);
     });

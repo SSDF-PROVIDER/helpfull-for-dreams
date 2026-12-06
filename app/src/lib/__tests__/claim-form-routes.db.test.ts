@@ -3,7 +3,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { POST as saveRoute } from "@/app/api/student/claims/route";
 import { POST as submitRoute } from "@/app/api/student/claims/[id]/submit/route";
 import { POST as documentRoute } from "@/app/api/student/claims/[id]/documents/route";
-import { POST as proofRoute } from "@/app/api/student/claims/[id]/proof/route";
+import { POST as proofRoute } from "@/app/api/student/claims/[id]/emergency-proof/route";
 import { setPrincipalResolver } from "../authz";
 import { getDraftView } from "../claim-form";
 import { CURRENT_DECLARATION } from "../declaration";
@@ -173,7 +173,7 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
     const sendProof = (id: string, parts: Record<string, string | Blob>, extra: Record<string, string> = {}) => {
       const body = new FormData();
       for (const [k, v] of Object.entries(parts)) body.append(k, v);
-      return (proofRoute as never as (r: Request, c: unknown) => Promise<Response>)(new Request(`${own}/api/student/claims/${id}/proof`, { method: "POST", headers: { ...headers, ...extra }, body }), { params: Promise.resolve({ id }) });
+      return (proofRoute as never as (r: Request, c: unknown) => Promise<Response>)(new Request(`${own}/api/student/claims/${id}/emergency-proof`, { method: "POST", headers: { ...headers, ...extra }, body }), { params: Promise.resolve({ id }) });
     };
     /** An emergency claim made through the real routes: the kind and the amount, no bill details, no document. */
     async function emergencyClaim(over: Record<string, unknown> = {}) {

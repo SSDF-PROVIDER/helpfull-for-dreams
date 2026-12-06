@@ -17,7 +17,7 @@ export function EmergencyProofForm({ claimId, more = false }: { claimId: string;
     const data = new FormData(form);
     if (!(data.get("file") instanceof File) || (data.get("file") as File).size === 0) return setState({ kind: "error", text: t("Choose a photo or PDF first.") });
     setState({ kind: "busy" });
-    const res = await fetch(`/api/student/claims/${claimId}/proof`, { method: "POST", body: data });
+    const res = await fetch(`/api/student/claims/${claimId}/emergency-proof`, { method: "POST", body: data });
     const body = (await res.json().catch(() => ({}))) as { checking?: boolean; error?: string; message?: string };
     if (!res.ok) return setState({ kind: "error", text: errorText(body.error, body.message) });
     form.reset();

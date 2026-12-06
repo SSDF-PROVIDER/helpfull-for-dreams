@@ -9,9 +9,10 @@ import { ADVISORY_LOCKS } from "./locks";
  * the student must be allowed to claim, no advance bill may be overdue, an unbilled advance blocks another advance, and
  * an unfinished course blocks another course. An EMERGENCY is never blocked by bills. (A bill mismatch and unverified bank
  * details are blocks too, but the bill verification and the bank-details screens they depend on are not built yet.)
+ * The bill block is checked against the deadline itself, so it holds from the first second of day 15 (#71).
  */
 export interface ClaimBlock {
-  code: "not_eligible" | "bill_overdue" | "unbilled_advance" | "unfinished_course";
+  code: "not_eligible" | "bill_overdue" | "proof_overdue" | "unbilled_advance" | "unfinished_course";
   message: string;
   /** What the student can do about it, shown as a button. */
   action?: { label: string; href: string };
@@ -26,6 +27,8 @@ interface Ref { id: string; ref: string }
 export interface BlockFacts {
   eligible: { ok: boolean; reason?: string };
   overdueBill: Ref | null;
+  /** A course whose completion proof is overdue (#74). */
+  overdueProof: Ref | null;
   unbilledAdvances: Ref[];
   /** Courses not finished yet, oldest first. */
   unfinishedCourses: Ref[];
@@ -38,14 +41,22 @@ export async function blockFacts(db: Db, studentPersonId: string, now = new Date
   const state = await studentClaimState(db, studentPersonId, now);
   const rules = (await currentRuleSet(db)).values;
   const refs = async (sql: string, params: unknown[]) => (await db.query<Ref>(sql, [studentPersonId, ...params])).rows;
-  const [overdue, advances, course] = await Promise.all([
-    refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND status = 'bill_overdue' ORDER BY submitted_at LIMIT 1", []),
+  const [overdue, proof, advances, course] = await Promise.all([
+    // Overdue now, even if the bill-clock job has not moved the claim yet (#71); a paused clock is not overdue.
+    refs(`SELECT id, ref FROM claims WHERE student_person_id = $1
+            AND ((status = 'bill_overdue' AND (bill_due_at IS NULL OR bill_due_at <= $2)) -- an extension (#72) lifts it until its date
+              OR (status = 'paid' AND claim_type = 'advance' AND bill_due_at <= $2 AND bill_clock_paused_at IS NULL))
+          ORDER BY submitted_at LIMIT 1`, [now]),
+    // Overdue now, even if the proof-clock job has not moved the claim yet (#74).
+    refs(`SELECT id, ref FROM claims WHERE student_person_id = $1
+            AND (status = 'proof_overdue' OR (status = 'awaiting_completion_proof' AND proof_due_at <= $2))
+          ORDER BY submitted_at LIMIT 1`, [now]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'advance' AND status <> ALL($2) ORDER BY created_at", [ADVANCE_BILL_DONE]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'staged' AND status <> ALL($2) ORDER BY created_at", [COURSE_ENDED]),
   ]);
   return {
     eligible: { ok: state.eligible, reason: state.eligible ? undefined : state.reason },
-    overdueBill: overdue[0] ?? null, unbilledAdvances: advances, unfinishedCourses: course,
+    overdueBill: overdue[0] ?? null, overdueProof: proof[0] ?? null, unbilledAdvances: advances, unfinishedCourses: course,
     maxUnbilledAdvances: rules.unbilled_advances_per_student, maxUnfinishedCourses: rules.course_unfinished_per_student,
   };
 }
@@ -56,6 +67,7 @@ export function blocksFor(f: BlockFacts, o: { claimType?: ClaimType; emergency?:
   if (!f.eligible.ok) out.push({ code: "not_eligible", message: f.eligible.reason ?? "You cannot make a claim now." });
   if (o.emergency) return out; // never blocked by bills
   if (f.overdueBill) out.push({ code: "bill_overdue", message: `Upload the bill for ${f.overdueBill.ref} to make new requests.`, action: { label: "Upload the bill", href: `/student/claims/${f.overdueBill.id}` } });
+  if (f.overdueProof) out.push({ code: "proof_overdue", message: `The completion proof for ${f.overdueProof.ref} is overdue, so new requests are blocked. Please contact the fund.`, action: { label: "Open that claim", href: `/student/claims/${f.overdueProof.id}` } });
   if (o.claimType === "advance" && f.unbilledAdvances.length >= f.maxUnbilledAdvances) {
     const first = f.unbilledAdvances[0]!;
     out.push({ code: "unbilled_advance", message: `You already have an advance (${first.ref}) whose bill is not verified yet. A new advance can start after that.`, action: { label: "Open that claim", href: `/student/claims/${first.id}` } });
