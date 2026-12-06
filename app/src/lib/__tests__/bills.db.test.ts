@@ -69,7 +69,7 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
   });
 
   it("a reminder that failed to send stops the clock; once one gets through, the deadline moves on by the time lost", async () => {
-    const { s, claim, t0 } = await paidAdvance();
+    const { s, claim } = await paidAdvance();
     const due0 = (await clock(claim.id)).bill_due_at;
     const day7 = billReminderTimes(due0, await graceOf(claim.id)).first;
     await runBillClocks(db, day7, k);
