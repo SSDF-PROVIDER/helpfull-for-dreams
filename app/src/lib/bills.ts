@@ -55,7 +55,7 @@ async function clockEvent(db: Db, claimId: string, reason: string, now: Date, ke
 export async function startBillClock(db: Db, c: Claim, now: Date, keys: Keys): Promise<Date> {
   const grace = await graceOf(db, c);
   const due = deadlineAfterDays(now, grace);
-  await db.query("UPDATE claims SET bill_due_at = $2, bill_clock_paused_at = NULL WHERE id = $1", [c.id, due]);
+  await db.query("UPDATE claims SET bill_clock_started_at = $3, bill_due_at = $2, bill_clock_paused_at = NULL WHERE id = $1", [c.id, due, now]);
   await clockEvent(db, c.id, `bill due by the end of ${lastDayBefore(due)}`, now, keys);
   await notify(db, { personId: c.studentPersonId, template: "bill.upload_within", vars: { claim: c.ref, date: lastDayBefore(due) }, dedupeKey: `bill.start:${c.id}:${due.getTime()}` }, now);
   return due;
@@ -64,15 +64,16 @@ export async function startBillClock(db: Db, c: Claim, now: Date, keys: Keys): P
 type Outcome = "ok" | "failed" | "pending";
 interface ReminderRow { id: string; template: TemplateKey; created_at: Date; outcome: Outcome }
 
-/** The bill reminders sent for a claim, oldest first, and whether each reached the student (every channel sent, or nothing to send it to). */
-async function remindersOf(db: Db, c: { id: string; student_person_id: string }): Promise<ReminderRow[]> {
+/** This clock's reminders (keyed by the claim and the clock's start), oldest first, and whether each reached the student (every channel sent, or nothing to send it to). */
+const reminderKey = (c: { id: string; bill_clock_started_at: Date }) => `bill.remind:${c.id}:${c.bill_clock_started_at.getTime()}:`;
+async function remindersOf(db: Db, c: { id: string; student_person_id: string; bill_clock_started_at: Date }): Promise<ReminderRow[]> {
   return (await db.query<ReminderRow>(
     `SELECT n.id, n.template, n.created_at,
             CASE WHEN bool_or(d.status = 'failed') THEN 'failed' WHEN bool_or(d.status = 'queued') THEN 'pending' ELSE 'ok' END AS outcome
        FROM notifications n LEFT JOIN notification_deliveries d ON d.notification_id = n.id
       WHERE n.person_id = $1 AND n.dedupe_key LIKE $2
       GROUP BY n.id ORDER BY n.created_at, n.id`,
-    [c.student_person_id, `bill.remind:${c.id}:%`],
+    [c.student_person_id, `${reminderKey(c)}%`],
   )).rows;
 }
 
@@ -87,15 +88,15 @@ export async function runBillClocks(pool: Pool, now = new Date(), keys: Keys = g
   const { rows } = await pool.query<{ id: string }>("SELECT id FROM claims WHERE status = 'paid' AND claim_type = 'advance' AND bill_due_at IS NOT NULL ORDER BY bill_due_at LIMIT 2000");
   for (const { id } of rows) {
     await withTransaction(pool, async (db) => {
-      const c = (await db.query<{ id: string; ref: string; student_person_id: string; status: string; rule_version: number; bill_due_at: Date; bill_clock_paused_at: Date | null }>(
-        "SELECT id, ref, student_person_id, status, rule_version, bill_due_at, bill_clock_paused_at FROM claims WHERE id = $1 FOR UPDATE SKIP LOCKED", [id],
+      const c = (await db.query<{ id: string; ref: string; student_person_id: string; status: string; rule_version: number; bill_clock_started_at: Date; bill_due_at: Date; bill_clock_paused_at: Date | null }>(
+        "SELECT id, ref, student_person_id, status, rule_version, bill_clock_started_at, bill_due_at, bill_clock_paused_at FROM claims WHERE id = $1 FOR UPDATE SKIP LOCKED", [id],
       )).rows[0];
       if (!c || c.status !== "paid" || !c.bill_due_at) return; // locked elsewhere (next run), or moved since
       const reminders = await remindersOf(db, c);
       const last = [...reminders].reverse().find((r) => r.outcome !== "pending");
       const waiting = reminders.some((r) => r.outcome === "pending");
       const remind = async (template: TemplateKey, key: string) =>
-        (await notify(db, { personId: c.student_person_id, template, vars: { claim: c.ref }, dedupeKey: `bill.remind:${c.id}:${key}` }, now)) !== null;
+        (await notify(db, { personId: c.student_person_id, template, vars: { claim: c.ref }, dedupeKey: `${reminderKey(c)}${key}` }, now)) !== null;
 
       // A reminder that did not reach the student stops the clock; it is sent again until one gets through.
       if (last?.outcome === "failed" && !waiting) {
