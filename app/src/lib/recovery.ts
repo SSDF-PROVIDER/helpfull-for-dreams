@@ -87,7 +87,7 @@ export async function listUnaccounted(db: Db, now = new Date(), limit = 200): Pr
   for (const r of rows) {
     const u = await toUnaccounted(db, r);
     if (!u || now < u.alertSponsorsAt) continue;
-    const pending = await db.query("SELECT 1 FROM two_person_actions WHERE kind = 'write_off' AND subject = $1 AND status = 'pending' AND expires_at > $2", [u.claimId, now]);
+    const pending = await db.query("SELECT 1 FROM two_person_actions WHERE kind = 'writeoff' AND subject = $1 AND status = 'pending' AND expires_at > $2", [u.claimId, now]);
     out.push({ ...u, canDeduct: await stillStudying(db, u.studentPersonId), writeOffPending: pending.rows.length > 0 });
     if (out.length >= limit) break;
   }
@@ -263,7 +263,7 @@ export async function requestWriteOff(pool: Pool, p: { claimId: string; sponsorP
     const c = await getClaim(db, p.claimId, { lock: true });
     if (!c) throw new RecoveryError("not_found", "Unknown claim");
     const u = await pastAlert(db, c, now);
-    const pendingId = await requestAction(db, { kind: "write_off", initiatedBy: p.sponsorPersonId, subject: c.id, payload: { claimId: c.id, amountPaise: u.amountPaise }, reason }, now, keys);
+    const pendingId = await requestAction(db, { kind: "writeoff", initiatedBy: p.sponsorPersonId, subject: c.id, payload: { claimId: c.id, amountPaise: u.amountPaise }, reason }, now, keys);
     await recoveryEvent(db, c.id, { personId: p.sponsorPersonId, role: "sponsor" }, `write-off of Rs ${rupeesText(u.amountPaise)} asked for, waiting for a second sponsor: ${reason}`, now);
     return { pendingId, amountPaise: u.amountPaise };
   });
