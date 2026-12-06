@@ -7,8 +7,8 @@ The two-person rule means **no action works without enough named people**. Fill 
 
 | Role | Minimum | Name | Contact | Agreed in writing (date) |
 |---|---|---|---|---|
-| Owner | 2 | | | |
-| Owner | | | | |
+| Owner | 2 | [Owner 1: full name] | [kept outside the repository] | [date] |
+| Owner | | [Owner 2: full name] | [kept outside the repository] | [date] |
 | Sponsor | 2 | | | |
 | Sponsor | | | | |
 | Grievance officer (a sponsor or owner) | 1 | | | |
