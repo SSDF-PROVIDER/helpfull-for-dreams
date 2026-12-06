@@ -11,7 +11,7 @@ import { domainErrorResponse } from "@/lib/route-errors";
 // The form speaks rupees; the function speaks paise. Over-long text is refused by the form rules, in words.
 const text = z.string().max(2000).optional();
 const body = z.object({
-  claimId: z.string().uuid().optional(), categoryId: z.string().uuid().optional(), claimType: z.enum(CLAIM_TYPES).optional(),
+  claimId: z.string().uuid().optional(), categoryId: z.string().uuid().optional(), claimType: z.enum(CLAIM_TYPES).optional(), linkedClaimId: z.string().uuid().optional(),
   amount: z.number().nullable().optional(), purpose: text, billNumber: text, vendor: text, billDate: z.string().max(10).optional(), courseEndDate: z.string().max(10).optional(),
   items: z.array(z.object({ description: z.string().max(2000), price: z.number() })).max(200).optional(),
 });

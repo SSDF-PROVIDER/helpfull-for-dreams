@@ -46,7 +46,7 @@ export function billReminderTimes(dueAt: Date, graceDays: number): { first: Date
 
 const graceOf = async (db: Db, c: Pick<Claim, "ruleVersion">) => (await ruleSetVersion(db, c.ruleVersion))!.values.bill_grace_days;
 
-async function clockEvent(db: Db, claimId: string, reason: string, now: Date, keys: Keys): Promise<void> {
+export async function clockEvent(db: Db, claimId: string, reason: string, now: Date, keys: Keys): Promise<void> {
   await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'bill_clock','system',$2,$3)", [claimId, reason, now]);
   await appendAudit(db, { actorPersonId: null, actorRole: "system", action: "claim.bill_clock", entityType: "claim", entityId: claimId, reason }, keys);
 }
@@ -84,6 +84,13 @@ export interface BillClockReport { reminded: number; paused: number; resumed: nu
  */
 export async function runBillClocks(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<BillClockReport> {
   const report: BillClockReport = { reminded: 0, paused: 0, resumed: 0, resent: 0, overdue: 0, failed: 0 };
+  // An extension (#72) that ran out on an overdue claim blocks again: the student is told once more.
+  const ended = await pool.query<{ id: string; ref: string; student_person_id: string; bill_due_at: Date }>(
+    "SELECT id, ref, student_person_id, bill_due_at FROM claims WHERE status = 'bill_overdue' AND bill_extended_at IS NOT NULL AND bill_due_at <= $1 AND bill_due_at > bill_extended_at", [now],
+  );
+  for (const c of ended.rows) {
+    if (await notify(pool, { personId: c.student_person_id, template: "claims.blocked", vars: { claim: c.ref }, dedupeKey: `bill.blocked:${c.id}:${c.bill_due_at.getTime()}` }, now)) report.overdue++;
+  }
   const { rows } = await pool.query<{ id: string }>("SELECT id FROM claims WHERE status = 'paid' AND claim_type = 'advance' AND bill_due_at IS NOT NULL ORDER BY bill_due_at LIMIT 2000");
   for (const { id } of rows) {
     await withTransaction(pool, async (db) => {

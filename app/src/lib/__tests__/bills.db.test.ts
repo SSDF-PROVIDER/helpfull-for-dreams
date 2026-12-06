@@ -3,8 +3,9 @@ import { billReminderTimes, runBillClocks, uploadBill } from "../bills";
 import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
 import { academicYearStart, sendLifecycleNotices } from "../lifecycle";
-import { confirmPayment, recordPayment } from "../payments";
+import { recordPayment } from "../payments";
 import { addIstDays, istDate } from "../time";
+import { paidAdvance as paidAdvanceOf } from "./bills-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
 import { jpeg } from "./files";
@@ -17,14 +18,7 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
   beforeEach(() => resumeIfPaused(db));
   afterAll(async () => { await resumeIfPaused(db); await db.end(); });
 
-  /** An advance paid and confirmed at `t0` (day 0). */
-  async function paidAdvance(t0 = new Date()) {
-    const r = await readyClaim(db, { amountRupees: 2000, claimType: "advance" });
-    const [payer, checker] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const { paymentId } = await recordPayment(db, { claimId: r.claim.id, paidBy: payer, utr: utr(), mode: "imps", paidOn: istDate(new Date()), amountPaise: r.due, fromAccount: "Trust SB" }, {}, new Date(), { scanner }, k);
-    await confirmPayment(db, { paymentId, confirmedBy: checker }, t0, k);
-    return { ...r, t0 };
-  }
+  const paidAdvance = () => paidAdvanceOf(db);
   const clock = async (id: string) => (await db.query<{ bill_due_at: Date; bill_clock_paused_at: Date | null }>("SELECT bill_due_at, bill_clock_paused_at FROM claims WHERE id = $1", [id])).rows[0]!;
   const notes = async (student: string, template: string) =>
     (await db.query<{ id: string; dedupe_key: string }>("SELECT id, dedupe_key FROM notifications WHERE person_id = $1 AND template = $2 ORDER BY created_at", [student, template])).rows;

@@ -176,6 +176,14 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - `POST /api/student/claims/{id}/bill` (file): from PAID or BILL OVERDUE the claim becomes BILL SUBMITTED, which lifts the block until the bill is checked (#72). Refused while the payment is still being confirmed (the 14 days start at confirmation).
 - 30 days before graduation, final-year students with an open bill or course proof, and whoever approved each such claim, are reminded (with the graduation notices).
 
+## Bill verification and the one extension (Phase 5, issue #72)
+- `src/lib/bill-checks.ts`. An approver or sponsor (`bill.verify`) checks a BILL SUBMITTED advance: `POST /api/claims/{id}/bill/check` with the amount on the bill, or `mismatch` with what is wrong. Every check is kept (`bill_checks`, written once).
+  - **Match:** SETTLED.
+  - **Spent less:** BILL VERIFIED. A sponsor decides (`POST /api/money/claims/{id}/recovery`, `return` or `deduct`): the student returns the unused money (#69), and once confirmed returns cover it the claim is RETURNED; or it is recorded as a `student_deductions` row, the claim is ADJUSTED, and the amount comes off the student's next payment (#73).
+  - **Spent more:** SETTLED. The student may file one reimbursement for the difference, in the same category, linked to the advance (`linkedClaimId` on the draft), for no more than the difference.
+  - **Mismatch:** back to BILL OVERDUE and blocked at once, until a bill that fits is uploaded and checked.
+- **One extension** (`POST /api/claims/{id}/bill/extend`, with a reason): `bill_extension_days` [7] more, from the deadline, or from today if it has passed. An extended overdue claim blocks nothing until the new date; when that passes it blocks again and the student is told again.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

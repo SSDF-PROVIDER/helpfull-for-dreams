@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
+import { afterReturnConfirmed } from "./bill-checks";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
@@ -100,6 +101,7 @@ async function markConfirmed(db: Db, r: ReturnRow, via: { by: string | null; sta
   const amountPaise = Number(r.amount_paise);
   await move(db, { kind: "return.confirm", ref: r.ref, sourceType: "claim", sourceId: r.claim_id, createdBy: via.by, from: "returns_unconfirmed", to: "trust_bank", amountPaise }, now);
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "return.confirmed", entityType: "student_return", entityId: r.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : r.ref }, keys);
+  await afterReturnConfirmed(db, r.claim_id, now, keys); // a spent-less advance whose unused money is back is RETURNED (#72)
   await notify(db, { personId: r.student_person_id, template: "return.confirmed", vars: { ref: r.ref, amount: rupeesText(amountPaise) }, dedupeKey: `return.confirmed:${r.id}` }, now);
 }
 
