@@ -11,7 +11,13 @@ import { makeStaff } from "./students-helper";
 
 describe.skipIf(!hasDb)("messages and help tickets (#53)", () => {
   const db = testPool();
-  afterAll(() => db.end());
+  // Each ticket tells every active sponsor, and the shared test database holds many: the emails this file queues are
+  // set aside so a later file that sends the queue (the jobs test) does not have to send them all.
+  afterAll(async () => {
+    await db.query(`UPDATE notification_deliveries d SET status = 'skipped', error = 'left by the tickets test' FROM notifications n
+                     WHERE n.id = d.notification_id AND d.status = 'queued' AND (n.template LIKE 'ticket.%' OR n.template LIKE 'claim.message%')`);
+    await db.end();
+  });
   // Approvers other files left behind would share the round-robin: they are paused, so each test has only its own.
   beforeEach(() => db.query("UPDATE approvers SET status = 'paused', pause_reason = 'set aside by a test' WHERE status = 'active'"));
   const inbox = async (person: string, template: string) => (await db.query("SELECT 1 FROM notifications WHERE person_id = $1 AND template = $2", [person, template])).rows.length;
