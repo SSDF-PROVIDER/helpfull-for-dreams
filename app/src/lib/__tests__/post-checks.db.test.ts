@@ -112,6 +112,14 @@ describe.skipIf(!hasDb)("post-check of automatic approvals (#55)", () => {
     expect(await postCheckOf(db, c.id)).toMatchObject({ holder: ap });
     expect(await postCheckRole(db, c.id, sponsor(sp))).toBeNull();
 
+    // A conflict recorded with the student takes it back too.
+    await db.query("INSERT INTO approver_conflicts (approver_person_id, student_person_id, reason, added_by, added_at) VALUES ($1,$2,'neighbour',$3,now())", [ap, c.studentPersonId, sp]);
+    await runPostChecks(db, new Date(), k);
+    expect(await postCheckOf(db, c.id)).toMatchObject({ holder: null });
+    const ap2 = await makeApprover(db);
+    await runPostChecks(db, new Date(), k);
+    expect(await postCheckOf(db, c.id)).toMatchObject({ holder: ap2 });
+
     await pauseApprovers();
     await runPostChecks(db, new Date(), k);
     expect(await postCheckOf(db, c.id)).toMatchObject({ holder: null });
