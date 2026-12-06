@@ -17,14 +17,23 @@ SSDF supports students of Government College of Engineering, Erode with small am
 - **Reimbursement:** the student pays and attaches the bill.
 - **Advance:** the fund pays first and the bill is due in [14] days.
 - **Course:** paid in two parts, [60]% on approval and the rest after proof of completion within [30] days of the course end.
-- **Emergency:** [medical, accident, death in the family, disaster]. Proof may follow within 7 days.
+- **Emergency:** [medical, accident, death in the family, disaster]. The student says which kind; the bill or report may follow within [7] days. If it does not, the sponsors are told once and a person decides what follows (nothing is blocked automatically). An Emergency is never blocked by an unpaid bill.
 
 ## 4. How claims are decided
-- Small reimbursements up to the Typical amount and [₹10,000], and advances up to the category Min, are approved automatically, with a [5]% random check afterwards. Limit: [2] automatic approvals a month per student.
+- Small reimbursements up to the Typical amount and [₹10,000] (with the bill attached and passed the virus check), and advances up to the category Min, are approved automatically, with a [5]% random check afterwards. Limit: [2] automatic approvals a month per student.
+- **Never automatic, always a person:** a course, an Emergency, a claim whose amount needs a second approver, and any claim the automatic checks flag (the same file or the same bill used on another active claim). A flagged claim goes to a person, and the student is only told it is "being checked".
 - Everything else is decided by an approver within [3] days (Emergency: 8 working hours). Course claims are decided by a sponsor.
 - Approved amounts above [₹10,000] need a second, different person.
-- A student may appeal a rejection once, within 7 days. A different person decides.
+- A student may appeal a rejection once, within [7] days. A different person decides.
 - Each approver has an amount limit and a daily cap of [₹50,000].
+
+## 4a. Time limits the app applies
+Each is a rule value (see decisions-register.md); a person can still decide after a limit passes where noted.
+- A draft claim is kept [30] days, then expires.
+- A student has [14] days to answer a request for more information, and [7] days to accept or cancel a part-approved amount.
+- A claim waiting for funds is paid in order, but one waiting [14] days is paid before those behind it; after [60] days it expires.
+- A payment still unconfirmed after [3] days is flagged to the sponsors; the student's "Not received" button appears after [3] days.
+- An approver with no activity and an empty queue for [14] days is paused. Approver term: [12] months.
 
 ## 5. Bills and recovery
 - An advance without a bill after [14] days blocks new claims (not Emergency). One extension of 7 days is possible with a reason.
