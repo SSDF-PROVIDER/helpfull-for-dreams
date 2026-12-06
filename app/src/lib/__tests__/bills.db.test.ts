@@ -4,7 +4,7 @@ import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
 import { academicYearStart, sendLifecycleNotices } from "../lifecycle";
 import { recordPayment } from "../payments";
-import { ruleSetVersion } from "../settings";
+import { currentRuleSet, ruleSetVersion } from "../settings";
 import { addIstDays, istDate } from "../time";
 import { withTransaction } from "../tx";
 import { paidAdvance as paidAdvanceOf } from "./bills-helper";
@@ -146,7 +146,7 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
     const { s, claim } = await paidAdvance();
     const year = 2150 + Math.floor(Math.random() * 40); // final year far ahead, different on each run
     await db.query("UPDATE students SET passing_year = $2 WHERE person_id = $1", [s.personId, year]);
-    const rollover = academicYearStart(year + 1, 6);
+    const rollover = academicYearStart(year + 1, (await currentRuleSet(db)).values.academic_year_start_month); // other files may change it
     await sendLifecycleNotices(db, new Date(rollover.getTime() - 29 * 86_400_000));
     const toStudent = await notes(s.personId, "bills.open_before_graduation");
     expect(toStudent).toHaveLength(1);
