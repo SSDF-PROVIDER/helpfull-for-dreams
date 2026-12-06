@@ -17,13 +17,18 @@ describe.skipIf(!hasDb)("messages and help tickets (#53)", () => {
   afterAll(() => db.end());
 
   const as = (personId: string, role: MessageRole): Speaker => ({ personId, role });
-  /** A submitted claim of a new student, with the given approver assigned (or nobody). */
+  /**
+   * A submitted claim of a new student, with the given approver assigned. With no approver it stays "submitted": the assignment job looks
+   * at every claim waiting for an approver in the shared test database, and a hundred more of them make the job tests slow.
+   */
   async function claimWith(approver: string | null = null, o: { submit?: boolean } = {}) {
     const c = await draftClaim(db, { amountRupees: 500 });
     if (o.submit !== false) {
       await submitClaim(db, { claimId: c.id, studentPersonId: c.student }, new Date(), k);
-      await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: { kind: "system" } }, new Date(), k);
-      if (approver) await db.query("UPDATE claims SET assigned_approver_id = $2, assigned_at = now() WHERE id = $1", [c.id, approver]);
+      if (approver) {
+        await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: { kind: "system" } }, new Date(), k);
+        await db.query("UPDATE claims SET assigned_approver_id = $2, assigned_at = now() WHERE id = $1", [c.id, approver]);
+      }
     }
     return c;
   }
