@@ -3,7 +3,7 @@ import { attachDocument, getDraftView, missingForSubmit, saveDraft, submitDraft 
 import type { DraftInput } from "../claim-form";
 import { CURRENT_DECLARATION } from "../declaration";
 import { EMERGENCY_KINDS } from "../domain";
-import { documentsFor } from "../documents";
+import { documentsFor, rescanPending } from "../documents";
 import { emergencyInfo, attachEmergencyProof, noteOverdueProofs } from "../emergency";
 import { buildJobs } from "../job-registry";
 import { listInbox } from "../notifications";
@@ -36,6 +36,7 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
   const proof = (s: string, id: string, file = jpeg("proof"), at = new Date(), scanner = new FakeScanner()) => attachEmergencyProof(db, { studentPersonId: s, claimId: id, file }, {}, at, { scanner }, k);
   /** The day `days` after a YYYY-MM-DD date, worked out here (not by the code under test). */
   const plusDays = (date: string, days: number) => new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10) + days)).toISOString().slice(0, 10);
+  const afterDue = async (c: { id: string }) => new Date((await emergencyInfo(db, c.id))!.proofDueAt.getTime() + 60_000);
   const proofDays = async () => (await currentRuleSet(db)).values.emergency_proof_days;
 
   describe("submitting", () => {
@@ -138,7 +139,7 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       expect((await documentsFor(db, "claim", c.id)).map((d) => d.kind)).toEqual(["claim_proof"]);
       const info = (await emergencyInfo(db, c.id, at))!;
       expect(info.proofReceivedAt).toEqual(at);
-      expect(info.awaitingProof).toBe(false);
+      expect(info).toMatchObject({ hasProof: true, windowOpen: true, awaitingProof: false }); // proof is in, and more can still be sent
     });
     it("more pages can follow, and the first arrival time is not overwritten", async () => {
       const c = await submitted();
@@ -185,6 +186,28 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       expect(await proof(c.studentId, c.id, pdf("while down"), new Date(), down)).toMatchObject({ scanStatus: "pending" });
       expect((await emergencyInfo(db, c.id))!.proofReceivedAt).not.toBeNull();
     });
+    it("a proof the virus check blocks later does not count: the student is asked again while the time lasts, and it is noted after", async () => {
+      const c = await submitted();
+      const down = new FakeScanner(); down.down = true;
+      await proof(c.studentId, c.id, infectedJpeg(), c.at, down); // waits in quarantine while the scanner is down
+      expect(await emergencyInfo(db, c.id, c.at)).toMatchObject({ hasProof: true, awaitingProof: false });
+      await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k, 500); // now it is found infected
+      expect(await emergencyInfo(db, c.id, c.at)).toMatchObject({ hasProof: false, windowOpen: true, awaitingProof: true });
+      const after = await afterDue(c);
+      expect(await noteOverdueProofs(db, after, k)).toBeGreaterThanOrEqual(1);
+      expect((await emergencyInfo(db, c.id, after))!).toMatchObject({ overdueNotedAt: after, hasProof: false, windowOpen: false });
+    });
+    it("a second proof, clean, after the first was blocked, counts", async () => {
+      const c = await submitted();
+      const down = new FakeScanner(); down.down = true;
+      await proof(c.studentId, c.id, infectedJpeg(), c.at, down);
+      await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k, 500);
+      await proof(c.studentId, c.id, jpeg("a clean copy"), c.at);
+      expect(await emergencyInfo(db, c.id, c.at)).toMatchObject({ hasProof: true });
+      expect((await db.query("SELECT 1 FROM claim_events WHERE claim_id = $1 AND kind = 'emergency_proof_overdue'", [c.id])).rows).toHaveLength(0);
+      await noteOverdueProofs(db, await afterDue(c), k);
+      expect((await emergencyInfo(db, c.id))!.overdueNotedAt).toBeNull();
+    });
     it("a wrong type of file is refused and changes nothing", async () => {
       const c = await submitted();
       await expect(proof(c.studentId, c.id, Buffer.from("MZ program"))).rejects.toMatchObject({ code: "bad_type" });
@@ -193,7 +216,6 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
   });
 
   describe("when no proof arrives", () => {
-    const afterDue = async (c: { id: string }) => new Date((await emergencyInfo(db, c.id))!.proofDueAt.getTime() + 60_000);
     it("is noted once when the time has passed: a note on the claim, the audit log, and a message to the sponsors", async () => {
       const sponsor = await makeStaff(db, "sponsor");
       const c = await submitted();
@@ -246,10 +268,12 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       await expect(db.query("DELETE FROM emergency_claims WHERE claim_id = $1", [c.id])).rejects.toThrow(/never deleted/);
       await expectTruncateRefused(db, "emergency_claims");
     });
-    it("proof received and overdue cannot both be recorded", async () => {
+    it("proof that arrives just as the job notes the claim is accepted without an error (the upload's time was taken before it waited)", async () => {
       const c = await submitted();
-      await db.query("UPDATE emergency_claims SET overdue_noted_at = now() WHERE claim_id = $1", [c.id]);
-      await expect(db.query("UPDATE emergency_claims SET proof_received_at = now() WHERE claim_id = $1", [c.id])).rejects.toThrow();
+      await noteOverdueProofs(db, await afterDue(c), k);
+      const staleNow = new Date((await emergencyInfo(db, c.id))!.proofDueAt.getTime() - 1000);
+      await expect(proof(c.studentId, c.id, jpeg("just in time"), staleNow)).resolves.toMatchObject({ version: 1 });
+      expect(await emergencyInfo(db, c.id, staleNow)).toMatchObject({ hasProof: true, overdueNotedAt: expect.any(Date) });
     });
     it("only emergency claims have a record", async () => {
       const ordinary = await categoryWith(db, { claimTypes: ["reimbursement", "advance"] }), s = await student(db);

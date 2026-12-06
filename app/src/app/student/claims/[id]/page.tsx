@@ -10,7 +10,7 @@ import { BUILT_ACTIONS, actionsFor } from "@/lib/claim-actions";
 import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
-import { emergencyInfo } from "@/lib/emergency";
+import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
 import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
 import { STATUS_LABELS } from "@/lib/claim-status";
@@ -66,20 +66,17 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
           {course ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate, which is due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
           {details.billNumber ? <p className="muted">{t("Bill")} {details.billNumber} · {details.vendor} · {details.billDate}</p> : null}
         </Card>
-        {emergency ? (
+        {emergency && !NO_PROOF_STATUSES.includes(claim.status) ? (
           <Card title={t("Emergency proof")}>
             {emergency.kind ? <p>{t("Kind of emergency")}: <strong>{t(EMERGENCY_KIND_WORDS[emergency.kind])}</strong></p> : null}
-            {emergency.proofReceivedAt ? (
-              <Alert kind="success" title={t("We have your proof.")}><p>{t("Received on {when}. An approver will look at it with your claim.", { when: fmtDate(emergency.proofReceivedAt) })}</p></Alert>
-            ) : emergency.awaitingProof ? (
-              <div className="stack">
-                <Alert kind="warning" title={t("Please send your proof by {date}.", { date: lastDayBefore(emergency.proofDueAt) })}><p>{t("A bill, a medical or police report, or a letter. Your claim is already with the fund; the proof helps it to be decided.")}</p></Alert>
-                <EmergencyProofForm claimId={claim.id} />
-              </div>
+            {emergency.hasProof ? (
+              <Alert kind="success" title={t("We have your proof.")}><p>{t("An approver will look at it with your claim.")}</p></Alert>
+            ) : emergency.windowOpen ? (
+              <Alert kind="warning" title={t("Please send your proof by {date}.", { date: lastDayBefore(emergency.proofDueAt) })}><p>{t("A bill, a medical or police report, or a letter. Your claim is already with the fund; the proof helps it to be decided.")}</p></Alert>
             ) : (
               <Alert kind="error" title={t("The time to send proof has passed.")}><p>{t("Please contact the fund if you still have it.")}</p></Alert>
             )}
-            {emergency.proofReceivedAt && emergency.awaitingProof ? <EmergencyProofForm claimId={claim.id} more /> : null}
+            {emergency.windowOpen ? <EmergencyProofForm claimId={claim.id} more={emergency.hasProof} /> : null}
           </Card>
         ) : null}
         {actions.length > 0 ? (

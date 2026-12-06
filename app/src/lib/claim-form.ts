@@ -9,6 +9,7 @@ import { uniqueViolation } from "./pg-errors";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
 import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
+import { CLAIM_FORM } from "./claim-form-limits";
 import { openEmergency } from "./emergency";
 import { routeClaim } from "./routing";
 import type { Claim } from "./claims";
@@ -31,7 +32,7 @@ import { withTransaction } from "./tx";
  * the declaration. The rules checked on submit about money and the student (allowance, bills, bank details) belong to
  * the real-time checks (#36); this file checks that the form itself is complete and sensible.
  */
-export const CLAIM_FORM = { maxItems: 30, itemDescription: 100, purpose: 500, billNumber: 40, vendor: 100, maxDocuments: 10 } as const;
+export { CLAIM_FORM } from "./claim-form-limits";
 /** What a student can attach on the claim form. Completion proof and bank photos have their own screens. */
 export const CLAIM_FORM_DOCUMENT_KINDS = ["bill", "claim_proof", "completion_proof"] as const;
 /** How far ahead a course end date may be. */

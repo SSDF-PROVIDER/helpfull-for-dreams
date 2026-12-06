@@ -7,10 +7,10 @@ CREATE TABLE emergency_claims (
   claim_id            uuid PRIMARY KEY REFERENCES claims(id),
   proof_due_at        timestamptz NOT NULL,   -- the first moment it is too late, worked out from the rules in force at submit
   proof_received_at   timestamptz,            -- when the first proof arrived (set once)
-  overdue_noted_at    timestamptz,            -- when sponsors were told none arrived (set once)
-  CHECK (overdue_noted_at IS NULL OR proof_received_at IS NULL)
+  overdue_noted_at    timestamptz             -- when sponsors were told no usable proof arrived (set once)
+  -- Both can be set: proof arrived, and a virus check then found it infected, so after the due date none was usable.
 );
-CREATE INDEX emergency_claims_awaiting ON emergency_claims (proof_due_at) WHERE proof_received_at IS NULL AND overdue_noted_at IS NULL;
+CREATE INDEX emergency_claims_awaiting ON emergency_claims (proof_due_at) WHERE overdue_noted_at IS NULL;
 
 -- When the proof is due never changes; the two times can each be set once, from empty, and never undone. Never deleted.
 CREATE FUNCTION emergency_claims_guard() RETURNS trigger AS $$
