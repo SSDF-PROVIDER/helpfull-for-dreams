@@ -95,16 +95,16 @@ describe.skipIf(!hasDb)("bill verification and the one extension (#72)", () => {
   });
 
   it("one extension, with a reason: an overdue bill blocks nothing until the new date, and a second extension is refused", async () => {
-    const { s, claim, t0 } = await paidAdvance(db);
+    const { s, claim } = await paidAdvance(db);
     const due = (await db.query<{ bill_due_at: Date }>("SELECT bill_due_at FROM claims WHERE id = $1", [claim.id])).rows[0]!.bill_due_at;
     await runBillClocks(db, due, k);
     expect(await status(claim.id)).toBe("bill_overdue");
-    const day16 = addIstDays(t0, 16);
+    const day16 = new Date(due.getTime() + 3_600_000); // the first hour of the day after the last day (rules may differ per run)
     expect(await blocks(s.personId, day16)).toEqual(["bill_overdue"]);
 
     await expect(extendBill(db, { claimId: claim.id, by: await approver(), reason: "" }, day16, k)).rejects.toMatchObject({ code: "invalid" });
     const { dueAt } = await extendBill(db, { claimId: claim.id, by: await approver(), reason: "the shop sends the bill by post" }, day16, k);
-    expect(dueAt).toEqual(addIstDays(t0, 24)); // 7 more days counted from today, since the deadline had passed
+    expect(dueAt).toEqual(addIstDays(day16, 8)); // 7 more days counted from today, since the deadline had passed
     await expect(extendBill(db, { claimId: claim.id, by: await approver(), reason: "and again" }, day16, k)).rejects.toMatchObject({ code: "already_extended" });
     expect(await blocks(s.personId, day16)).toEqual([]);
     expect(await status(claim.id)).toBe("bill_overdue");
