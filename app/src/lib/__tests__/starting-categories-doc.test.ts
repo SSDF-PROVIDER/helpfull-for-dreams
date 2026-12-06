@@ -29,7 +29,8 @@ function startingCategories(): { data: CategoryData; cells: string[] }[] {
     });
 }
 
-describe.skipIf(!existsSync(docPath))("the starting categories in the cost survey document (#12)", () => {
+// Skipped only where the repository root is not available (a run with just app/ mounted); in CI a missing document fails.
+describe.skipIf(!existsSync(docPath) && !process.env.CI)("the starting categories in the cost survey document (#12)", () => {
   const rows = startingCategories();
   it("has categories to check (so a broken table cannot pass by being empty)", () => {
     expect(rows.length).toBeGreaterThanOrEqual(1);

@@ -13,8 +13,8 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 | 5 | Which categories exist and their Min / Typical / Max | From the cost survey (cost-survey.md) | Sponsors | Open |
 | 6 | Which bank, and its statement CSV and bulk-upload formats | Pick on corporate net banking with maker-checker and CSV export (college-and-bank-checklists.md) | Founders | Open |
 | 7 | Bank statement upload frequency | Weekly (daily if payments exceed about 5 a day) | Sponsors | **Agreed** (weekly) |
-| 8a | **The college will not provide a roll list or an agreement.** Students get on a list by the team's own list or by the fallback sign-up (see README, "Without a college roll list") | Founders | Open: pick the way |
-| 8 | Sign-up identity check | **Agreed:** roll list + a second secret (date of birth or admission number) + fallback upload (ID card, marksheet, fee receipt or bonafide) reviewed by admin for exceptions. Ask the college which secret it can supply, and for mobile numbers. | College | Partly agreed |
+| 8 | Sign-up identity check | **Agreed:** roll list + a second secret (date of birth or admission number) + fallback upload (ID card, marksheet, fee receipt or bonafide) reviewed by admin for exceptions. Ask the college which secret it can supply, and for mobile numbers. | College | Changed: the college will not provide a roll list (see 8a) |
+| 8a | How students get on a list, since the college will not provide a roll list or an agreement | The team builds its own list (a CSV with the same columns, imported by an admin), or every student uses the fallback sign-up (see README, "Without a college roll list") | Founders | Open: pick the way |
 | 8b | Under-18 students | **Agreed:** rare; handled on paper by a sponsor outside the app. Lawyer to confirm. | Lawyer | Agreed |
 
 ## Rule values to confirm (plan section 18, item 9)
@@ -32,20 +32,21 @@ These are **every** value the app can be set to, with the starting value it ship
 | `manual_payments_per_day` | Manual payments a day before moving to automatic payouts | 15 payments | 1 to 500 payments | | |
 | `same_account_hold_count` | Payments to the same bank account that trigger a hold | 3 payments | 1 to 20 payments | | |
 | `same_account_hold_days` | Window for the same-account hold | 7 days | 1 to 60 days | | |
-| `advance_auto_approve_basis` | Advances up to the category minimum are approved automatically | category_min | category_min or off | | |
+| `advance_auto_approve_basis` | Advances up to the category minimum are approved automatically | the category's Min | the category's Min or off | | |
 | `auto_approvals_per_month` | Automatic approvals per student per month | 2 claims | 0 to 20 claims | | |
 | `post_check_sample_pct` | Share of automatic approvals checked by a person afterwards | 5% | 0% to 100% | | |
-| `unbilled_advances_per_student` | Open advances without a bill per student | 1 advances | 1 to 5 advances | | |
+| `unbilled_advances_per_student` | Open advances without a bill per student | 1 advance | 1 to 5 advances | | |
 | `bill_grace_days` | Days to upload a bill after an advance is paid | 14 days | 1 to 60 days | | |
 | `bill_extension_days` | Length of the single bill extension | 7 days | 1 to 30 days | | |
 | `course_first_part_pct` | Share of a course paid before completion (60, or 40) | 60% | 40% to 60% | | |
 | `course_proof_due_days` | Days after the course ends to submit proof | 30 days | 1 to 120 days | | |
-| `course_unfinished_per_student` | Unfinished staged courses per student | 1 courses | 1 to 5 courses | | |
+| `course_unfinished_per_student` | Unfinished staged courses per student | 1 course | 1 to 5 courses | | |
 | `academic_year_start_month` | Month the academic year starts (6 = June); allowances reset and graduation happens then | month 6 | 1 to 12 (month of the year) | | |
 | `graduation_review_days_before` | Admin gets the graduation review list, and final-year students a notice, this many days before the rollover | 30 days | 1 to 120 days | | |
 | `graduate_claim_window_years` | Years after the passing year a graduate can still claim | 3 years | 0 to 10 years | | |
 | `approver_sla_days` | Time an approver has to decide | 3 days | 1 to 30 days | | |
 | `emergency_sla_working_hours` | Working hours to decide an Emergency claim | 8 hours | 1 to 72 hours | | |
+| `ticket_response_days` | Days to answer a student's help request (the grievance response target) | 30 days | 1 to 90 days | | |
 | `emergency_proof_days` | Days after an Emergency claim to send its proof | 7 days | 1 to 30 days | | |
 | `draft_expiry_days` | A draft claim expires after | 30 days | 1 to 365 days | | |
 | `info_requested_expiry_days` | Time a student has to answer a request for information | 14 days | 1 to 90 days | | |
@@ -58,7 +59,7 @@ These are **every** value the app can be set to, with the starting value it ship
 | `inactive_approver_pause_days` | An approver with no activity and an empty queue is paused after | 14 days | 1 to 180 days | | |
 | `approver_term_months` | Approver term | 12 months | 1 to 60 months | | |
 | `statement_upload_frequency` | How often the bank statement is uploaded | weekly | weekly or daily | | |
-| `bank_details_extra_years_after_graduation` | Bank details kept this long after graduation | 1 years | 0 to 10 years | | |
+| `bank_details_extra_years_after_graduation` | Bank details kept this long after graduation | 1 year | 0 to 10 years | | |
 | `claim_documents_years` | Claim documents and bills | 8 years | 1 to 30 years | | |
 | `payment_records_years` | Payment proofs and bank statements | 8 years | 1 to 30 years | | |
 | `ledger_audit_years` | Ledger and audit log | 8 years | 1 to 30 years | | |
@@ -72,7 +73,7 @@ These are **every** value the app can be set to, with the starting value it ship
 | Pilot: most per claim | ₹2,000 | | |
 | Pilot: most paid in a day | ₹20,000 | | |
 
-How to run the pilot limits with what the app already has, with no code: set each category's **Max** to ₹2,000 or less (a category is a sponsor screen), and change the `daily_payment_limit_paise` rule above to ₹20,000. Raise both when the pilot ends.
+**The pilot limits cannot both be set with what the app has today.** The daily limit can: change the `daily_payment_limit_paise` rule above to ₹20,000 (and raise it when the pilot ends). A limit **per claim** cannot: a category's **Max** is a total over its support period (monthly, per semester, per year, one time) and only "per incident" categories apply it to each claim. Also, **Min** can never be above Max, and several starting categories have a Min above ₹2,000 (Academic Fees ₹5,000, Tools ₹3,000, Digital Access ₹10,000). So a ₹2,000-per-claim pilot would mean either lowering those categories' Min, Typical and Max (which also caps what a student can get in a whole period, not per claim), or asking for a per-claim cap to be built. Decide which before the pilot.
 
 ## Decisions already made (for reference)
 - Sign-up is automatic from the college roll list. No admin approval, no program, no year of study.

@@ -11,8 +11,8 @@ Fill in **Owner**, **Status** and **Date** as work happens. Statuses: Not starte
 | [#4](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/4) | Legal entity + PAN | weeks | Lawyer / CA | | **Not needed** (decided) | |
 | [#5](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/5) | Current account + corporate net banking | 2-4 weeks | Founders + bank | | **Later** (to be raised again) | |
 | [#6](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/6) | 2 owners, 2 sponsors, grievance officer | days | Founders | | In progress (placeholders; real names to come) | |
-| [#7](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/7) | 12A / 80G and FCRA | months, after #4 | CA | | Not started | |
-| [#8](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/8) | TRAI DLT (SMS) | 2-4 weeks, after #4 | Entity docs | | Not started (SMS is optional: codes go by email) | |
+| [#7](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/7) | 12A / 80G and FCRA | months, after #4 | CA | | **Not planned** (no entity, no CA) | |
+| [#8](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/8) | TRAI DLT (SMS) | 2-4 weeks, after #4 | Entity docs | | **Not planned** (needs the entity; SMS is optional, codes go by email) | |
 | [#9](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/9) | College MoU + roll-list contents | weeks | College contact | | **College will not provide an agreement or a roll list**: see "Without a college roll list" below | |
 | [#10](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/10) | Fund Rules policy | 1-2 weeks | Sponsors | | Not started | |
 | [#11](https://github.com/SSDF-PROVIDER/helpfull-for-dreams/issues/11) | Privacy notice, terms, DPAs | 2-3 weeks | Legal | | Not started | |

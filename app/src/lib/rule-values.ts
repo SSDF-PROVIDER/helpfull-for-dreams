@@ -9,19 +9,26 @@ export interface RuleValueRow { key: string; description: string; start: string;
 
 type Def = (typeof SETTINGS)[keyof typeof SETTINGS];
 
+/** How a choice reads to a sponsor. Anything not listed is shown as it is. */
+const CHOICE_WORDS: Record<string, string> = { category_min: "the category's Min" };
+const choice = (v: string): string => CHOICE_WORDS[v] ?? v;
+
+/** "1 advance", "2 advances": the unit says one thing when there is one of it. */
+const unitFor = (unit: string, n: number): string => (n === 1 && unit.endsWith("s") && unit !== "paise" ? unit.slice(0, -1) : unit);
+
 function show(def: Def, v: number | string): string {
-  if (def.kind === "enum") return String(v);
+  if (def.kind === "enum") return choice(String(v));
   if (def.unit === "paise") return `₹${rupeesText(Number(v))}`;
   if (def.unit === "percent") return `${v}%`;
   if (def.unit === "month") return `month ${v}`;
-  return `${v} ${def.unit}`;
+  return `${v} ${unitFor(def.unit, Number(v))}`;
 }
 
 /** "from low to high", with the unit said once ("1 to 60 months"). */
 function showRange(def: Def): string {
-  if (def.kind === "enum") return def.options.join(" or ");
+  if (def.kind === "enum") return def.options.map(choice).join(" or ");
   if (def.unit === "paise" || def.unit === "percent") return `${show(def, def.min)} to ${show(def, def.max)}`;
-  return `${def.min} to ${def.max} ${def.unit === "month" ? "(month of the year)" : def.unit}`;
+  return `${def.min} to ${def.max} ${def.unit === "month" ? "(month of the year)" : unitFor(def.unit, def.max)}`;
 }
 
 export function ruleValueRows(): RuleValueRow[] {
