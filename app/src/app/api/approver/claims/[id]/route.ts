@@ -10,7 +10,7 @@ export const GET = withPermission("claim.decide", async (_req, { principal }, ro
   const { id } = await routeCtx.params;
   if (!isClaimId(id)) return json({ error: "not_found" }, 404);
   try {
-    return json(await reviewClaim(getPool(), { claimId: id, approverPersonId: principal.personId }));
+    return json(await reviewClaim(getPool(), { claimId: id, personId: principal.personId, roles: principal.roles }));
   } catch (e) {
     return domainErrorResponse(e);
   }

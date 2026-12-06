@@ -15,15 +15,18 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Review a claim" };
 
 export default async function ReviewClaim({ params }: { params: Promise<{ id: string }> }) {
-  const p = await requireStaff({ roles: ["approver"] });
+  const p = await requireStaff({ roles: ["approver", "sponsor"] });
   const { id } = await params;
   if (!isClaimId(id)) notFound();
-  const v = await reviewClaim(getPool(), { claimId: id, approverPersonId: p.personId }).catch((e: unknown) => {
+  const v = await reviewClaim(getPool(), { claimId: id, personId: p.personId, roles: p.roles }).catch((e: unknown) => {
     if (e instanceof DomainError) notFound();
     throw e;
   });
   const c = v.claim, endpoint = `/api/approver/claims/${c.id}/decision`, asked = c.amountRequestedPaise ?? 0;
-  const open = DECIDABLE.includes(c.status);
+  const second = c.status === "awaiting_second_approval";
+  const open = DECIDABLE.includes(c.status) || second;
+  const back = v.as === "sponsor" ? "/staff/sponsor/claims" : "/staff/approver";
+  const approved = c.amountApprovedPaise ?? asked;
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={`${c.ref}: ${formatRupees(asked)}`} subtitle={`${v.categoryName} - ${t(c.claimType)} - ${t(STATUS_LABELS[c.status])}${v.dueAt ? ` - ${t("decide by {when}", { when: fmtDate(v.dueAt) })}` : ""}`} />
@@ -68,37 +71,44 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
       </div>
       {open ? (
         <div className="stack" style={{ marginTop: "1rem" }}>
-          <Card title={t("Approve")}>
-            <ApiForm endpoint={endpoint} submitLabel={t("Approve {amount}", { amount: formatRupees(asked) })} success={t("Approved.")} then="redirect" redirectTo="/staff/approver" fields={[{ name: "kind", label: "", type: "hidden", value: "approve" }]} />
+          {second ? (
+            <Alert kind="info" title={t("Second approval")}><p>{t("Someone else approved {amount} of the {asked} asked for. Confirm it or reject the claim.", { amount: formatRupees(approved), asked: formatRupees(asked) })}</p></Alert>
+          ) : v.as === "sponsor" ? (
+            <Alert kind="info" title={t("No approver could take this claim")}><p>{t("If you approve it, a second sponsor or an approver must also approve.")}</p></Alert>
+          ) : null}
+          <Card title={second ? t("Confirm the approval") : t("Approve")}>
+            <ApiForm endpoint={endpoint} submitLabel={t("Approve {amount}", { amount: formatRupees(second ? approved : asked) })} success={t("Approved.")} then="redirect" redirectTo={back} fields={[{ name: "kind", label: "", type: "hidden", value: "approve" }]} />
           </Card>
+          {second ? null : (
           <Card title={t("Approve part")}>
-            <ApiForm endpoint={endpoint} submitLabel={t("Approve part")} success={t("Sent to the student to accept.")} then="redirect" redirectTo="/staff/approver" fields={[
+            <ApiForm endpoint={endpoint} submitLabel={t("Approve part")} success={t("Sent to the student to accept.")} then="redirect" redirectTo={back} fields={[
               { name: "kind", label: "", type: "hidden", value: "approve_part" },
               { name: "amountRupees", label: t("Amount to approve (₹)"), type: "number", step: "0.01", required: true },
               { name: "note", label: t("Why only part"), type: "textarea", required: true, maxLength: 1000 },
             ]} />
           </Card>
+          )}
           <Card title={t("Reject")}>
-            <ApiForm endpoint={endpoint} submitLabel={t("Reject")} variant="danger" success={t("Rejected.")} then="redirect" redirectTo="/staff/approver" fields={[
+            <ApiForm endpoint={endpoint} submitLabel={t("Reject")} variant="danger" success={t("Rejected.")} then="redirect" redirectTo={back} fields={[
               { name: "kind", label: "", type: "hidden", value: "reject" },
               { name: "reason", label: t("Reason"), type: "select", required: true, options: Object.entries(REJECT_REASONS).map(([value, label]) => ({ value, label: t(label) })) },
               { name: "note", label: t("Explain to the student"), type: "textarea", required: true, maxLength: 1000 },
             ]} />
           </Card>
-          {c.status !== "appealed" ? (
+          {c.status !== "appealed" && !second ? (
             <Card title={t("Ask for information")}>
-              <ApiForm endpoint={endpoint} submitLabel={t("Ask the student")} variant="secondary" success={t("Sent to the student.")} then="redirect" redirectTo="/staff/approver" fields={[
+              <ApiForm endpoint={endpoint} submitLabel={t("Ask the student")} variant="secondary" success={t("Sent to the student.")} then="redirect" redirectTo={back} fields={[
                 { name: "kind", label: "", type: "hidden", value: "ask_info" },
                 { name: "question", label: t("What do you need?"), type: "textarea", required: true, maxLength: 1000 },
               ]} />
             </Card>
           ) : null}
-          <Card title={t("Conflict of interest")}>
-            <ApiForm endpoint={endpoint} submitLabel={t("I have a conflict: give it to someone else")} variant="secondary" success={t("Recorded. The claim goes to another approver.")} then="redirect" redirectTo="/staff/approver" fields={[
+          {v.as === "approver" ? <Card title={t("Conflict of interest")}>
+            <ApiForm endpoint={endpoint} submitLabel={t("I have a conflict: give it to someone else")} variant="secondary" success={t("Recorded. The claim goes to another approver.")} then="redirect" redirectTo={back} fields={[
               { name: "kind", label: "", type: "hidden", value: "conflict" },
               { name: "note", label: t("What the conflict is"), type: "textarea", required: true, maxLength: 1000 },
             ]} />
-          </Card>
+          </Card> : null}
         </div>
       ) : null}
     </AppShell>
