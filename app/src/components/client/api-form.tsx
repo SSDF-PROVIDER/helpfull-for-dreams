@@ -23,11 +23,13 @@ export interface FieldDef {
  * A form that sends JSON to an endpoint. Shows what went wrong in plain words, moves focus to the message,
  * asks for a fresh authenticator code when the server needs one, and then refreshes the page or goes on.
  */
-export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest }: {
+export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest, refreshOnError }: {
   endpoint: string; fields: FieldDef[]; submitLabel: string; method?: string; success?: string; then?: "refresh" | "redirect" | "none";
   redirectTo?: string; reset?: boolean; confirm?: string; variant?: "primary" | "danger" | "secondary";
   /** Moves the named fields into a nested object, for example {changes: ["passingYear", "status"]} sends {changes: {...}, ...rest}. */
   nest?: Record<string, string[]>;
+  /** Error codes that mean the page itself is out of date (for example the wording changed): show the message, then reload what the page shows. */
+  refreshOnError?: string[];
 }) {
   const router = useRouter();
   const call = useApi();
@@ -58,6 +60,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
     if (!r.ok) {
       setState({ kind: "error", text: errorText(r.data.error, r.data.message), problems: r.data.problems ?? r.data.details });
       setTimeout(() => msg.current?.focus(), 0);
+      if (r.data.error && refreshOnError?.includes(r.data.error)) router.refresh();
       return;
     }
     setState({ kind: "done", text: success });

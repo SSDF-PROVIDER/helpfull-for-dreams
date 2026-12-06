@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AUTH } from "./auth-config";
 import { getPool } from "./db";
 import type { Principal } from "./authz";
+import { hasAcceptedConfidentiality } from "./confidentiality";
 import type { Role } from "./permissions";
 import { resolveSession } from "./sessions";
 
@@ -19,13 +20,15 @@ export const isStaff = (p: Principal) => p.roles.some((r) => r !== "student");
 /**
  * Every page under /staff calls this first. Not signed in goes to the sign-in page, a student goes to the
  * student area, and someone without the right role gets "not found" (we do not confirm the page exists).
+ * Anyone who holds the approver role and has not accepted the confidentiality agreement is sent to it first (issue #47), except on the agreement page itself.
  * A test fails if a staff page forgets to call it.
  */
-export async function requireStaff(opts: { roles?: Role[] } = {}): Promise<Principal> {
+export async function requireStaff(opts: { roles?: Role[]; beforeAgreement?: boolean } = {}): Promise<Principal> {
   const p = await currentPrincipal();
   if (!p) redirect("/staff/login");
   if (!isStaff(p)) redirect("/student");
   if (opts.roles && !p.roles.some((r) => opts.roles!.includes(r))) notFound();
+  if (!opts.beforeAgreement && p.roles.includes("approver") && !(await hasAcceptedConfidentiality(getPool(), p.personId))) redirect("/staff/approver/agreement");
   return p;
 }
 

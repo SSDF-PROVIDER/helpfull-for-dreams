@@ -9,6 +9,7 @@ import { GET as sponsorTicketsRoute } from "@/app/api/sponsor/tickets/route";
 import { GET as sponsorTicketGet, POST as sponsorTicketPost } from "@/app/api/sponsor/tickets/[id]/route";
 import { POST as sponsorTicketClose } from "@/app/api/sponsor/tickets/[id]/close/route";
 import { setPrincipalResolver } from "../authz";
+import { CURRENT_CONFIDENTIALITY, acceptConfidentiality } from "../confidentiality";
 import { moveClaim, submitClaim } from "../claims";
 import { destroyPersonData } from "../personal-data";
 import { makeApprover } from "./approvers-helper";
@@ -28,12 +29,21 @@ describe.skipIf(!hasDb)("message and help routes (#53)", () => {
   const as = (personId: string, role: string) => setPrincipalResolver(async () => ({ personId, roles: [role] as never }));
   const call = (route: unknown, id: string, body?: unknown, o: { origin?: string } = {}) =>
     (route as Route)(new Request(`${own}/x`, body === undefined ? { headers: { origin: o.origin ?? own } } : { method: "POST", headers: { origin: o.origin ?? own, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  /** A submitted claim; with an approver it is assigned to them. Without one it stays "submitted" so it does not add to the assignment job's work. */
   async function claim(approver: string | null = null) {
     const c = await draftClaim(db, { amountRupees: 500 });
     await submitClaim(db, { claimId: c.id, studentPersonId: c.student }, new Date(), k);
-    await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: { kind: "system" } }, new Date(), k);
-    if (approver) await db.query("UPDATE claims SET assigned_approver_id = $2, assigned_at = now() WHERE id = $1", [c.id, approver]);
+    if (approver) {
+      await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: { kind: "system" } }, new Date(), k);
+      await db.query("UPDATE claims SET assigned_approver_id = $2, assigned_at = now() WHERE id = $1", [c.id, approver]);
+    }
     return c;
+  }
+  /** An approver who has accepted the confidentiality agreement (without it, every approver route is refused). */
+  async function readyApprover() {
+    const person = await makeApprover(db);
+    await acceptConfidentiality(db, { personId: person, roles: ["approver"], version: CURRENT_CONFIDENTIALITY, accepted: true }, new Date(), k);
+    return person;
   }
 
   describe("a claim's conversation", () => {
@@ -69,8 +79,19 @@ describe.skipIf(!hasDb)("message and help routes (#53)", () => {
       expect(await empty.json()).toMatchObject({ error: "no_text" });
       expect(await (await call(studentThreadPost, c.id, { body: "x".repeat(5000) })).json()).toMatchObject({ error: "message_too_long" });
     });
+    it("an approver who has not accepted the confidentiality agreement is refused (403 agreement_required) until they do", async () => {
+      const ap = await makeApprover(db), c = await claim(ap);
+      as(ap, "approver");
+      for (const route of [approverThreadGet, approverThreadPost]) {
+        const res = await call(route, c.id, route === approverThreadPost ? { body: "hello" } : undefined);
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: "agreement_required" });
+      }
+      await acceptConfidentiality(db, { personId: ap, roles: ["approver"], version: CURRENT_CONFIDENTIALITY, accepted: true }, new Date(), k);
+      expect((await call(approverThreadPost, c.id, { body: "hello" })).status).toBe(200);
+    });
     it("the claim's approver reads and answers; another approver gets 'unknown'; sponsors may join", async () => {
-      const ap = await makeApprover(db), other = await makeApprover(db), c = await claim(ap);
+      const ap = await readyApprover(), other = await readyApprover(), c = await claim(ap);
       as(c.student, "student"); await call(studentThreadPost, c.id, { body: "question" });
       as(ap, "approver");
       expect((await call(approverThreadPost, c.id, { body: "answer" })).status).toBe(200);
@@ -91,7 +112,7 @@ describe.skipIf(!hasDb)("message and help routes (#53)", () => {
       expect((await call(studentThreadPost, c.id, { body: "é".repeat(2000) })).status).toBe(200); // 2000 characters of two bytes each is within the limit
     });
     it("once the student's details are erased, writing answers 409 'erased' and not a server error", async () => {
-      const ap = await makeApprover(db), c = await claim(ap);
+      const ap = await readyApprover(), c = await claim(ap);
       await destroyPersonData(db, c.student);
       as(ap, "approver");
       const res = await call(approverThreadPost, c.id, { body: "hello?" });
