@@ -8,6 +8,7 @@ import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
 import { formatRupees } from "@/lib/money";
+import { claimThread } from "@/lib/messages";
 import { requireStaff } from "@/lib/page-auth";
 import { DECIDABLE, REJECT_REASONS, reviewClaim } from "@/lib/review";
 
@@ -22,6 +23,7 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
     if (e instanceof DomainError) notFound();
     throw e;
   });
+  const thread = await claimThread(getPool(), id, { kind: "staff", personId: p.personId, roles: p.roles });
   const c = v.claim, endpoint = `/api/approver/claims/${c.id}/decision`, asked = c.amountRequestedPaise ?? 0;
   const second = c.status === "awaiting_second_approval";
   const open = DECIDABLE.includes(c.status) || second;
@@ -68,6 +70,16 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           { header: t("Status"), cell: (r) => t(STATUS_LABELS[r.status]) },
           { header: t("Submitted"), cell: (r) => fmtDate(r.submittedAt) },
         ]} />
+      </div>
+      <div style={{ marginTop: "1rem" }}>
+        <Card title={t("Messages with the student")}>
+          {thread.length === 0 ? <p className="muted">{t("No messages yet. You never see the student's phone or email: write to them here.")}</p> : (
+            <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
+              {thread.map((m) => <li key={m.id}><strong>{m.mine ? t("You") : m.from === "student" ? t("Student") : m.from === "approver" ? t("Approver") : t("Sponsor")}</strong> <span className="muted">{fmtDate(m.at)}</span><p style={{ whiteSpace: "pre-wrap", margin: ".25rem 0 0" }}>{m.body}</p></li>)}
+            </ul>
+          )}
+          <ApiForm endpoint={`/api/approver/claims/${c.id}/messages`} submitLabel={t("Message student")} success={t("Sent. The student was told.")} fields={[{ name: "body", label: t("Write to the student"), type: "textarea", required: true, maxLength: 2000 }]} />
+        </Card>
       </div>
       {open ? (
         <div className="stack" style={{ marginTop: "1rem" }}>

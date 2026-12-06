@@ -11,6 +11,8 @@ import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
 import { appealState } from "@/lib/appeals";
+import { claimThread } from "@/lib/messages";
+import { ApiForm } from "@/components/client/api-form";
 import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
 import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
@@ -38,7 +40,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const view = await getDraftView(db, id, p.personId).catch((e) => { if (e instanceof ClaimError) return null; throw e; });
   if (!view) notFound(); // someone else's claim looks exactly like one that is not there
   const { claim, details, category, course } = view;
-  const nav = [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }];
+  const nav = [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("Help") }];
 
   if (claim.status === "draft") {
     const ctx = await loadWizardContext(db, p.personId);
@@ -53,6 +55,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const emergency = await emergencyInfo(db, claim.id);
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
   const appeal = await appealState(db, claim, new Date());
+  const thread = await claimThread(db, claim.id, { kind: "student", personId: p.personId });
   // A rejection can be appealed once, within the appeal time (#51).
   const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
@@ -93,6 +96,24 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
             {actions.includes("cancel") ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
             ) : null}
+          </Card>
+        ) : null}
+        <Card title={t("Messages")}>
+            {thread.length === 0 ? <p className="muted">{t("No messages yet. The person reviewing your claim may write to you here.")}</p> : (
+              <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
+                {thread.map((m) => <li key={m.id}><strong>{m.mine ? t("You") : m.from === "approver" ? t("Approver") : t("Sponsor")}</strong> <span className="muted">{fmtDate(m.at)}</span><p style={{ whiteSpace: "pre-wrap", margin: ".25rem 0 0" }}>{m.body}</p></li>)}
+              </ul>
+            )}
+            <ApiForm endpoint={`/api/student/claims/${claim.id}/messages`} submitLabel={t("Send")} success={t("Sent.")} fields={[{ name: "body", label: t("Write a message"), type: "textarea", required: true, maxLength: 2000 }]} />
+          </Card>
+        {actions.includes("help") ? (
+          <Card title={t("Need help with this claim?")}>
+            <p className="muted">{t("This opens a help ticket linked to this claim. A sponsor answers within 30 days, usually much sooner.")}</p>
+            <ApiForm endpoint="/api/student/tickets" submitLabel={t("Ask for help")} then="redirect" redirectTo="/student/tickets" success={t("Your ticket was opened.")} fields={[
+              { name: "claimId", label: "", type: "hidden", value: claim.id },
+              { name: "subject", label: t("Subject"), required: true, maxLength: 200, defaultValue: t("Help with claim {ref}", { ref: claim.ref }) },
+              { name: "body", label: t("What do you need?"), type: "textarea", required: true, maxLength: 2000 },
+            ]} />
           </Card>
         ) : null}
         <DataTable<TimelineItem> caption={t("What happened")} rows={timeline} rowKey={(i) => `${i.at.toISOString()}-${i.to}`} columns={[

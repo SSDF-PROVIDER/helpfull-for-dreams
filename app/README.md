@@ -265,6 +265,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Framing: every response is `X-Frame-Options: DENY`, except the document route, which only this site's own pages may frame (`SAMEORIGIN`, `frame-ancestors 'self'`, `src/lib/security-headers.ts`).
 - Masking: the review shows the student's name, student ID and the last 4 digits of the bank account only; never mobile, email or the full account number.
 
+## Messages and help tickets (Phase 3, issue #53)
+- `src/lib/messages.ts`, `src/lib/tickets.ts`; migration `0047_messages_tickets.sql`.
+- **Messages on a claim:** a thread between the student and whoever reviews the claim (`accessOf`): the student on their own claim (`/api/student/claims/{id}/messages`), the reviewer only while the claim is theirs (`/api/approver/claims/{id}/messages`, the "Message student" box on the review page). Approvers never see the student's mobile or email; this is how they write. The other side is told in the app and by email, never SMS. Messages are kept as written.
+- **Help tickets:** the Help button on every claim opens a ticket linked to it; a student can also open one from Help (`/student/tickets`). Kinds: `help`, and `not_received` (opened by #63 through `openTicket`). Each has a ref (TK-000123) and must be answered within 30 days (the grievance response target).
+- Sponsors handle them (`/staff/sponsor/tickets`, `tickets.handle`): answer (ANSWERED, the student is told), or close with a last word (it stays closed). The student may reply until it is closed (back to OPEN). Opening a ticket as a sponsor is audited.
+- The daily `tickets-overdue` job raises a ticket past its 30 days with the sponsors, once.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

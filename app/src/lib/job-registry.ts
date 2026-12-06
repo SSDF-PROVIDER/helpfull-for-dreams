@@ -18,6 +18,7 @@ import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
 import { pauseInactiveApprovers } from "./approvers";
 import { runAssignment, sendDailySummaries } from "./assignment";
+import { alertOverdueTickets } from "./tickets";
 import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
@@ -42,6 +43,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     // Assignment (#48): round-robin to approvers, reminders near the response time, reassignment past it.
     { name: "claim-assignment", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runAssignment(pool, now)) }) },
     { name: "approver-daily-summary", schedule: dailyAt("08:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendDailySummaries(pool, now)) }) },
+    // Help tickets past the 30-day grievance target are raised with the sponsors, once (#53).
+    { name: "tickets-overdue", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertOverdueTickets(pool, now)) }) },
     // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
     { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
