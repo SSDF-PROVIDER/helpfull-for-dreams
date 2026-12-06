@@ -3,7 +3,7 @@ import { withPermission } from "@/lib/authz";
 import { saveDraft } from "@/lib/claim-form";
 import type { ClaimItem } from "@/lib/claim-form";
 import { getPool } from "@/lib/db";
-import { CLAIM_TYPES } from "@/lib/domain";
+import { CLAIM_TYPES, EMERGENCY_KINDS } from "@/lib/domain";
 import { json } from "@/lib/http";
 import { parseRupees } from "@/lib/money";
 import { domainErrorResponse } from "@/lib/route-errors";
@@ -12,7 +12,7 @@ import { domainErrorResponse } from "@/lib/route-errors";
 const text = z.string().max(2000).optional();
 const body = z.object({
   claimId: z.string().uuid().optional(), categoryId: z.string().uuid().optional(), claimType: z.enum(CLAIM_TYPES).optional(),
-  amount: z.number().nullable().optional(), purpose: text, billNumber: text, vendor: text, billDate: z.string().max(10).optional(), courseEndDate: z.string().max(10).optional(),
+  amount: z.number().nullable().optional(), purpose: text, billNumber: text, vendor: text, billDate: z.string().max(10).optional(), courseEndDate: z.string().max(10).optional(), emergencyKind: z.enum(EMERGENCY_KINDS).optional(),
   items: z.array(z.object({ description: z.string().max(2000), price: z.number() })).max(200).optional(),
 });
 

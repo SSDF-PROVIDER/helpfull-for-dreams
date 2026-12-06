@@ -221,6 +221,42 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   await c.close();
 });
 
+await flow("an emergency claim is sent without its bill, and the proof follows from the claim page", async () => {
+  const { c, p } = await newPage("student");
+  await p.goto(base + `/student/claims/new?category=${S.emergencyCategoryId}`, { waitUntil: "networkidle" });
+  await p.getByRole("heading", { name: "Which kind of claim?" }).waitFor({ timeout: 8000 });
+  await p.getByLabel("I have already paid").check();
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "The details" }).waitFor({ timeout: 8000 });
+  ok(await text(p, "What kind of emergency is it?").first().isVisible(), "emergency: the form asks which kind of emergency it is");
+  ok((await p.getByLabel(/^Bill number/).count()) === 0, "emergency: it does not ask for a bill number, a seller or a bill date");
+  ok(await text(p, "up to 7 days after you submit").first().isVisible(), "emergency: it says how long there is to send the proof");
+  await scan(p, "claim form step: emergency details");
+  await p.getByLabel("Medical").check();
+  await p.getByLabel(/^What is this claim for/).fill("Hospital admission");
+  await p.getByLabel(/^Amount/).fill("4000");
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Your documents" }).waitFor({ timeout: 8000 });
+  await p.getByRole("button", { name: "Next" }).click();
+  await p.getByRole("heading", { name: "Check and send" }).waitFor({ timeout: 8000 });
+  ok((await text(p, "Your bill is missing.").count()) === 0, "emergency: a missing bill is not called out");
+  await p.getByLabel(/I have read this declaration/).check();
+  await p.getByRole("button", { name: "Submit the claim" }).click();
+  await p.waitForURL(base + "/student", { timeout: 8000 });
+  const row = p.locator("li", { hasText: S.emergencyCategoryName });
+  ok(await row.getByText("Waiting for an approver").isVisible(), "emergency: submitted without the bill, and waiting for a person (never automatic)");
+  await row.getByRole("link", { name: /^Open SSDF-/ }).click();
+  await p.getByRole("heading", { name: /^Claim SSDF-/ }).waitFor({ timeout: 8000 });
+  ok(await text(p, "Please send your proof by").first().isVisible(), "emergency: the claim page says by when to send the proof");
+  await scan(p, "claim detail: an emergency claim waiting for proof");
+  await p.getByLabel(/Photo or PDF of your proof/).setInputFiles({ name: "report.png", mimeType: "image/png", buffer: uniquePng() });
+  await p.getByRole("button", { name: "Send proof" }).click();
+  await text(p, "We have your proof.").first().waitFor({ timeout: 8000 });
+  ok(true, "emergency: after sending, the page says the proof was received");
+  await scan(p, "claim detail: an emergency claim with its proof");
+  await c.close();
+});
+
 await flow("a bill used on an earlier claim flags the new one, and the student is told only that it is being checked", async () => {
   const { c, p } = await newPage("student");
   await p.goto(base + `/student/claims/new?category=${S.fraudCategoryId}`, { waitUntil: "networkidle" });

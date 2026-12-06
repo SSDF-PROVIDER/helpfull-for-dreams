@@ -42,6 +42,8 @@ const courseCategory = await approveCategoryChange(db, { id: courseId, approvedB
 // a category of its own for the repeated-bill check, with room for the amount (the other categories are used up by earlier claims)
 const fraudId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Stationery ${tag}`, group: "Education", description: "Notebooks and pens", supportPeriod: "per_year", minPaise: 20000, typicalPaise: 100000, maxPaise: 1000000, claimTypes: ["reimbursement", "advance"], health: false, emergency: false } });
 const fraudCategory = await approveCategoryChange(db, { id: fraudId, approvedBy: sponsor2.personId });
+const emergencyId = await proposeCategoryChange(db, { proposedBy: sponsor.personId, op: "create", reason: "cost survey", data: { name: `Emergency ${tag}`, group: "Emergency", description: "Medical, accident, death in the family, disaster", supportPeriod: "per_year", minPaise: 50000, typicalPaise: 500000, maxPaise: 5000000, claimTypes: ["reimbursement", "advance"], health: false, emergency: true } });
+const emergencyCategory = await approveCategoryChange(db, { id: emergencyId, approvedBy: sponsor2.personId });
 
 // a real staff account (with authenticator) so the sign-in screen can be tried for real
 const email = `login.${tag}@example.org`;
@@ -91,6 +93,6 @@ await proposeStaff(db, { proposedBy: ownerA.personId, name: "Kavitha Sponsor", e
 await proposeDeactivation(db, { proposedBy: ownerA.personId, personId: sponsor.personId, role: "sponsor" }).catch(() => undefined);
 
 mkdirSync(process.env.E2E_OUT ?? "./e2e-out", { recursive: true });
-writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, courseCategoryId: courseCategory.categoryId, courseCategoryName: `Course ${tag}`, fraudCategoryId: fraudCategory.categoryId, fraudCategoryName: `Stationery ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, editStudentId: editId, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
+writeFileSync((process.env.E2E_OUT ?? "./e2e-out") + "/session.json", JSON.stringify({ ownerA: ownerA.token, ownerB: ownerB.token, admin: admin.token, sponsor: sponsor.token, sponsor2: sponsor2.token, categoryId: category.categoryId, categoryName: `Books ${tag}`, courseCategoryId: courseCategory.categoryId, courseCategoryName: `Course ${tag}`, fraudCategoryId: fraudCategory.categoryId, emergencyCategoryId: emergencyCategory.categoryId, emergencyCategoryName: `Emergency ${tag}`, fraudCategoryName: `Stationery ${tag}`, student: ver.token, login: { email, secret }, studentId: sid, editStudentId: editId, fbToken: fb.applicationToken, kavithaEmail, fbStudentId: `24CS0999${tag.slice(-2)}`, quarantineStudentId: `24CS0888${tag.slice(-2)}` }, null, 1));
 console.log("seeded");
 await db.end();

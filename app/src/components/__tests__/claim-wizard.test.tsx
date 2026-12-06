@@ -9,8 +9,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const books: WizardCategory = { id: "c1", name: "Books", group: "Education", description: "", period: "each year", maxText: "₹3,000", leftText: "₹3,000 left.", claimTypes: ["reimbursement", "advance"], emergency: false, course: false, blocked: {} };
 const declaration = { version: "v", paragraphs: ["I declare it is true."] };
-const courseTerms = { firstPartPct: 60, proofDays: 30 };
-const render1 = (categories: WizardCategory[] = [books]) => render(<ClaimWizard categories={categories} declaration={declaration} courseTerms={courseTerms} />);
+const terms = { firstPartPct: 60, proofDays: 30, emergencyProofDays: 7 };
+const render1 = (categories: WizardCategory[] = [books]) => render(<ClaimWizard categories={categories} declaration={declaration} terms={terms} />);
 const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
 const heading = (name: string) => screen.getByRole("heading", { name });
 const saves = (body: unknown = { id: "claim-1", expiresAt: null }) => vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
@@ -97,5 +97,42 @@ describe("the claim form screen", () => {
     render1();
     next();
     expect(screen.getByRole("alert").textContent).toContain("Choose what you are claiming for.");
+  });
+});
+
+describe("an emergency claim on the form", () => {
+  const emergency: WizardCategory = { ...books, id: "e1", name: "Emergency help", emergency: true, claimTypes: ["reimbursement", "advance"] };
+  const toEmergencyDetails = () => { fireEvent.click(screen.getByLabelText(/Emergency help/)); next(); fireEvent.click(screen.getByLabelText(/I have already paid/)); next(); heading("The details"); };
+  it("asks which kind of emergency it is, tells how long there is to send proof, and does not ask for bill details", () => {
+    render1([emergency]);
+    toEmergencyDetails();
+    expect(screen.getByText("What kind of emergency is it?")).toBeTruthy();
+    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(screen.getByText(/up to 7 days after you submit/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Bill number/)).toBeNull();
+    expect(screen.queryByLabelText(/Seller/)).toBeNull();
+  });
+  it("sends the chosen kind with the draft", async () => {
+    saves();
+    render1([emergency]);
+    toEmergencyDetails();
+    fireEvent.click(screen.getByLabelText("Accident"));
+    fireEvent.change(screen.getByLabelText(/^What is this claim for/), { target: { value: "Road accident" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "800" } });
+    next();
+    await waitFor(() => heading("Your documents"));
+    const sent = JSON.parse((vi.mocked(fetch).mock.calls[0]![1] as RequestInit).body as string);
+    expect(sent).toMatchObject({ emergencyKind: "accident", purpose: "Road accident" });
+  });
+  it("an ordinary category shows no emergency question, and a day count that follows the rules", () => {
+    render(<ClaimWizard categories={[books]} declaration={declaration} terms={{ ...terms, emergencyProofDays: 3 }} />);
+    toDetails(/I have already paid/);
+    expect(screen.queryByText("What kind of emergency is it?")).toBeNull();
+    expect(screen.getByLabelText(/Bill number/)).toBeTruthy();
+  });
+  it("shows the number of days from the rules, not a fixed one", () => {
+    render(<ClaimWizard categories={[emergency]} declaration={declaration} terms={{ ...terms, emergencyProofDays: 3 }} />);
+    toEmergencyDetails();
+    expect(screen.getByText(/up to 3 days after you submit/)).toBeTruthy();
   });
 });

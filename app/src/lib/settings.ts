@@ -44,6 +44,7 @@ export const SETTINGS = {
   // time limits
   approver_sla_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Time an approver has to decide" },
   emergency_sla_working_hours: { kind: "int", default: 8, min: 1, max: 72, unit: "hours", description: "Working hours to decide an Emergency claim" },
+  emergency_proof_days: { kind: "int", default: 7, min: 1, max: 30, unit: "days", description: "Days after an Emergency claim to send its proof" },
   draft_expiry_days: { kind: "int", default: 30, min: 1, max: 365, unit: "days", description: "A draft claim expires after" },
   info_requested_expiry_days: { kind: "int", default: 14, min: 1, max: 90, unit: "days", description: "Time a student has to answer a request for information" },
   partly_approved_reply_days: { kind: "int", default: 7, min: 1, max: 60, unit: "days", description: "Time to accept or cancel a part-approved claim" },
