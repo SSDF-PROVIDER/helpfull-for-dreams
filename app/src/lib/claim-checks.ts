@@ -27,23 +27,26 @@ export interface BlockFacts {
   eligible: { ok: boolean; reason?: string };
   overdueBill: Ref | null;
   unbilledAdvances: Ref[];
-  unfinishedCourse: Ref | null;
+  /** Courses not finished yet, oldest first. */
+  unfinishedCourses: Ref[];
   maxUnbilledAdvances: number;
+  maxUnfinishedCourses: number;
 }
 
 /** What is true about the student right now, read once (the home page then checks every category against it). */
 export async function blockFacts(db: Db, studentPersonId: string, now = new Date()): Promise<BlockFacts> {
   const state = await studentClaimState(db, studentPersonId, now);
+  const rules = (await currentRuleSet(db)).values;
   const refs = async (sql: string, params: unknown[]) => (await db.query<Ref>(sql, [studentPersonId, ...params])).rows;
   const [overdue, advances, course] = await Promise.all([
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND status = 'bill_overdue' ORDER BY submitted_at LIMIT 1", []),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'advance' AND status <> ALL($2) ORDER BY created_at", [ADVANCE_BILL_DONE]),
-    refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'staged' AND status <> ALL($2) ORDER BY created_at LIMIT 1", [COURSE_ENDED]),
+    refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'staged' AND status <> ALL($2) ORDER BY created_at", [COURSE_ENDED]),
   ]);
   return {
     eligible: { ok: state.eligible, reason: state.eligible ? undefined : state.reason },
-    overdueBill: overdue[0] ?? null, unbilledAdvances: advances, unfinishedCourse: course[0] ?? null,
-    maxUnbilledAdvances: (await currentRuleSet(db)).values.unbilled_advances_per_student,
+    overdueBill: overdue[0] ?? null, unbilledAdvances: advances, unfinishedCourses: course,
+    maxUnbilledAdvances: rules.unbilled_advances_per_student, maxUnfinishedCourses: rules.course_unfinished_per_student,
   };
 }
 
@@ -57,7 +60,13 @@ export function blocksFor(f: BlockFacts, o: { claimType?: ClaimType; emergency?:
     const first = f.unbilledAdvances[0]!;
     out.push({ code: "unbilled_advance", message: `You already have an advance (${first.ref}) whose bill is not verified yet. A new advance can start after that.`, action: { label: "Open that claim", href: `/student/claims/${first.id}` } });
   }
-  if (o.claimType === "staged" && f.unfinishedCourse) out.push({ code: "unfinished_course", message: `You already have a course (${f.unfinishedCourse.ref}) that is not finished. A new course can start after that.`, action: { label: "Open that claim", href: `/student/claims/${f.unfinishedCourse.id}` } });
+  if (o.claimType === "staged" && f.unfinishedCourses.length >= f.maxUnfinishedCourses) {
+    const first = f.unfinishedCourses[0]; // none when the rules allow no unfinished course at all
+    out.push({
+      code: "unfinished_course", message: first ? `You already have a course (${first.ref}) that is not finished. A new course can start after that.` : "A new course cannot be started now.",
+      ...(first ? { action: { label: "Open that claim", href: `/student/claims/${first.id}` } } : {}),
+    });
+  }
   return out;
 }
 

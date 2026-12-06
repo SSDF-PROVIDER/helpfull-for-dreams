@@ -7,6 +7,7 @@ import { allowanceFor } from "./allowance";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
 import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
+import { routeClaim } from "./routing";
 import type { Claim } from "./claims";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -194,7 +195,9 @@ export async function submitDraft(
     await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
     await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
     // The fraud checks: a hit moves the claim on to FLAGGED, with what it matched kept for the approver.
-    const { claim: submitted } = await checkAndFlag(db, claim.id, now, keys);
+    const checked = await checkAndFlag(db, claim.id, now, keys);
+    // Then routing: approved automatically (and handed to the funds step), or put in the queue of an approver or a sponsor.
+    const { claim: submitted } = await routeClaim(db, claim.id, checked.hits, now, keys);
     if (claim.claimType === "staged") {
       // A course is paid in two parts: the share paid first, and when the proof of completion is due, both from the rules in force now.
       const rules = (await ruleSetVersion(db, submitted.ruleVersion))!.values;
