@@ -252,6 +252,14 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Sponsor fall-back:** a claim no approver could take (routing reason `no_approver`) is decided by a sponsor (`/staff/sponsor/claims`, `GET /api/sponsor/claims`). A sponsor may reject or ask for information alone; a sponsor's approval always waits for a second person (another sponsor, or an approver it is then assigned to). Course claims are not here (#54).
 - The review and decision routes (`/api/approver/claims/{id}`, `.../decision`) serve sponsors too; the server decides in which role from the claim.
 
+## Watermarked document viewer and masking (Phase 3, issue #52)
+- `src/lib/watermark.ts` (uses `pdf-lib`), `src/lib/viewer.ts`; `GET /api/approver/claims/{id}/documents/{versionId}`; page `/staff/approver/claims/{id}/documents/{versionId}`, linked from each document on the review page.
+- A claim's document opens only for whoever may review the claim (`accessOf`: the approver it is assigned to, health-cleared for a health claim; a sponsor deciding it). Only after the virus scan passed; every opening is in the audit log.
+- What is sent is always a PDF with the reader's name, a short id and the India time across every page and along the bottom (an image becomes a page). The standard PDF fonts write Latin text only: other characters become "?", the short id keeps the mark traceable. A file that cannot be read this way (damaged, password-protected) is refused in words, never sent as it is.
+- Served inline, never cached; the viewer page hides the PDF toolbar and offers no download. A browser can still save what it shows, but the saved copy carries the watermark (screenshots are covered by the confidentiality agreement).
+- Framing: every response is `X-Frame-Options: DENY`, except the document route, which only this site's own pages may frame (`SAMEORIGIN`, `frame-ancestors 'self'`, `src/lib/security-headers.ts`).
+- Masking: the review shows the student's name, student ID and the last 4 digits of the bank account only; never mobile, email or the full account number.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;
