@@ -30,7 +30,7 @@ export const POST = withPermission("claim.decide", async (req, { principal }, ro
       if (amountPaise === null || amountPaise === 0) return json({ error: "invalid", message: "Enter the amount in rupees (up to 2 decimals)" }, 400);
       decision = { kind: "approve_part", amountPaise, note: b.note };
     } else decision = b;
-    return json(await decideClaim(getPool(), { claimId: id, approverPersonId: principal.personId, decision }));
+    return json(await decideClaim(getPool(), { claimId: id, personId: principal.personId, roles: principal.roles, decision }));
   } catch (e) {
     return domainErrorResponse(e);
   }

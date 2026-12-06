@@ -245,6 +245,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Decisions:** approve (over the second-approval threshold it waits for a second approver, #50; otherwise it is approved and funded at once), approve part (less than asked, with why; the student accepts), reject (a reason from a fixed list plus an explanation), ask for information (the claim stays with the approver), conflict of interest (recorded; the claim goes back to round-robin). Approving checks the limit and today's cap (`assertMayApprove`, #46). The student is told of each decision.
 - An approver may check only a bill in their own queue (or an unassigned one); a sponsor may check any.
 
+## Second approval and sponsor fall-back (Phase 3, issue #50)
+- In `src/lib/review.ts` (`accessOf`, `decideClaim`, `sponsorQueue`) and `src/lib/assignment.ts`.
+- **Second approval:** an approved amount over the threshold (`two_approver_threshold_paise`, checked on the approved amount) goes to AWAITING 2ND APPROVAL and is assigned round-robin to an approver other than the first (#48's engine, at once if one is free). The second person confirms or rejects; they never change the amount. Nobody free: the sponsors are told once, and any sponsor who did not approve first may give it. The same person never gives both approvals (refused with `same_person`).
+- **A part over the threshold** is confirmed by the second person first and then goes to the student (a new status move, AWAITING 2ND APPROVAL -> PARTLY APPROVED, migration 0046).
+- **Sponsor fall-back:** a claim no approver could take (routing reason `no_approver`) is decided by a sponsor (`/staff/sponsor/claims`, `GET /api/sponsor/claims`). A sponsor may reject or ask for information alone; a sponsor's approval always waits for a second person (another sponsor, or an approver it is then assigned to). Course claims are not here (#54).
+- The review and decision routes (`/api/approver/claims/{id}`, `.../decision`) serve sponsors too; the server decides in which role from the claim.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

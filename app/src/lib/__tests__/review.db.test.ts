@@ -15,7 +15,7 @@ describe.skipIf(!hasDb)("approver dashboard and claim review (#49)", () => {
   afterAll(() => db.end());
   // Approvers other files left behind would share the round-robin: they are paused, so each test has only its own.
   beforeEach(() => db.query("UPDATE approvers SET status = 'paused', pause_reason = 'set aside by a test' WHERE status = 'active'"));
-  const decide = (claimId: string, approverPersonId: string, decision: Decision, now = new Date()) => decideClaim(db, { claimId, approverPersonId, decision }, now, k);
+  const decide = (claimId: string, approverPersonId: string, decision: Decision, now = new Date()) => decideClaim(db, { claimId, personId: approverPersonId, roles: ["approver"], decision }, now, k);
   const assignee = async (id: string) => (await db.query<{ a: string | null }>("SELECT assigned_approver_id AS a FROM claims WHERE id = $1", [id])).rows[0]!.a;
   const inbox = async (person: string, template: string) => (await db.query<{ vars: Record<string, string> }>("SELECT vars FROM notifications WHERE person_id = $1 AND template = $2", [person, template])).rows;
   /** An advance above the category's Min: routed to an approver and assigned to the only active one. */
@@ -39,7 +39,7 @@ describe.skipIf(!hasDb)("approver dashboard and claim review (#49)", () => {
     const ap = await makeApprover(db);
     const c = await claimFor();
     const other = await makeApprover(db);
-    await expect(reviewClaim(db, { claimId: c.id, approverPersonId: other }, new Date(), {}, k)).rejects.toMatchObject({ code: "not_found", status: 404 });
+    await expect(reviewClaim(db, { claimId: c.id, personId: other, roles: ["approver"] }, new Date(), {}, k)).rejects.toMatchObject({ code: "not_found", status: 404 });
     await expect(decide(c.id, other, { kind: "approve" })).rejects.toMatchObject({ code: "not_found" });
     expect((await getClaim(db, c.id))!.status).toBe("awaiting_approver");
     expect(await assignee(c.id)).toBe(ap);
@@ -111,7 +111,7 @@ describe.skipIf(!hasDb)("approver dashboard and claim review (#49)", () => {
     const c = await submittedClaim(db, who, await categoryWith(db), "advance", 500);
     expect((await getClaim(db, c.id))!.status).toBe("flagged");
     expect(await assignee(c.id)).toBe(ap);
-    const v = await reviewClaim(db, { claimId: c.id, approverPersonId: ap }, new Date(), {}, k);
+    const v = await reviewClaim(db, { claimId: c.id, personId: ap, roles: ["approver"] }, new Date(), {}, k);
     expect(v.student).toMatchObject({ personId: who, flagged: true });
     expect(v.student.name).not.toBeNull();
     expect(v.claim.ref).toBe(c.ref);
