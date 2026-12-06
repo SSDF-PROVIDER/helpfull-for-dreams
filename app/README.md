@@ -196,6 +196,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - The student uploads the certificate, result or letter (`POST /api/student/claims/{id}/proof`) before the due date. A sponsor reviews it (`POST /api/sponsor/claims/{id}/proof-review`, `course.decide_and_verify_proof`). **Verified:** part 2, the rest of the approved amount, is set aside (READY TO PAY), or joins the funds queue when the fund is short (a new move, PROOF SUBMITTED → WAITING FOR FUNDS). Once paid and confirmed the claim is SETTLED. **Rejected** (with what is wrong): the student uploads again before the due date. After the due date it is PROOF OVERDUE. Every review is kept.
 - Past the due date with no proof: new claims are blocked at once (not Emergency, checked against the date), the claim moves to PROOF OVERDUE, and part 2 is never paid. The part already paid goes to recovery (#73). A proof under review is not overdue.
 
+## Recurring monthly claims (Phase 5, issue #75)
+- `src/lib/recurring.ts`. After a first month's reimbursement in a monthly category (hostel, mess, bus pass, internet) is approved, the student turns on "repeat monthly" (`POST /api/student/claims/{id}/repeat`). It runs to the end of the semester. `GET /api/student/recurring` lists the student's repeats; `POST /api/student/recurring/{id}/stop` turns one off.
+- **Each month needs the student's confirmation**: the daily `recurring-claims` job reminds them, and nothing is claimed until they confirm with that month's receipt (`POST /api/student/recurring/{id}/confirm`, multipart: file, billNumber, billDate, amountPaise, declarationVersion, accepted). That makes and submits the month's claim, once per month. The same amount as the first month is approved automatically (routing reason `auto_recurring`, unless the fraud checks flag it or it needs a second approver); a different amount goes through normal approval.
+- **It stops** on any change of the student's status (at once), when the category is retired, at the end of the semester, or when the student turns it off. A stopped repeat stays stopped; the student turns on a new one.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

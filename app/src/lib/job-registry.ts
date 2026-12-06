@@ -15,6 +15,7 @@ import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
+import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
 import { expireStaleActions } from "./two-person";
 
@@ -38,6 +39,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "bill-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runBillClocks(pool, now)) }) },
     // Course completion proof (#74): reminders 7 days before and on the last day, then PROOF OVERDUE.
     { name: "proof-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runProofClocks(pool, now)) }) },
+    // Recurring monthly claims (#75): stops repeats that must stop, reminds students to confirm the month.
+    { name: "recurring-claims", schedule: dailyAt("08:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runRecurringClaims(pool, now)) }) },
     // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
     { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
     { name: "unconfirmed-payments-alert", schedule: dailyAt("09:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnconfirmedPayments(pool, now)) }) },
