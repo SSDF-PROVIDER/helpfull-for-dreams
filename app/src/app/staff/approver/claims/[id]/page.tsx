@@ -11,6 +11,7 @@ import { DomainError } from "@/lib/domain-error";
 import { MESSAGE_LIMITS, MessageError, threadFor } from "@/lib/messaging";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
+import { postCheckPanel } from "@/lib/post-checks";
 import { DECIDABLE, REJECT_REASONS, reviewClaim } from "@/lib/review";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +28,12 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
   // The conversation with the student: the claim's own approver and the sponsors have it. A second approver does not, and sees no card.
   const thread = await threadFor(getPool(), { claimId: v.claim.id, viewer: { personId: p.personId, role: v.as } }).catch((e: unknown) => { if (e instanceof MessageError) return null; throw e; });
   const c = v.claim, endpoint = `/api/approver/claims/${c.id}/decision`, asked = c.amountRequestedPaise ?? 0;
+  // A post-check of an automatic approval (#55): open, it is what this person is here to do.
+  const check = await postCheckPanel(getPool(), c);
+  const checking = check !== null && check.outcome === null;
   const second = c.status === "awaiting_second_approval";
   const open = DECIDABLE.includes(c.status) || second;
-  const back = v.as === "sponsor" ? "/staff/sponsor/claims" : "/staff/approver";
+  const back = checking && v.as === "sponsor" ? "/staff/sponsor/post-checks" : v.as === "sponsor" ? "/staff/sponsor/claims" : "/staff/approver";
   const approved = c.amountApprovedPaise ?? asked;
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
@@ -80,6 +84,23 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
             <MessageList messages={thread} empty={t("No messages yet.")} />
             <ApiForm endpoint={`/api/${v.as}/claims/${c.id}/messages`} submitLabel={t("Send message")} success={t("Sent.")}
               fields={[{ name: "body", label: t("Your message"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
+          </Card>
+        </div>
+      ) : null}
+      {checking ? (
+        <div className="stack" style={{ marginTop: "1rem" }}>
+          <Alert kind="info" title={t("Post-check")}><p>{t("This claim was approved automatically and chosen for a check. Would you have approved it? A failure flags the claim and the student (every later claim of theirs needs a person), and the sponsors decide what to recover.")}</p></Alert>
+          <Card title={t("It should have been approved")}>
+            <ApiForm endpoint={`/api/approver/claims/${c.id}/post-check`} submitLabel={t("Passed")} success={t("Recorded.")} then="redirect" redirectTo={back} fields={[
+              { name: "outcome", label: "", type: "hidden", value: "passed" },
+              { name: "note", label: t("Note (optional)"), type: "textarea", maxLength: 1000 },
+            ]} />
+          </Card>
+          <Card title={t("It should not have been approved")}>
+            <ApiForm endpoint={`/api/approver/claims/${c.id}/post-check`} submitLabel={t("Failed")} variant="danger" success={t("Recorded. The sponsors decide what to recover.")} then="redirect" redirectTo={back} fields={[
+              { name: "outcome", label: "", type: "hidden", value: "failed" },
+              { name: "note", label: t("What was wrong"), type: "textarea", required: true, maxLength: 1000 },
+            ]} />
           </Card>
         </div>
       ) : null}

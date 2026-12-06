@@ -95,13 +95,13 @@ export async function listUnaccounted(db: Db, now = new Date(), limit = 200): Pr
 }
 
 /** A student who can still be paid (so a deduction can be taken): not graduated, expired or dropped out. */
-async function stillStudying(db: Db, personId: string): Promise<boolean> {
+export async function stillStudying(db: Db, personId: string): Promise<boolean> {
   const s = (await db.query<{ status: string }>("SELECT status FROM students WHERE person_id = $1", [personId])).rows[0];
   return s?.status === "active" || s?.status === "suspended";
 }
 
 /** A line in the claim's timeline (kind 'recovery'). */
-async function recoveryEvent(db: Db, claimId: string, by: { personId: string; role: StaffRole } | null, reason: string, now: Date): Promise<void> {
+export async function recoveryEvent(db: Db, claimId: string, by: { personId: string; role: StaffRole } | null, reason: string, now: Date): Promise<void> {
   await db.query(
     "INSERT INTO claim_events (claim_id, kind, actor_person_id, actor_role, reason, occurred_at) VALUES ($1,'recovery',$2,$3,$4,$5)",
     [claimId, by?.personId ?? null, by?.role ?? "system", reason, now],

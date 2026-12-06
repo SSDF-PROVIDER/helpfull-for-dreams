@@ -1,3 +1,4 @@
+import { postCheckRole } from "./post-checks";
 import type { Pool } from "pg";
 import { ApproverError, approvedToday, assertMayApprove, getApprover, returnStudentClaims, touchApprover } from "./approvers";
 import { logView } from "./audit";
@@ -118,6 +119,9 @@ export interface Decider { personId: string; roles: readonly string[] }
  * course claim (#54).
  */
 export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderRole | null> {
+  // Whoever may do the claim's open post-check (#55) sees it too; nothing on it is decidable, so that is all they can do.
+  const check = await postCheckRole(db, c.id, who);
+  if (check) return check;
   const category = (await getCategoryVersion(db, c.categoryVersionId))!;
   const assignee = (await db.query<{ a: string | null }>("SELECT assigned_approver_id AS a FROM claims WHERE id = $1", [c.id])).rows[0]!.a;
   if (who.roles.includes("approver") && assignee === who.personId) {

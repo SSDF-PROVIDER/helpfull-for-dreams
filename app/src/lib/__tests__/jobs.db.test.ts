@@ -109,6 +109,9 @@ describe.skipIf(!hasDb)("scheduled jobs (#27)", () => {
   });
 
   it("every built-in job runs without error, and housekeeping can run twice", async () => {
+    // Emails other files left queued (a notice to every sponsor in a shared database runs to thousands) are set aside, as
+    // the notifications test does: sending them all here is not what this test checks, and took past its time limit.
+    await db.query("UPDATE notification_deliveries SET status = 'skipped', error = 'left by an earlier test file' WHERE status = 'queued'");
     const jobs = buildJobs({ delivery: new Capture() });
     expect(jobs.map((j) => j.name)).toEqual(expect.arrayContaining(["notifications-dispatch", "contact-changes-due", "recoveries-due", "proof-images-purge", "two-person-expire", "housekeeping"]));
     expect(new Set(jobs.map((j) => j.name)).size).toBe(jobs.length);
