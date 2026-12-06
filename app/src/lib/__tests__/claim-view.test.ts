@@ -9,7 +9,7 @@ const category = (over: Partial<CategoryVersion> = {}): CategoryVersion => ({
   id: "v1", categoryId: "c1", version: 1, name: "Books", group: "Education", description: "", supportPeriod: "per_year", minPaise: rupees(500), typicalPaise: rupees(1500), maxPaise: rupees(3000),
   claimTypes: ["reimbursement", "advance"], health: false, emergency: false, retired: false, reason: null, createdAt: new Date(), ...over,
 });
-const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, unbilledAdvances: [], unfinishedCourse: null, maxUnbilledAdvances: 1 };
+const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, overdueProof: null, unbilledAdvances: [], unfinishedCourse: null, maxUnbilledAdvances: 1 };
 const allowance = (left: number): Allowance => ({ maxPaise: rupees(3000), usedPaise: rupees(3000) - rupees(left), leftPaise: rupees(left), window: null });
 
 describe("a category as the claim form shows it", () => {

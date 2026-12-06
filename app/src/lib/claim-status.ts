@@ -39,7 +39,8 @@ export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> 
   bill_submitted: ["bill_verified", "bill_overdue"],
   bill_verified: ["settled", "returned", "adjusted", "written_off"],
   awaiting_completion_proof: ["proof_submitted", "proof_overdue", "payment_returned"],
-  proof_submitted: ["ready_to_pay", "awaiting_completion_proof", "proof_overdue"],
+  // A verified proof releases part 2: set aside at once, or in the funds queue when the fund is short (#74).
+  proof_submitted: ["ready_to_pay", "waiting_for_funds", "awaiting_completion_proof", "proof_overdue"],
   proof_overdue: ["proof_submitted", "returned", "adjusted", "written_off"],
   // A bank can send the money back days after a payment was confirmed (#65), so SETTLED can still become PAYMENT RETURNED.
   settled: ["payment_returned"], returned: [], adjusted: [], written_off: [], cancelled: [], expired: [],

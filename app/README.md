@@ -169,6 +169,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Same bank account** paid `same_account_hold_count` (3) times in `same_account_hold_days` (7), across all students (a keyed fingerprint of the account; the number stays encrypted): the next payment to it is held until a sponsor reviews it with a note (`POST /api/money/ready-to-pay/{claimId}/review-hold`).
 - More than `manual_payments_per_day` (15) payments in a day: sponsors are told once (time for bulk payouts).
 
+## Course completion proof (Phase 5, issue #74)
+- `src/lib/course-proof.ts`. After a course's first part is paid the claim is AWAITING COMPLETION PROOF until `proof_due_at` (course end + `course_proof_due_days` [30], India time). Reminders go 7 days before and on the last day (`proof-clocks` job, quiet hours respected).
+- The student uploads the certificate, result or letter (`POST /api/student/claims/{id}/proof`) before the due date. A sponsor reviews it (`POST /api/sponsor/claims/{id}/proof-review`, `course.decide_and_verify_proof`). **Verified:** part 2, the rest of the approved amount, is set aside (READY TO PAY), or joins the funds queue when the fund is short (a new move, PROOF SUBMITTED → WAITING FOR FUNDS). Once paid and confirmed the claim is SETTLED. **Rejected** (with what is wrong): the student uploads again before the due date. After the due date it is PROOF OVERDUE. Every review is kept.
+- Past the due date with no proof: new claims are blocked at once (not Emergency, checked against the date), the claim moves to PROOF OVERDUE, and part 2 is never paid. The part already paid goes to recovery (#73). A proof under review is not overdue.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

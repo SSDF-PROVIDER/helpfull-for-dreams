@@ -35,8 +35,9 @@ export class FundsError extends DomainError {
 }
 
 /**
- * What is paid now: the approved amount, or the first part of a staged (course) claim, at the share the claim was
- * submitted with (stored on the claim, #43; the rules in force then when none was stored).
+ * What is paid now: the approved amount, or for a staged (course) claim the first part, at the share the claim was
+ * submitted with (stored on the claim, #43; the rules in force then when none was stored), and once that part is paid
+ * the rest (#74).
  */
 export async function amountDueNow(db: Db, c: Claim): Promise<number> {
   const amount = c.amountApprovedPaise ?? c.amountRequestedPaise;
@@ -44,7 +45,9 @@ export async function amountDueNow(db: Db, c: Claim): Promise<number> {
   if (c.claimType !== "staged") return amount;
   const stored = (await db.query<{ first_part_pct: number | null }>("SELECT first_part_pct FROM claims WHERE id = $1", [c.id])).rows[0]?.first_part_pct ?? null;
   const pct = stored ?? (await ruleSetVersion(db, c.ruleVersion))!.values.course_first_part_pct;
-  return Math.floor((amount * pct) / 100);
+  const first = Math.floor((amount * pct) / 100);
+  const firstPaid = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND tranche_no = 1 AND status <> 'returned'", [c.id]);
+  return firstPaid.rows.length > 0 ? amount - first : first;
 }
 
 interface QueueRow { id: string; ref: string; emergency: boolean; approved_at: Date; status_changed_at: Date }
@@ -114,7 +117,8 @@ async function serve(db: Db, now: Date, keys: Keys, newcomer?: { claim: Claim; e
 export async function fundApprovedClaim(db: Db, p: { claimId: string; actor: Actor }, now = new Date(), keys: Keys = getKeys()): Promise<"ready_to_pay" | "waiting_for_funds"> {
   await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.fundsQueue]);
   const c = await getClaim(db, p.claimId, { lock: true });
-  if (!c || (c.status !== "approved" && c.status !== "auto_approved")) throw new FundsError("not_approved", "Only an approved claim can be funded");
+  // An approved claim, or a course whose completion proof was just verified (its part 2, #74).
+  if (!c || (c.status !== "approved" && c.status !== "auto_approved" && c.status !== "proof_submitted")) throw new FundsError("not_approved", "Only an approved claim can be funded");
   const emergency = (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
   // The queue is served first with this claim in its place, so it never takes money ahead of an older claim.
   const r = await serve(db, now, keys, { claim: c, emergency, actor: p.actor });

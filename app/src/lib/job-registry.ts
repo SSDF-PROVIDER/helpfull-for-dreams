@@ -1,5 +1,6 @@
 import { closeFinishedBankChanges } from "./bank";
 import { runClaimTimers } from "./claims";
+import { runProofClocks } from "./course-proof";
 import { alertIfPoolLow, processFundsQueue } from "./funds";
 import { retryReturnedPayments } from "./payment-returns";
 import { alertUnconfirmedPayments } from "./payments";
@@ -32,6 +33,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
+    // Course completion proof (#74): reminders 7 days before and on the last day, then PROOF OVERDUE.
+    { name: "proof-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runProofClocks(pool, now)) }) },
     // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
     { name: "funds-queue", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await processFundsQueue(pool, now)) }) },
     { name: "unconfirmed-payments-alert", schedule: dailyAt("09:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnconfirmedPayments(pool, now)) }) },
