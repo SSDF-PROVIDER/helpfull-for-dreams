@@ -216,9 +216,10 @@ describe.skipIf(!hasDb)("routing and automatic approval (#39)", () => {
     });
     it("an emergency goes to an approver, however small", async () => {
       const s = await student(db), cat = await category({ emergency: true });
-      const { id, claim } = await advance(s, cat, 100);
+      const view = await saveDraft(db, { studentPersonId: s, categoryId: cat, claimType: "advance", ...draftInput("advance", 100), emergencyKind: "accident" }, new Date(), k);
+      const claim = await submit(s, view.claim.id);
       expect(claim.status).toBe("awaiting_approver");
-      expect(await decision(id)).toMatchObject({ route: "approver", reasons: ["emergency"] });
+      expect(await decision(view.claim.id)).toMatchObject({ route: "approver", reasons: ["emergency"] });
     });
     it("a course goes to a SPONSOR: paid in two parts, and a reimbursement in a course category too", async () => {
       const s = await student(db), cat = await category({ claimTypes: COURSE_TYPES });

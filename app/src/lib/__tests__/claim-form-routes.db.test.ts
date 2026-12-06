@@ -3,6 +3,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { POST as saveRoute } from "@/app/api/student/claims/route";
 import { POST as submitRoute } from "@/app/api/student/claims/[id]/submit/route";
 import { POST as documentRoute } from "@/app/api/student/claims/[id]/documents/route";
+import { POST as proofRoute } from "@/app/api/student/claims/[id]/emergency-proof/route";
 import { setPrincipalResolver } from "../authz";
 import { getDraftView } from "../claim-form";
 import { CURRENT_DECLARATION } from "../declaration";
@@ -165,6 +166,62 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
       expect((await submit(draft.id, { declarationVersion: CURRENT_DECLARATION, accepted: true })).status).toBe(404);
       setPrincipalResolver(async () => null);
       expect((await submit(draft.id, { declarationVersion: CURRENT_DECLARATION, accepted: true })).status).toBe(401);
+    });
+  });
+
+  describe("emergency proof", () => {
+    const sendProof = (id: string, parts: Record<string, string | Blob>, extra: Record<string, string> = {}) => {
+      const body = new FormData();
+      for (const [k, v] of Object.entries(parts)) body.append(k, v);
+      return (proofRoute as never as (r: Request, c: unknown) => Promise<Response>)(new Request(`${own}/api/student/claims/${id}/emergency-proof`, { method: "POST", headers: { ...headers, ...extra }, body }), { params: Promise.resolve({ id }) });
+    };
+    /** An emergency claim made through the real routes: the kind and the amount, no bill details, no document. */
+    async function emergencyClaim(over: Record<string, unknown> = {}) {
+      const draft = await (await save({ categoryId: await makeCategory(db, "emergency"), claimType: "advance", amount: 800, purpose: "Hospital", emergencyKind: "medical", ...over })).json();
+      return { draft, res: await submit(draft.id, { declarationVersion: CURRENT_DECLARATION, accepted: true }) };
+    }
+    it("the kind is saved and shown back; the claim is submitted without a bill, and proof follows from the claim page", async () => {
+      await signedInAs();
+      const { draft, res } = await emergencyClaim();
+      expect(draft.details.emergencyKind).toBe("medical");
+      expect(res.status).toBe(200);
+      const sent = await sendProof(draft.id, { file: file(jpeg("hospital letter"), "letter.jpg") });
+      expect(sent.status).toBe(200);
+      expect(await sent.json()).toMatchObject({ version: 1, checking: false });
+    });
+    it("a kind that is not on the list is refused with a 400", async () => {
+      await signedInAs();
+      expect((await save({ categoryId: await makeCategory(db, "emergency"), claimType: "advance", amount: 800, purpose: "x", emergencyKind: "boredom" })).status).toBe(400);
+    });
+    it("without the kind the claim cannot be submitted, and says what is missing in plain words", async () => {
+      await signedInAs();
+      const { res } = await emergencyClaim({ emergencyKind: undefined });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain("what kind of emergency");
+    });
+    it("is refused for a claim that is not an emergency (400), for someone else's claim (404), with no file (400), and when not signed in (401)", async () => {
+      await signedInAs();
+      const ordinary = await (await save(await form({ claimType: "advance" }))).json();
+      await submit(ordinary.id, { declarationVersion: CURRENT_DECLARATION, accepted: true });
+      expect((await sendProof(ordinary.id, { file: file(jpeg("x")) })).status).toBe(400);
+      const { draft } = await emergencyClaim();
+      expect((await sendProof(draft.id, {})).status).toBe(400);
+      await signedInAs(); // another student
+      expect((await sendProof(draft.id, { file: file(jpeg("not mine")) })).status).toBe(404);
+      setPrincipalResolver(async () => null);
+      expect((await sendProof(draft.id, { file: file(jpeg("anonymous")) })).status).toBe(401);
+    });
+    it("a file that is too large is refused before it is read", async () => {
+      await signedInAs();
+      const { draft } = await emergencyClaim();
+      expect((await sendProof(draft.id, { file: file(jpeg("x")) }, { "content-length": String(UPLOAD.maxBytes + 1_000_000) })).status).toBe(413);
+    });
+    it("an infected file is refused", async () => {
+      await signedInAs();
+      const { draft } = await emergencyClaim();
+      const res = await sendProof(draft.id, { file: file(infectedJpeg()) });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("infected");
     });
   });
 });

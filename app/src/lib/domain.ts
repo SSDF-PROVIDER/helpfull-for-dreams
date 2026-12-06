@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 /**
  * Fixed vocabularies used by both the code and the database. The database repeats them in CHECK constraints,
  * so db.test checks (see domain-matches-schema.db.test.ts) fail if the two ever differ.
@@ -39,6 +40,13 @@ export type FlagKind = (typeof FLAG_KINDS)[number];
 /** Why a student is flagged: all their later claims then need manual approval. */
 export const STUDENT_FLAG_REASONS = ["write_off", "failed_post_check"] as const;
 export type StudentFlagReason = (typeof STUDENT_FLAG_REASONS)[number];
+
+/** What an emergency is (plan section 3: defined in the Fund Rules). The student says which kind; the approver sees it. */
+export const EMERGENCY_KINDS = ["medical", "accident", "death_in_family", "disaster"] as const;
+export type EmergencyKind = (typeof EMERGENCY_KINDS)[number];
+export const EMERGENCY_KIND_WORDS: Record<EmergencyKind, string> = {
+  medical: tr("Medical"), accident: tr("Accident"), death_in_family: tr("Death in the family"), disaster: tr("Disaster (fire, flood, storm...)"),
+};
 
 /** Who decides a claim: nobody (automatic), an approver, or a sponsor (courses). */
 export const ROUTES = ["auto", "approver", "sponsor"] as const;

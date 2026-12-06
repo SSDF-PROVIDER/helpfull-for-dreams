@@ -1,4 +1,4 @@
-import type { WizardCategory, WizardCourseTerms, WizardDraft } from "@/components/client/claim-wizard";
+import type { WizardCategory, WizardTerms, WizardDraft } from "@/components/client/claim-wizard";
 import { periodPhrase } from "@/components/category-fields";
 import { t } from "@/i18n";
 import { allowanceForAll } from "./allowance";
@@ -33,8 +33,8 @@ export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowanc
 export async function loadWizardContext(db: Db, studentPersonId: string, now = new Date()) {
   const [categories, facts, rules] = await Promise.all([listCategories(db), blockFacts(db, studentPersonId, now), currentRuleSet(db)]);
   const allowance = await allowanceForAll(db, studentPersonId, categories, now);
-  const courseTerms: WizardCourseTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days };
-  return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!)), allowance, facts, courseTerms };
+  const terms: WizardTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days, emergencyProofDays: rules.values.emergency_proof_days };
+  return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!)), allowance, facts, terms };
 }
 
 /** A saved draft as the claim form needs it to carry on where the student stopped. */
@@ -44,7 +44,7 @@ export async function toWizardDraft(db: Db, view: DraftView): Promise<WizardDraf
   return {
     id: claim.id, categoryId: category.categoryId, claimType: claim.claimType,
     amount: claim.amountRequestedPaise === null ? "" : paiseText(claim.amountRequestedPaise),
-    purpose: details.purpose, billNumber: details.billNumber, vendor: details.vendor, billDate: details.billDate ?? "", courseEndDate: details.courseEndDate ?? "",
+    purpose: details.purpose, billNumber: details.billNumber, vendor: details.vendor, billDate: details.billDate ?? "", courseEndDate: details.courseEndDate ?? "", emergencyKind: details.emergencyKind ?? "",
     items: details.items.map((i) => ({ description: i.description, price: paiseText(i.amountPaise) })),
     documents: (await documentsFor(db, "claim", claim.id)).map((d) => ({ documentId: d.documentId, kind: d.kind, version: d.version, checking: d.scanStatus === "pending" })),
     expiresOn: claim.timerDueAt ? lastDayBefore(claim.timerDueAt) : "",

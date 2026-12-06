@@ -140,11 +140,11 @@ describe.skipIf(!hasDb)("the claim form (#35)", () => {
       await attachDocument(db, { studentPersonId: student, claimId: id, file: jpeg(), kind: "claim_proof" }, {}, new Date(), { scanner: new FakeScanner() }, k);
       expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual(["a photo or PDF of the bill"]);
     });
-    it("an emergency can be submitted without the bill (proof follows within days), but not without the rest", async () => {
-      const { student, id } = await start("emergency", reimbursement());
+    it("an emergency can be submitted without the bill (proof follows within days): it needs the kind, the amount and the purpose", async () => {
+      const { student, id } = await start("emergency", { amountPaise: rupees(500), purpose: "Hospital", emergencyKind: "medical" });
       expect(await missingForSubmit(db, await getDraftView(db, id, student))).toEqual([]);
       const bare = await start("emergency", { amountPaise: rupees(500), purpose: "Hospital" });
-      expect(await missingForSubmit(db, await getDraftView(db, bare.id, bare.student))).toEqual(["the bill number", "who sold it (the seller)", "the date on the bill"]);
+      expect(await missingForSubmit(db, await getDraftView(db, bare.id, bare.student))).toEqual(["what kind of emergency it is"]);
     });
     it("an advance needs only the amount and the purpose: the bill comes later", async () => {
       const { student, id } = await start("normal", { amountPaise: rupees(2000), purpose: "Hostel fee" }, "advance");

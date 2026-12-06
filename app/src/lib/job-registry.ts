@@ -9,12 +9,14 @@ import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
 import { rescanPending } from "./documents";
+import { noteOverdueProofs } from "./emergency";
 import { summarizeRescans } from "./virus-scan";
 import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
 import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
+import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
 import { expireStaleActions } from "./two-person";
@@ -33,10 +35,14 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
+    // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
+    { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     // Advance bills (#71): reminders on day 7 and 12, the clock paused while reminders fail, BILL OVERDUE after day 14.
     { name: "bill-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runBillClocks(pool, now)) }) },
+    // Money never accounted for (#73): day 30 the approver is asked to message the student, day 45 the sponsors are alerted.
+    { name: "recovery-clocks", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runRecoveryClocks(pool, now)) }) },
     // Course completion proof (#74): reminders 7 days before and on the last day, then PROOF OVERDUE.
     { name: "proof-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runProofClocks(pool, now)) }) },
     // Recurring monthly claims (#75): stops repeats that must stop, reminds students to confirm the month.

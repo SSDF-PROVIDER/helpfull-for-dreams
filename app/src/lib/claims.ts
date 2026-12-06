@@ -138,11 +138,23 @@ export async function transition(
   if (RELEASES_RESERVATION.includes(p.to)) {
     const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
     if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}` }, now);
+    await (await import("./recovery")).undoTakings(db, c.id, now); // a deduction taken from it is owed again (#73)
   }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
   // An appealed claim is back in review: whatever it matches by now (its bill may have been used on a newer claim) is recorded for the approver.
   if (p.to === "appealed") await (await import("./fraud")).recordHitsOnAppeal(db, c.id, now);
   return { claim: toClaim(r), from: c.status };
+}
+
+/**
+ * Staff notes on a claim, oldest first: the bill clock (#71, #72) and the follow-up of money not accounted for (#73),
+ * with who wrote each. Not shown to the student, who sees the status timeline only.
+ */
+export async function claimNotes(db: Db, claimId: string): Promise<{ at: Date; kind: string; by: string; text: string }[]> {
+  const { rows } = await db.query<{ occurred_at: Date; kind: string; actor_role: string; actor_person_id: string | null; reason: string | null }>(
+    "SELECT occurred_at, kind, actor_role, actor_person_id, reason FROM claim_events WHERE claim_id = $1 AND kind <> 'status' ORDER BY id", [claimId],
+  );
+  return rows.map((r) => ({ at: r.occurred_at, kind: r.kind, by: r.actor_role === "system" ? "system" : `${r.actor_role} ${r.actor_person_id}`, text: r.reason ?? "" }));
 }
 
 /** transition in its own database transaction. */
