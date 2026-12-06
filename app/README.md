@@ -33,6 +33,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
 | Routing and automatic approval | `src/lib/routing.ts`, migration 0024 | #39 |
 | Emergency claims (kind, proof within days, overdue note) | `src/lib/emergency.ts`, migration 0025 | #41 |
+| Reimbursement and advance types (no clock for a reimbursement) | `claim-form.ts`, `claim-checks.ts`, `payments.ts`, `bills.ts` | #42 |
 | Fraud checks: same file, same bill, flagged student | `src/lib/fraud.ts`, migration 0023 | #38 |
 | Claim form, live checks, allowance, courses, my claims; student home | `src/lib/claim-form.ts`, `claim-checks.ts`, `allowance.ts`, `claim-actions.ts`, `declaration.ts`, `claim-form-view.ts`, `src/components/client/claim-wizard.tsx`, `src/app/student/claims/*`, `src/app/api/student/claims/*`, migrations 0021 and 0022 | #35, #36, #37, #43, #44 |
 | File upload, virus scan and document versions | `src/lib/documents.ts`, `file-check.ts`, `virus-scan.ts`, `upload-limits.ts`, migration 0016 | #33 |
@@ -111,6 +112,12 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Otherwise a person:** an **approver**; a **sponsor** for a course (paid in two parts, or a reimbursement in a course category). A flagged claim stays FLAGGED (what the approver sees first); the rest become "waiting for an approver". An amount above the second-approval limit is noted on the decision (a second sponsor for courses); the limit is checked again on the approved amount when it is decided (`needsSecondApproval`).
 - A bill that is still waiting for its virus check (the scanner was down) does not count: such a claim goes to a person ("the bill has not passed the virus check"), never to an automatic approval and payment. For an advance the cap is the category's Min, as the plan says (and with the default settings an advance above ₹10,000 needs a second approver, so it is never automatic either).
 - The student sees only the status (the timeline never carries the reasons). `waitingFor("approver" | "sponsor")` is the queue the assignment engine (Phase 3) hands out; picking WHICH approver, SLAs and the 5% post-check are Phase 3.
+
+## Reimbursement and advance claims (issue #42)
+- The student picks the **category first**, then the **type** from what that category offers (every category allows reimbursement; an advance only where the category lists it). The server enforces it (`versionForNewClaim`), not only the form.
+- A **reimbursement** comes with its bill (details and photo, needed to submit: `claim-form.db.test.ts`) and has **no bill clock**: once its payment is confirmed it is SETTLED, with no due date, no clock note and no reminder, and nothing ever blocks the student for its bill (`claim-types.db.test.ts`).
+- An **advance** is paid first; its payment starts the 14-day bill clock (`bills.ts`, #71), and **one unbilled advance per student** (a rule) blocks a second until the first bill is verified (`claim-checks.ts`, tested at the edges in `claim-limits.db.test.ts`).
+- Where each part lives: the form and the one-advance rule are Phase 2 (#35, #37); the clock, upload and verification of the bill are Phase 5 (#71, #72).
 
 ## Emergency claims (issue #41)
 - An emergency category (a flag on the category) lets the student send the claim **without the bill**: the form asks only which **kind** it is (medical, accident, death in the family, disaster: `EMERGENCY_KINDS`, checked against the database by a test), the amount and the purpose. Bill details are not asked, and a missing bill is not called out. Everything else is unchanged: it is **never automatic** (`routing.ts`), **never blocked by bills** (`claim-checks.ts`), and it goes through the same fraud checks.
