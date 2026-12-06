@@ -20,6 +20,7 @@ CREATE TABLE tickets (
 CREATE UNIQUE INDEX tickets_one_open_of_a_kind ON tickets (claim_id, kind) WHERE status <> 'closed';
 CREATE INDEX tickets_waiting ON tickets (due_at) WHERE status <> 'closed';
 CREATE INDEX tickets_student ON tickets (student_person_id, created_at DESC);
+ALTER TABLE tickets ADD CONSTRAINT tickets_id_claim UNIQUE (id, claim_id); -- lets a message point at a ticket AND its claim together
 
 CREATE TABLE messages (
   id             bigserial PRIMARY KEY,
@@ -28,7 +29,8 @@ CREATE TABLE messages (
   from_person_id uuid NOT NULL REFERENCES persons(id),
   from_role      text NOT NULL CHECK (from_role IN ('student', 'approver', 'sponsor')),
   body_enc       text NOT NULL,
-  sent_at        timestamptz NOT NULL
+  sent_at        timestamptz NOT NULL,
+  FOREIGN KEY (ticket_id, claim_id) REFERENCES tickets (id, claim_id) -- a message in a ticket is on that ticket's claim (not checked when ticket_id is empty)
 );
 CREATE INDEX messages_thread ON messages (claim_id, ticket_id, id);
 

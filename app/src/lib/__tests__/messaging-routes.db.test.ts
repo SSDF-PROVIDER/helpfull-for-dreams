@@ -10,6 +10,7 @@ import { GET as sponsorTicketGet, POST as sponsorTicketPost } from "@/app/api/sp
 import { POST as sponsorTicketClose } from "@/app/api/sponsor/tickets/[id]/close/route";
 import { setPrincipalResolver } from "../authz";
 import { moveClaim, submitClaim } from "../claims";
+import { destroyPersonData } from "../personal-data";
 import { makeApprover } from "./approvers-helper";
 import { draftClaim } from "./claims-helper";
 import { hasDb, k, testPool } from "./helpers";
@@ -80,6 +81,22 @@ describe.skipIf(!hasDb)("message and help routes (#53)", () => {
       as(await makeStaff(db, "sponsor"), "sponsor");
       expect((await call(sponsorThreadPost, c.id, { body: "a sponsor" })).status).toBe(200);
       expect((await (await call(sponsorThreadGet, c.id)).json()).messages).toHaveLength(3);
+    });
+    it("an enormous request is refused before it is read (413); a message at the limit is not", async () => {
+      const c = await claim();
+      as(c.student, "student");
+      const big = await (studentThreadPost as Route)(new Request(`${own}/x`, { method: "POST", headers: { origin: own, "content-type": "application/json", "content-length": "5000000" }, body: JSON.stringify({ body: "x" }) }), { params: Promise.resolve({ id: c.id }) });
+      expect(big.status).toBe(413);
+      expect(await big.json()).toMatchObject({ error: "message_too_long" });
+      expect((await call(studentThreadPost, c.id, { body: "é".repeat(2000) })).status).toBe(200); // 2000 characters of two bytes each is within the limit
+    });
+    it("once the student's details are erased, writing answers 409 'erased' and not a server error", async () => {
+      const ap = await makeApprover(db), c = await claim(ap);
+      await destroyPersonData(db, c.student);
+      as(ap, "approver");
+      const res = await call(approverThreadPost, c.id, { body: "hello?" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ error: "erased" });
     });
     it("a page from another website cannot write for them", async () => {
       const c = await claim();

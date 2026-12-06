@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AuthorizedContext } from "./authz";
 import { getPool } from "./db";
 import { json, requestCtx } from "./http";
-import { closeTicket, openTicket, postToThread, replyToTicket, threadFor, ticketThread, ticketsOfStudent, waitingTickets } from "./messaging";
+import { MESSAGE_LIMITS, closeTicket, openTicket, postToThread, replyToTicket, threadFor, ticketThread, ticketsOfStudent, waitingTickets } from "./messaging";
 import type { MessageRole } from "./messaging";
 import { domainErrorResponse } from "./route-errors";
 
@@ -20,6 +20,8 @@ const guarded = (fn: (req: Request, ctx: AuthorizedContext, id: string, body: st
     const { id } = await routeCtx.params;
     let text: string | null = null;
     if (o.body) {
+      // Refuse an enormous request before reading it all (the characters themselves are limited again when the message is stored).
+      if (Number(req.headers.get("content-length") ?? 0) > MESSAGE_LIMITS.requestBytesMax) return json({ error: "message_too_long" }, 413);
       const parsed = bodyOf.safeParse(await req.json().catch(() => null));
       if (!parsed.success) return json({ error: "invalid" }, 400);
       text = parsed.data.body;

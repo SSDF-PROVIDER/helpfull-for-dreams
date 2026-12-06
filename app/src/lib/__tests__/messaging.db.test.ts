@@ -91,6 +91,23 @@ describe.skipIf(!hasDb)("messages and help tickets (#53)", () => {
       expect(after.map((m) => m.body)).toEqual([null, null]); // both sides gone, nothing thrown
       expect(after).toHaveLength(2);
     });
+    it("once the student's details are erased nothing more can be added: a clean refusal (409), not a crash, for the thread and for a ticket", async () => {
+      const ap = await makeApprover(db), sponsor = await makeStaff(db, "sponsor"), c = await claimWith(ap), { ticketId } = await open(c);
+      await destroyPersonData(db, c.student);
+      await expect(post(c.id, as(ap, "approver"), "too late")).rejects.toMatchObject({ code: "erased", status: 409 });
+      await expect(post(c.id, as(sponsor, "sponsor"), "too late")).rejects.toMatchObject({ code: "erased" });
+      await expect(reply(ticketId, as(sponsor, "sponsor"), "too late")).rejects.toMatchObject({ code: "erased" });
+      expect((await status(ticketId)).status).toBe("open"); // nothing half-done: the failed reply did not mark it answered
+      const other = await claimWith(null);
+      await destroyPersonData(db, other.student);
+      await expect(open(other)).rejects.toMatchObject({ code: "erased" });
+      expect(await ticketsOfStudent(db, other.student)).toEqual([]); // and no ticket was left behind
+    });
+    it("a message in a ticket must be on that ticket's claim (the database refuses a mismatch, which could never be corrected afterwards)", async () => {
+      const [a, b] = [await claimWith(null), await claimWith(null)], { ticketId } = await open(a);
+      await expect(db.query("INSERT INTO messages (claim_id, ticket_id, from_person_id, from_role, body_enc, sent_at) VALUES ($1,$2,$3,'student','x',now())", [b.id, ticketId, a.student])).rejects.toThrow(/foreign key|violates/);
+      await db.query("INSERT INTO messages (claim_id, ticket_id, from_person_id, from_role, body_enc, sent_at) VALUES ($1,NULL,$2,'student','x',now())", [b.id, b.student]); // the claim's own thread has no ticket: allowed
+    });
     it("is a record that is never edited, deleted or emptied", async () => {
       const c = await claimWith(null);
       await post(c.id, as(c.student, "student"), "kept");
@@ -107,6 +124,22 @@ describe.skipIf(!hasDb)("messages and help tickets (#53)", () => {
         expect(await inbox(ap, "New message")).toHaveLength(1);
         expect(await inbox(c.student, "New message")).toHaveLength(1);
         for (const who of [ap, c.student]) { expect(await bodies(who)).toContain(c.ref); expect(await bodies(who)).not.toMatch(/illness|documents/); }
+      });
+      it("a sponsor's message tells the student AND the claim's approver; nobody is told of their own message", async () => {
+        const ap = await makeApprover(db), sponsor = await makeStaff(db, "sponsor"), c = await claimWith(ap);
+        await post(c.id, as(sponsor, "sponsor"), "from the fund");
+        expect(await inbox(c.student, "New message")).toHaveLength(1);
+        expect(await inbox(ap, "New message")).toHaveLength(1);
+        expect(await inbox(sponsor, "New message")).toHaveLength(0);
+        await post(c.id, as(ap, "approver"), "from me");
+        expect(await inbox(ap, "New message")).toHaveLength(1); // not told of their own
+        expect(await inbox(c.student, "New message")).toHaveLength(2);
+      });
+      it("an approver who is no longer active is not told", async () => {
+        const ap = await makeApprover(db), c = await claimWith(ap);
+        await db.query("UPDATE approvers SET status = 'paused', pause_reason = 'test' WHERE person_id = $1", [ap]);
+        await post(c.id, as(c.student, "student"), "hello");
+        expect(await inbox(ap, "New message")).toHaveLength(0);
       });
       it("with no approver yet, the message is kept and nobody is told", async () => {
         const c = await claimWith(null);
@@ -233,6 +266,16 @@ describe.skipIf(!hasDb)("messages and help tickets (#53)", () => {
         const mine = await ticketsOfStudent(db, c.student);
         expect(mine.map((t) => t.claimRef)).toEqual([c2.ref, c.ref]);
         expect(await ticketsOfStudent(db, (await draftClaim(db)).student)).toEqual([]);
+      });
+      it("a ticket answered in time is not overdue again when the student writes back, and comes after the ones never answered", async () => {
+        const sponsor = await makeStaff(db, "sponsor"), now = new Date(), day = 86_400_000, days = (await currentRuleSet(db)).values.ticket_response_days;
+        const [never, back] = [await claimWith(null), await claimWith(null)];
+        const tNever = (await open(never, "x", "help", new Date(now.getTime() - (days + 3) * day))).ticketId;
+        const tBack = (await open(back, "x", "help", new Date(now.getTime() - (days + 5) * day))).ticketId; // opened longer ago than the other
+        await reply(tBack, as(sponsor, "sponsor"), "answered in time", new Date(now.getTime() - (days + 4) * day)); // answered the next day
+        await reply(tBack, as(back.student, "student"), "one more thing", now); // the student writes back, long after the due date
+        const list = (await waitingTickets(db, now)).filter((t) => [tNever, tBack].includes(t.id));
+        expect(list.map((t) => [t.id, t.status, t.overdue])).toEqual([[tNever, "open", true], [tBack, "open", false]]);
       });
       it("sponsors see what is not closed: unanswered first by due date, answered after, overdue flagged; closed ones never", async () => {
         const sponsor = await makeStaff(db, "sponsor"), now = new Date();

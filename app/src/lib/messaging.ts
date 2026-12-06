@@ -22,7 +22,8 @@ import { rolesOf } from "./users";
  * Every message is stored once and never changed, with its words encrypted under the STUDENT's key whoever wrote them, so erasing the
  * student's key erases the conversation too. Notifications say that a message exists, never what it says.
  */
-export const MESSAGE_LIMITS = { bodyMax: 2000 } as const;
+/** The most a message can be, in characters, and the most a request may carry (the words in UTF-8 plus room for the JSON around them). */
+export const MESSAGE_LIMITS = { bodyMax: 2000, requestBytesMax: 4 * 2000 + 1024 } as const;
 export const TICKET_KINDS = ["help", "not_received"] as const;
 export type TicketKind = (typeof TICKET_KINDS)[number];
 export type TicketStatus = "open" | "answered" | "closed";
@@ -32,7 +33,7 @@ export interface Speaker { personId: string; role: MessageRole }
 const FIELD = "message"; // what the words are encrypted as (the key's context)
 
 export class MessageError extends DomainError {
-  declare code: "not_found" | "no_text" | "message_too_long" | "ticket_closed" | "already_open" | "not_allowed";
+  declare code: "not_found" | "no_text" | "message_too_long" | "ticket_closed" | "already_open" | "erased";
   constructor(code: MessageError["code"], message: string, status = 400, extra: Record<string, unknown> = {}) { super(code, message, status, extra); }
 }
 
@@ -66,7 +67,12 @@ async function usableClaim(db: Db, claimId: string, who: Speaker, o: { lock?: bo
 }
 
 async function store(db: Db, p: { claim: Claim; ticketId: string | null; from: Speaker; body: string }, now: Date, keys: Keys): Promise<string> {
-  const enc = encryptValue(await dataKey(db, p.claim.studentPersonId, keys), p.claim.studentPersonId, FIELD, p.body);
+  const dek = await dataKey(db, p.claim.studentPersonId, keys).catch((e: unknown) => {
+    // The student's details were erased: what is said about them can no longer be kept, so nothing more is added.
+    if (e instanceof KeyDestroyedError) throw new MessageError("erased", "This student's details have been erased, so nothing more can be added.", 409);
+    throw e;
+  });
+  const enc = encryptValue(dek, p.claim.studentPersonId, FIELD, p.body);
   return (await db.query<{ id: string }>(
     "INSERT INTO messages (claim_id, ticket_id, from_person_id, from_role, body_enc, sent_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
     [p.claim.id, p.ticketId, p.from.personId, p.from.role, enc, now])).rows[0]!.id;
@@ -100,10 +106,10 @@ export async function postToThread(pool: Pool, p: { claimId: string; from: Speak
   return withTransaction(pool, async (db) => {
     const claim = await usableClaim(db, p.claimId, p.from, { lock: true });
     const id = await store(db, { claim, ticketId: null, from: p.from, body }, now, keys);
-    const to = p.from.role === "student"
-      ? (await db.query<{ a: string | null }>("SELECT assigned_approver_id AS a FROM claims WHERE id = $1", [claim.id])).rows[0]!.a
-      : claim.studentPersonId;
-    if (to) await notify(db, { personId: to, template: "message.received", vars: { claim: claim.ref }, dedupeKey: `message:${id}` }, now);
+    // Everyone in the conversation except the writer is told that a message is waiting: the student, and the claim's approver if there is one who is still active.
+    const approver = (await db.query<{ a: string }>("SELECT c.assigned_approver_id AS a FROM claims c JOIN approvers x ON x.person_id = c.assigned_approver_id WHERE c.id = $1 AND x.status = 'active'", [claim.id])).rows[0]?.a;
+    const to = [claim.studentPersonId, approver].filter((x): x is string => !!x && x !== p.from.personId);
+    for (const personId of to) await notify(db, { personId, template: "message.received", vars: { claim: claim.ref }, dedupeKey: `message:${id}:${personId}` }, now);
     return { id };
   });
 }
@@ -188,7 +194,10 @@ export async function ticketsOfStudent(db: Db, studentPersonId: string): Promise
   return (await db.query<TicketRow>(`${TICKET_SELECT} WHERE t.student_person_id = $1 ORDER BY t.created_at DESC, t.id`, [studentPersonId])).rows.map(toTicket);
 }
 
-/** For sponsors: what still needs answering, the soonest due first; overdue ones are flagged. */
+/**
+ * For sponsors: what still needs answering. Never-answered first, soonest due first; then the ones the student has written back on, then
+ * those waiting on the student. Only a ticket that has NEVER been answered can be overdue: the target is about the first answer.
+ */
 export async function waitingTickets(db: Db, now = new Date()): Promise<(Ticket & { overdue: boolean })[]> {
-  return (await db.query<TicketRow>(`${TICKET_SELECT} WHERE t.status <> 'closed' ORDER BY (t.status = 'answered'), t.due_at, t.id`)).rows.map((r) => ({ ...toTicket(r), overdue: r.status !== "answered" && r.due_at <= now }));
+  return (await db.query<TicketRow>(`${TICKET_SELECT} WHERE t.status <> 'closed' ORDER BY (t.first_answered_at IS NOT NULL), (t.status = 'answered'), t.due_at, t.id`)).rows.map((r) => ({ ...toTicket(r), overdue: r.first_answered_at === null && r.due_at <= now }));
 }

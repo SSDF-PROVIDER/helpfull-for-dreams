@@ -39,6 +39,7 @@ const BY_CODE: Record<string, string> = {
   no_effect: tr("Nothing is different from what is in force."),
   no_text: tr("Please write a message."),
   message_too_long: tr("That message is too long."),
+  erased: tr("This student's details have been erased, so nothing more can be added."),
   ticket_closed: tr("This request is closed. Please open a new one if you still need help."),
   already_open: tr("You already have an open request on this claim. Add to it instead."),
   window_closed: tr("The time to send proof has passed. Please contact the fund."),
