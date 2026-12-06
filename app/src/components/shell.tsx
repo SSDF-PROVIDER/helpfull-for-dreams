@@ -35,10 +35,13 @@ const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr(
 export const roleLabel = (roles: Role[]): string => roles.map((r) => t(ROLE_WORDS[r])).join(", ");
 
 /** The menu for each role. Admins deliberately have no claims, money or reports (plan section 1). */
+/** The student's menu, the same on every student page. */
+export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }];
+
 export function staffNav(roles: Role[]): NavItem[] {
   const items: NavItem[] = [{ href: "/staff", label: t("Home") }, { href: "/staff/approvals", label: t("Waiting for you") }];
   if (roles.includes("owner")) items.push({ href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
-  if (roles.includes("sponsor")) items.push({ href: "/staff/sponsor/categories", label: t("Categories") });
+  if (roles.includes("sponsor")) items.push({ href: "/staff/sponsor/categories", label: t("Categories") }, { href: "/staff/sponsor/tickets", label: t("Help requests") });
   if (roles.includes("admin")) items.push(
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
     { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost phone") },
