@@ -9,11 +9,12 @@ The two-person rule means **no action works without enough named people**. Fill 
 |---|---|---|---|---|
 | Owner | 2 | [Owner 1: full name] | [kept outside the repository] | [date] |
 | Owner | | [Owner 2: full name] | [kept outside the repository] | [date] |
-| Sponsor | 2 | | | |
-| Sponsor | | | | |
-| Grievance officer (a sponsor or owner) | 1 | | | |
-| Tech volunteers who receive alerts | 2 | | | |
-| College contact (student questions, roll list) | 1 | | | |
+| Sponsor | 2 | [Sponsor 1: full name] | [kept outside the repository] | [date] |
+| Sponsor | | [Sponsor 2: full name] | [kept outside the repository] | [date] |
+| Grievance officer (a sponsor or owner) | 1 | [Grievance officer: full name] | [kept outside the repository] | [date] |
+| Tech volunteers who receive alerts | 2 | [Tech volunteer 1: full name] | [kept outside the repository] | [date] |
+| | | [Tech volunteer 2: full name] | [kept outside the repository] | [date] |
+| College contact (student questions, roll list) | 1 | [College contact: full name and role] | [kept outside the repository] | [date] |
 
 ## Approvers (recruited by the sponsors, Phase 3)
 Aim for 10-20 volunteers, alumni or faculty, on 1-year renewable terms. Track names in a separate private list, not in the repository.
