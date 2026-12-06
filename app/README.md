@@ -31,6 +31,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Student lifecycle: graduation, claim window, expiry | `src/lib/lifecycle.ts`, `src/app/api/admin/graduation/*`, `src/app/api/student/status`, migration 0014 | #31 |
 | Categories and category versions (sponsor screens) | `src/lib/categories.ts`, `src/lib/money.ts`, `src/app/staff/sponsor/categories/`, `db/migrations/0015_categories.sql` | #34 |
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
+| Routing and automatic approval | `src/lib/routing.ts`, migration 0024 | #39 |
 | Fraud checks: same file, same bill, flagged student | `src/lib/fraud.ts`, migration 0023 | #38 |
 | Claim form, live checks, allowance, courses, my claims; student home | `src/lib/claim-form.ts`, `claim-checks.ts`, `allowance.ts`, `claim-actions.ts`, `declaration.ts`, `claim-form-view.ts`, `src/components/client/claim-wizard.tsx`, `src/app/student/claims/*`, `src/app/api/student/claims/*`, migrations 0021 and 0022 | #35, #36, #37, #43, #44 |
 | File upload, virus scan and document versions | `src/lib/documents.ts`, `file-check.ts`, `virus-scan.ts`, `upload-limits.ts`, migration 0016 | #33 |
@@ -103,6 +104,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Built on the claims table and status machine of #40: this branch is stacked on it.
 
 
+## Routing and automatic approval (issue #39)
+- After the fraud checks, in the same submit transaction, `routeClaim` decides who decides the claim and stores the decision (`claim_routing`, write-once) with the **reasons** and the **rule version** it was made under. The numbers all come from the rules in force (`auto_approve_max_paise`, `auto_approvals_per_month`, `advance_auto_approve_basis`, `two_approver_threshold_paise`), never from the code.
+- **Automatic** only if ALL hold: not flagged, not an emergency, not a course; a reimbursement is at most the category's **Typical** and at most the automatic limit (₹10,000), with the bill attached; or an advance is at most the category's **Min**; it does not need a second approver; and the student has fewer than the allowed automatic approvals this month (2 by default, counted in India time). An automatic claim goes straight to the funds step (set aside, or queued).
+- **Otherwise a person:** an **approver**; a **sponsor** for a course (paid in two parts, or a reimbursement in a course category). A flagged claim stays FLAGGED (what the approver sees first); the rest become "waiting for an approver". An amount above the second-approval limit is noted on the decision (a second sponsor for courses); the limit is checked again on the approved amount when it is decided (`needsSecondApproval`).
+- A bill that is still waiting for its virus check (the scanner was down) does not count: such a claim goes to a person ("the bill has not passed the virus check"), never to an automatic approval and payment. For an advance the cap is the category's Min, as the plan says (and with the default settings an advance above ₹10,000 needs a second approver, so it is never automatic either).
+- The student sees only the status (the timeline never carries the reasons). `waitingFor("approver" | "sponsor")` is the queue the assignment engine (Phase 3) hands out; picking WHICH approver, SLAs and the 5% post-check are Phase 3.
+
 ## Fraud checks (issue #38)
 - Right after a claim is submitted (`submitDraft`, same transaction) it is compared with the other claims (`fraud.ts`): the same **file** (SHA-256 of the latest version of each document) on another claim; the same **bill** (number + seller + amount, with capitals, spaces and punctuation ignored, in any script) on another claim; a **student flagged** after a write-off or failed post-check (`flagStudent`, for those later issues to call). A hit moves the claim to FLAGGED and records what it matched in `claim_flags` (write-once) for the approver and sponsor.
 - Only active claims count: drafts, rejected, cancelled and expired claims never do, so their bills and files can be used again. A file that was replaced on a claim does not count; the one finally relied on does.
@@ -169,6 +177,20 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Same bank account** paid `same_account_hold_count` (3) times in `same_account_hold_days` (7), across all students (a keyed fingerprint of the account; the number stays encrypted): the next payment to it is held until a sponsor reviews it with a note (`POST /api/money/ready-to-pay/{claimId}/review-hold`).
 - More than `manual_payments_per_day` (15) payments in a day: sponsors are told once (time for bulk payouts).
 
+## Advance bills: clock, reminders and blocks (Phase 5, issue #71)
+- `src/lib/bills.ts`. When an advance's payment is confirmed (day 0) the student has until the end of day 14 [`bill_grace_days`], India time, to upload the bill: `claims.bill_due_at` is midnight going into day 15. The student is told the date, reminded on day 7, and warned on day 12 (also by SMS); reminders and the block notice wait out quiet hours (9 PM to 8 AM).
+- From `bill_due_at` new claims are blocked (not Emergency). The check reads the deadline itself, so it holds from the first second of day 15 even before the `bill-clocks` job (every 10 minutes) moves the claim to BILL OVERDUE.
+- A reminder that could not be delivered (any channel failed after its retries) **stops the clock**: `bill_clock_paused_at` is set and the reminder is sent again. Once one gets through, the deadline moves on by the time the clock stood still. Nothing is blocked while it stands still.
+- `POST /api/student/claims/{id}/bill` (file): from PAID or BILL OVERDUE the claim becomes BILL SUBMITTED, which lifts the block until the bill is checked (#72). Refused while the payment is still being confirmed (the 14 days start at confirmation).
+- 30 days before graduation, final-year students with an open bill or course proof, and whoever approved each such claim, are reminded (with the graduation notices).
+
+## Bill verification and the one extension (Phase 5, issue #72)
+- `src/lib/bill-checks.ts`. An approver or sponsor (`bill.verify`) checks a BILL SUBMITTED advance: `POST /api/claims/{id}/bill/check` with the amount on the bill, or `mismatch` with what is wrong. Every check is kept (`bill_checks`, written once).
+  - **Match:** SETTLED.
+  - **Spent less:** BILL VERIFIED. A sponsor decides (`POST /api/money/claims/{id}/recovery`, `return` or `deduct`): the student returns the unused money (#69), and once confirmed returns cover it the claim is RETURNED; or it is recorded as a `student_deductions` row, the claim is ADJUSTED, and the amount comes off the student's next payment (#73).
+  - **Spent more:** SETTLED. The student may file one reimbursement for the difference, in the same category, linked to the advance (`linkedClaimId` on the draft), for no more than the difference.
+  - **Mismatch:** back to BILL OVERDUE and blocked at once, until a bill that fits is uploaded and checked.
+- **One extension** (`POST /api/claims/{id}/bill/extend`, with a reason): `bill_extension_days` [7] more, from the deadline, or from today if it has passed. An extended overdue claim blocks nothing until the new date; when that passes it blocks again and the student is told again.
 ## Course completion proof (Phase 5, issue #74)
 - `src/lib/course-proof.ts`. After a course's first part is paid the claim is AWAITING COMPLETION PROOF until `proof_due_at` (course end + `course_proof_due_days` [30], India time). Reminders go 7 days before and on the last day (`proof-clocks` job, quiet hours respected).
 - The student uploads the certificate, result or letter (`POST /api/student/claims/{id}/proof`) before the due date. A sponsor reviews it (`POST /api/sponsor/claims/{id}/proof-review`, `course.decide_and_verify_proof`). **Verified:** part 2, the rest of the approved amount, is set aside (READY TO PAY), or joins the funds queue when the fund is short (a new move, PROOF SUBMITTED → WAITING FOR FUNDS). Once paid and confirmed the claim is SETTLED. **Rejected** (with what is wrong): the student uploads again before the due date. After the due date it is PROOF OVERDUE. Every review is kept.

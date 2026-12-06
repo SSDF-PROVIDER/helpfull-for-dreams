@@ -17,12 +17,12 @@ import { k } from "./helpers";
 import { makeStaff, makeStudent } from "./students-helper";
 
 /** A new category in force, with the period and Max the test needs (names are unique, so runs never clash). */
-export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean } = {}): Promise<string> {
+export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; minRupees?: number; typicalRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean } = {}): Promise<string> {
   const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
   const max = o.maxRupees ?? 100_000;
   const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
     name: `Flow ${randomUUID().slice(0, 8)}`, group: "Test", description: "", supportPeriod: o.period ?? "per_incident",
-    minPaise: rupees(Math.min(100, max)), typicalPaise: rupees(Math.min(1000, max)), maxPaise: rupees(max),
+    minPaise: rupees(o.minRupees ?? Math.min(100, max)), typicalPaise: rupees(o.typicalRupees ?? Math.min(1000, max)), maxPaise: rupees(max),
     claimTypes: o.claimTypes ?? ["reimbursement", "advance"], health: false, emergency: o.emergency ?? false,
   } }, new Date(), k);
   return (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId;
@@ -65,12 +65,13 @@ export async function walk(db: Pool, claimId: string, studentId: string, ...path
   for (const to of path) {
     const row = (await db.query<{ status: ClaimStatus }>("SELECT status FROM claims WHERE id = $1", [claimId])).rows[0]!;
     from = row.status;
+    if (from === to) continue; // routing may already have put the claim there (waiting for an approver)
     const byStudent = STUDENT_MOVES.has(`${from}>${to}`);
     await moveClaim(db, { claimId, to, actor: byStudent ? { kind: "student", personId: studentId } : { kind: "system" } }, new Date(), k);
   }
 }
 
-/** The ways to reach a status from "submitted" (an advance), for tests that need a claim in that status. */
+/** The ways to reach a status from "waiting for an approver" (where routing puts an advance above its Min), for tests that need a claim in that status. */
 export const ADVANCE_PATH: Partial<Record<ClaimStatus, ClaimStatus[]>> = {
   awaiting_approver: ["awaiting_approver"], approved: ["awaiting_approver", "approved"], ready_to_pay: ["awaiting_approver", "approved", "ready_to_pay"],
   paid: ["awaiting_approver", "approved", "ready_to_pay", "paid_unconfirmed", "paid"],

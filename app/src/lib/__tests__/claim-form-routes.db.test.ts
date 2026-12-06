@@ -142,7 +142,7 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
       expect((await upload(draft.id, { file: file(png()) })).status).toBe(200);
       const res = await submit(draft.id, { declarationVersion: CURRENT_DECLARATION, accepted: true });
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ id: draft.id, status: "submitted" });
+      expect(await res.json()).toMatchObject({ id: draft.id, status: "awaiting_approver" });
       expect((await getDraftView(db, draft.id, student)).details).toMatchObject({ declarationVersion: CURRENT_DECLARATION });
     });
     it("what is missing is 400 with the list; a wrong or unaccepted declaration is 400; submitting twice is 409", async () => {

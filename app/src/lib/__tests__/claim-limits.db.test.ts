@@ -76,6 +76,22 @@ describe.skipIf(!hasDb)("live checks and allowance (#36, #37)", () => {
       await walk(db, course.id, s, "cancelled");
       expect(await codes(s, { claimType: "staged" })).toEqual([]);
     });
+    it("the number of unfinished courses allowed follows the rules: with a limit of 2, one course is fine and two are not", async () => {
+      const [x, y] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
+      const before = (await blockFacts(db, await student(db))).maxUnfinishedCourses;
+      const change = async (n: number) => approveRuleChange(db, { id: await proposeRuleChange(db, { proposedBy: x, changes: { course_unfinished_per_student: n }, reason: "test" }, new Date(), k), approvedBy: y }, new Date(), k);
+      try {
+        await change(before === 2 ? 3 : 2);
+        const limit = before === 2 ? 3 : 2;
+        const s = await student(db), cat = await categoryWith(db, { claimTypes: COURSE_TYPES });
+        for (let n = 1; n < limit; n++) {
+          await submittedClaim(db, s, cat, "staged", 400 + n);
+          expect(await codes(s, { claimType: "staged" }), `after ${n}`).toEqual([]);
+        }
+        await submittedClaim(db, s, cat, "staged", 450);
+        expect(await codes(s, { claimType: "staged" })).toEqual(["unfinished_course"]);
+      } finally { await change(before); }
+    });
     it("which course statuses end a course is exactly the list in the code (a settled one frees the next, a rejected one too)", async () => {
       for (const status of ["rejected", "cancelled"] as const) {
         const s = await student(db), cat = await categoryWith(db, { claimTypes: COURSE_TYPES });
@@ -170,7 +186,8 @@ describe.skipIf(!hasDb)("live checks and allowance (#36, #37)", () => {
       await saveDraft(db, { studentPersonId: s, claimId: tooMuch.claim.id, amountPaise: rupees(1000) + 1 }, new Date(), k);
       await expect(submit(s, tooMuch.claim.id)).rejects.toMatchObject({ code: "incomplete" }); // one paise over
       await saveDraft(db, { studentPersonId: s, claimId: tooMuch.claim.id, amountPaise: rupees(1000) }, new Date(), k);
-      expect((await submit(s, tooMuch.claim.id)).status).toBe("submitted"); // exactly what is left
+      // exactly what is left: allowed. It equals the category's Typical, so it is approved automatically and then waits for money or is ready to pay.
+      expect(["auto_approved", "waiting_for_funds", "ready_to_pay"]).toContain((await submit(s, tooMuch.claim.id)).status);
     });
     it("two simultaneous submissions cannot together go over the period's Max", async () => {
       const s = await student(db), cat = await categoryWith(db, { period: "per_year", maxRupees: 3000 });
@@ -212,7 +229,7 @@ describe.skipIf(!hasDb)("live checks and allowance (#36, #37)", () => {
       const s = await student(db), cat = await categoryWith(db);
       const waiting = await submittedClaim(db, s, cat, "advance", 800);
       await walk(db, waiting.id, s, ...ADVANCE_PATH.paid!);
-      expect(await listBillsDue(db, s)).toEqual([{ id: waiting.id, ref: waiting.ref, category: (await getDraftView(db, waiting.id, s)).category.name, amountPaise: rupees(800), overdue: false, dueAt: null }]);
+      expect(await listBillsDue(db, s)).toEqual([{ id: waiting.id, ref: waiting.ref, category: (await getDraftView(db, waiting.id, s)).category.name, amountPaise: rupees(800), overdue: false, dueAt: null, clockPaused: false }]);
       await walk(db, waiting.id, s, "bill_overdue");
       expect((await listBillsDue(db, s))[0]).toMatchObject({ id: waiting.id, overdue: true });
       await walk(db, waiting.id, s, "bill_submitted");

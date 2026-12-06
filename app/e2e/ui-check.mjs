@@ -214,8 +214,8 @@ await flow("a student makes a claim: category, details with paise, a bill, the d
   await p.getByLabel(/I have read this declaration/).check();
   await p.getByRole("button", { name: "Submit the claim" }).click();
   await p.waitForURL(base + "/student", { timeout: 8000 });
-  await p.getByText("Submitted", { exact: true }).first().waitFor({ timeout: 8000 });
-  ok(true, "claim form: after submitting, My claims shows the claim as Submitted");
+  await p.getByText("Waiting for an approver", { exact: true }).first().waitFor({ timeout: 8000 });
+  ok(true, "claim form: after submitting, My claims shows the claim as waiting for an approver (above Typical, so a person decides)");
   firstRef = ((await p.getByRole("link", { name: /^Open SSDF-/ }).first().textContent()) ?? "").replace("Open ", "").trim();
   await p.screenshot({ path: OUT + "/shots/flow-claim-submitted.png", fullPage: true });
   await c.close();
@@ -366,6 +366,9 @@ await flow("the whole claim on a slow phone (3G, CPU four times slower) is done 
   await p.getByLabel(/I have read this declaration/).check();
   await p.getByRole("button", { name: "Submit the claim" }).click();
   await p.waitForURL(base + "/student");
+  // ₹200 is within Typical with its bill, so it is approved automatically and handed to the funds step.
+  const row = p.locator("li", { hasText: S.categoryName }).filter({ hasText: /Approved|Ready to pay/ });
+  ok((await row.count()) > 0, "routing: a small claim with its bill is approved automatically, and says so");
   const seconds = (Date.now() - started) / 1000;
   console.log(`SLOW-PHONE: the whole claim took ${seconds.toFixed(1)} seconds on emulated 3G with a CPU four times slower (typing is instant here; a person takes longer)`);
   ok(seconds < 180, `speed: the claim path takes ${seconds.toFixed(1)} s of waiting on a slow phone, well under the 3-minute target (typing time not included)`);

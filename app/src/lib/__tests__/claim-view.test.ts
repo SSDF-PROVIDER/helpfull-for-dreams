@@ -9,7 +9,7 @@ const category = (over: Partial<CategoryVersion> = {}): CategoryVersion => ({
   id: "v1", categoryId: "c1", version: 1, name: "Books", group: "Education", description: "", supportPeriod: "per_year", minPaise: rupees(500), typicalPaise: rupees(1500), maxPaise: rupees(3000),
   claimTypes: ["reimbursement", "advance"], health: false, emergency: false, retired: false, reason: null, createdAt: new Date(), ...over,
 });
-const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, overdueProof: null, unbilledAdvances: [], unfinishedCourse: null, maxUnbilledAdvances: 1 };
+const clear: BlockFacts = { eligible: { ok: true }, overdueBill: null, overdueProof: null, unbilledAdvances: [], unfinishedCourses: [], maxUnbilledAdvances: 1, maxUnfinishedCourses: 1 };
 const allowance = (left: number): Allowance => ({ maxPaise: rupees(3000), usedPaise: rupees(3000) - rupees(left), leftPaise: rupees(left), window: null });
 
 describe("a category as the claim form shows it", () => {
@@ -32,7 +32,7 @@ describe("a category as the claim form shows it", () => {
     expect(toWizardCategory(category({ emergency: true }), facts, allowance(3000)).blocked).toEqual({});
   });
   it("a course category is marked as one, and an unfinished course blocks only the course kind", () => {
-    const facts: BlockFacts = { ...clear, unfinishedCourse: { id: "k", ref: "SSDF-2026-000009" } };
+    const facts: BlockFacts = { ...clear, unfinishedCourses: [{ id: "k", ref: "SSDF-2026-000009" }] };
     const c = toWizardCategory(category({ claimTypes: ["reimbursement", "staged"] }), facts, allowance(3000));
     expect(c.course).toBe(true);
     expect(Object.keys(c.blocked)).toEqual(["staged"]);

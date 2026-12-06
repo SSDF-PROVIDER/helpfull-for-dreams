@@ -4,9 +4,12 @@ import { appendAudit } from "./audit";
 import { CATEGORY_LIMITS, currentVersion, getCategoryVersion, versionForNewClaim } from "./categories";
 import type { CategoryVersion } from "./categories";
 import { allowanceFor } from "./allowance";
+import { overspentAdvance } from "./bill-checks";
+import { uniqueViolation } from "./pg-errors";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
 import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
+import { routeClaim } from "./routing";
 import type { Claim } from "./claims";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -41,6 +44,8 @@ export interface DraftInput {
   billDate?: string; items?: ClaimItem[];
   /** For a course (paid in two parts): YYYY-MM-DD, or "" to clear it. */
   courseEndDate?: string;
+  /** A new reimbursement for what an advance's bill showed was spent over the amount paid (#72): that advance. */
+  linkedClaimId?: string;
 }
 export interface ClaimDetails { purpose: string; billNumber: string; vendor: string; billDate: string | null; courseEndDate: string | null; items: ClaimItem[]; declarationVersion: string | null; declarationAt: Date | null }
 /** A course claim's two-part payment: the share paid first and when the proof of completion is due (set when it is submitted). */
@@ -120,8 +125,17 @@ export async function saveDraft(
   const problems = draftProblems(p, now);
   if (problems.length > 0) throw new ClaimError("incomplete", problems.join("; "));
   let claimId = p.claimId;
+  let link: { advanceId: string } | null = null;
   if (!claimId) {
     if (!p.categoryId || !p.claimType) throw new ClaimError("incomplete", "Choose a category and the kind of claim first");
+    if (p.linkedClaimId) {
+      // The difference on an overspent advance: a reimbursement in the same category, at most the difference (checked at submit).
+      const over = await overspentAdvance(pool, p.studentPersonId, p.linkedClaimId);
+      const cat = over && await getCategoryVersion(pool, over.categoryVersionId);
+      if (!over || !cat) throw new ClaimError("not_found", "That advance has no difference to claim");
+      if (p.claimType !== "reimbursement" || cat.categoryId !== p.categoryId) throw new ClaimError("incomplete", `The difference on ${over.ref} is claimed as a reimbursement in the same category`);
+      link = { advanceId: p.linkedClaimId };
+    }
     // The live checks on opening: a student who is blocked cannot even start (an emergency is not blocked by bills).
     const category = await currentVersion(pool, p.categoryId);
     const blocks = blocksFor(await blockFacts(pool, p.studentPersonId, now), { claimType: p.claimType, emergency: category?.emergency });
@@ -132,6 +146,14 @@ export async function saveDraft(
     const claim = await getClaim(db, claimId!, { lock: true });
     if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
     if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so it cannot be changed");
+    if (link) {
+      try {
+        await db.query("UPDATE claims SET linked_claim_id = $2 WHERE id = $1", [claim.id, link.advanceId]);
+      } catch (e) {
+        if (uniqueViolation(e) === "claims_one_linked") throw new ClaimError("incomplete", "The difference on that advance is already claimed");
+        throw e;
+      }
+    }
     await writeDetails(db, claim, p, now);
     return getDraftView(db, claim.id, p.studentPersonId);
   });
@@ -180,6 +202,12 @@ export async function submitDraft(
     if (blocks.length > 0) throw new ClaimError("not_eligible", blocks.map((b) => b.message).join(" "));
     const missing = await missingForSubmit(db, view);
     if (missing.length > 0) throw new ClaimError("incomplete", `Still needed: ${missing.join(", ")}`);
+    // The difference on an overspent advance (#72): no more than the bill was over what was paid.
+    const linked = (await db.query<{ linked_claim_id: string | null }>("SELECT linked_claim_id FROM claims WHERE id = $1", [claim.id])).rows[0]!.linked_claim_id;
+    if (linked) {
+      const over = await overspentAdvance(db, p.studentPersonId, linked);
+      if (over && claim.amountRequestedPaise! > over.excessPaise) throw new ClaimError("incomplete", `The difference on ${over.ref} is at most ${formatRupees(over.excessPaise)}`);
+    }
     // The amount must fit what is left of the category's Max for this period (claims already submitted count; this draft does not).
     const allowance = await allowanceFor(db, p.studentPersonId, view.category, now, { exceptClaimId: claim.id });
     if (claim.amountRequestedPaise! > allowance.leftPaise) {
@@ -194,7 +222,9 @@ export async function submitDraft(
     await appendAudit(db, { actorPersonId: p.studentPersonId, actorRole: "student", action: "claim.declaration_accepted", entityType: "claim", entityId: claim.id, reason: p.declarationVersion }, keys);
     await transition(db, { claimId: claim.id, to: "submitted", actor: { kind: "student", personId: p.studentPersonId }, expectFrom: "draft" }, now, keys);
     // The fraud checks: a hit moves the claim on to FLAGGED, with what it matched kept for the approver.
-    const { claim: submitted } = await checkAndFlag(db, claim.id, now, keys);
+    const checked = await checkAndFlag(db, claim.id, now, keys);
+    // Then routing: approved automatically (and handed to the funds step), or put in the queue of an approver or a sponsor.
+    const { claim: submitted } = await routeClaim(db, claim.id, checked.hits, now, keys);
     if (claim.claimType === "staged") {
       // A course is paid in two parts: the share paid first, and when the proof of completion is due, both from the rules in force now.
       const rules = (await ruleSetVersion(db, submitted.ruleVersion))!.values;
@@ -244,11 +274,14 @@ export async function attachDocument(
 }
 
 /** Advances that were paid and whose bill is still to come (or is overdue), for "Bills due" on the home page. */
-export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null }
-export async function listBillsDue(db: Db, studentPersonId: string): Promise<BillDue[]> {
-  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; timer_due_at: Date | null }>(
-    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.timer_due_at
+export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null; clockPaused: boolean }
+export async function listBillsDue(db: Db, studentPersonId: string, now = new Date()): Promise<BillDue[]> {
+  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; bill_due_at: Date | null; bill_clock_paused_at: Date | null }>(
+    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.bill_due_at, c.bill_clock_paused_at
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
       WHERE c.student_person_id = $1 AND c.claim_type = 'advance' AND c.status IN ('paid', 'bill_overdue') ORDER BY (c.status = 'bill_overdue') DESC, c.created_at`, [studentPersonId]);
-  return rows.map((r) => ({ id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount), overdue: r.status === "bill_overdue", dueAt: r.timer_due_at }));
+  return rows.map((r) => ({
+    id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount),
+    overdue: r.bill_due_at === null ? r.status === "bill_overdue" : !r.bill_clock_paused_at && r.bill_due_at <= now, dueAt: r.bill_due_at, clockPaused: r.bill_clock_paused_at !== null,
+  }));
 }
