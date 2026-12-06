@@ -185,6 +185,11 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
       await approveRefund(pool, p, now, keys);
       return { kind: row.kind };
     }
+    case "write_off": {
+      const { approveWriteOff } = await import("./recovery");
+      await approveWriteOff(pool, p, now, keys);
+      return { kind: row.kind };
+    }
     case "reconciliation.signoff": {
       const { approveReconciliationSignoff } = await import("./statements");
       await approveReconciliationSignoff(pool, p, now, keys);

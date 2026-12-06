@@ -35,6 +35,7 @@ export const KINDS = {
   "limit.raise_daily_payment": { description: "Raise the daily payment limit", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "rules.manage" },
   "writeoff": { description: "Write off unaccounted money", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
   "refund": { description: "Refund or reverse money above the threshold", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
+  "write_off": { description: "Write off money never accounted for", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
   "reconciliation.signoff": { description: "Sign off a reconciliation mismatch", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "money.refund_writeoff_reconcile" },
   "payments.resume": { description: "Resume payments after a pause", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "payments.resume" },
 } as const satisfies Record<string, KindDef>;

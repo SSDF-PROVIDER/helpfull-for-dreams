@@ -9,6 +9,7 @@ import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { rupeesText } from "./money";
 import { notify } from "./notifications";
+import { openDeduction } from "./recovery";
 import { ruleSetVersion } from "./settings";
 import { addIstDays, deadlineAfterDays, lastDayBefore } from "./time";
 import { withTransaction } from "./tx";
@@ -20,7 +21,8 @@ import { withTransaction } from "./tx";
  * - match: BILL VERIFIED, then SETTLED;
  * - spent less: BILL VERIFIED until the unused amount comes back. A sponsor decides how: the student returns it
  *   (a student return, #69; once confirmed returns cover it the claim is RETURNED) or it is deducted from what the
- *   student is paid next (a student_deductions row; the claim is ADJUSTED; the deduction is taken at payment, #73);
+ *   student is paid next (a student_deductions row; the claim is ADJUSTED; it is taken when money is set aside for the
+ *   student's next claim, #73);
  * - spent more: BILL VERIFIED, then SETTLED; the student may file one reimbursement for the difference, linked to it;
  * - mismatch (wrong or unreadable bill): back to the student, BILL OVERDUE and blocked at once, until a bill that
  *   fits is uploaded.
@@ -36,10 +38,14 @@ export class BillCheckError extends DomainError {
 export type BillOutcome = "match" | "spent_less" | "spent_more" | "mismatch";
 type Checker = { personId: string; role: Extract<StaffRole, "approver" | "sponsor"> };
 
-/** What was paid for a claim and has not come back (confirmed payments less confirmed returns). */
+/**
+ * What was paid for a claim and has not come back: confirmed payments, plus what was taken off them for money the
+ * student owed (#73; the student had that too), less confirmed returns.
+ */
 export async function netPaid(db: Db, claimId: string): Promise<{ paidPaise: number; returnedPaise: number }> {
   const r = (await db.query<{ paid: string; returned: string }>(
-    `SELECT (SELECT COALESCE(sum(amount_paise), 0) FROM payments WHERE claim_id = $1 AND status = 'confirmed') AS paid,
+    `SELECT (SELECT COALESCE(sum(amount_paise), 0) FROM payments WHERE claim_id = $1 AND status = 'confirmed')
+          + (SELECT COALESCE(sum(amount_paise), 0) FROM deduction_takings WHERE claim_id = $1 AND undone_at IS NULL) AS paid,
             (SELECT COALESCE(sum(amount_paise), 0) FROM student_returns WHERE claim_id = $1 AND status = 'confirmed') AS returned`, [claimId],
   )).rows[0]!;
   return { paidPaise: Number(r.paid), returnedPaise: Number(r.returned) };
@@ -121,10 +127,7 @@ export async function decideRecovery(pool: Pool, p: { claimId: string; sponsorPe
     await db.query("UPDATE bill_checks SET recovery = $2, recovery_decided_by = $3, recovery_decided_at = $4 WHERE id = $1", [check.id, p.method, p.sponsorPersonId, now]);
     const actor = { kind: "staff" as const, personId: p.sponsorPersonId, role: "sponsor" as const };
     if (p.method === "deduct") {
-      await db.query(
-        "INSERT INTO student_deductions (student_person_id, claim_id, amount_paise, reason, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-        [c.studentPersonId, c.id, amountPaise, `unused on ${c.ref} (bill less than paid)`, p.sponsorPersonId, now],
-      );
+      await openDeduction(db, { claim: c, amountPaise, reason: `unused on ${c.ref} (bill less than paid)`, by: p.sponsorPersonId }, now);
       await transition(db, { claimId: c.id, to: "adjusted", actor, reason: `Rs ${rupeesText(amountPaise)} to be deducted from the next payment` }, now, keys);
       await notify(db, { personId: c.studentPersonId, template: "bill.deducted", vars: { claim: c.ref, amount: rupeesText(amountPaise) }, dedupeKey: `bill.recovery:${c.id}` }, now);
     } else {

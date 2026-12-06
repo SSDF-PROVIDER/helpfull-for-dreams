@@ -15,6 +15,7 @@ import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
+import { runRecoveryClocks } from "./recovery";
 import { DAY_MS } from "./time";
 import { expireStaleActions } from "./two-person";
 
@@ -36,6 +37,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     // Advance bills (#71): reminders on day 7 and 12, the clock paused while reminders fail, BILL OVERDUE after day 14.
     { name: "bill-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runBillClocks(pool, now)) }) },
+    // Money never accounted for (#73): day 30 the approver is asked to message the student, day 45 the sponsors are alerted.
+    { name: "recovery-clocks", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runRecoveryClocks(pool, now)) }) },
     // Course completion proof (#74): reminders 7 days before and on the last day, then PROOF OVERDUE.
     { name: "proof-clocks", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runProofClocks(pool, now)) }) },
     // Waiting-for-funds queue (also served right after a donation is confirmed), and the daily low-pool alert.
