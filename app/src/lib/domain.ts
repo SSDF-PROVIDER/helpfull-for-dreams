@@ -55,6 +55,6 @@ export type Route = (typeof ROUTES)[number];
 /** Why a claim went where it went (plan section 5). The first group stops an automatic approval; the last two say which rule passed. */
 export const ROUTING_REASONS = [
   "flagged", "course", "emergency", "over_typical", "over_auto_limit", "no_documents", "bill_not_checked", "advance_over_min", "advance_auto_off", "needs_second_approval", "monthly_limit",
-  "auto_reimbursement", "auto_advance",
+  "auto_reimbursement", "auto_advance", "auto_recurring",
 ] as const;
 export type RoutingReason = (typeof ROUTING_REASONS)[number];

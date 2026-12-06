@@ -82,6 +82,7 @@ type Ctx = { ip?: string | null; device?: string | null; requestId?: string | nu
 
 async function applyChange(db: Db, personId: string, from: string, to: LifecycleStatus, E: number, r: RuleValues, keys: Keys, now: Date, actor: string | null, ctx: Ctx) {
   await db.query("UPDATE students SET status = $2 WHERE person_id = $1", [personId, to]);
+  await (await import("./recurring")).stopRecurringForStudent(db, personId, to, now, keys); // any status change stops monthly repeats (#75)
   await appendAudit(db, { actorPersonId: actor, actorRole: actor ? "admin" : null, action: "student.status_changed", entityType: "student", entityId: personId, reason: `${from} -> ${to} (academic year ${academicYearLabel(E)})`, ip: ctx.ip, device: ctx.device, requestId: ctx.requestId }, keys);
   if (to === "graduated") {
     const end = (await effectiveEndYear(db, personId)) ?? E;

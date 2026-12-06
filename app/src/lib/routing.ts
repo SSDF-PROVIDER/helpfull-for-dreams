@@ -22,6 +22,8 @@ import type { RuleValues } from "./settings";
  *   - a reimbursement: the amount is at most the category's Typical AND at most the automatic limit (10,000 rupees by default), and
  *     the bill is attached; or an advance: the amount is at most the category's Min; and in both cases it does not need a second approver;
  *   - the student has fewer than the allowed number of automatic approvals this month (2 by default).
+ * A month of a recurring claim (#75) at the same amount as its first month is approved automatically whatever the Typical,
+ * the automatic limit and the monthly count, as long as it is not flagged, has its receipt checked and needs no second approver.
  */
 export interface RouteInput {
   claimType: ClaimType; amountPaise: number;
@@ -32,6 +34,8 @@ export interface RouteInput {
   flagged: boolean;
   /** Automatic approvals this student already had in the month. */
   autosThisMonth: number;
+  /** A month of a recurring claim (#75) claimed at the same amount as its first month. */
+  recurringSameAmount?: boolean;
 }
 
 /** The numbers routing uses, all from the rules in force (never written into the code). */
@@ -57,6 +61,7 @@ export function decideRoute(i: RouteInput, rules: RouteRules): RouteDecision {
   if (isCourse) never.push("course");
   if (i.category.emergency) never.push("emergency");
   if (never.length > 0) return { route: person, reasons: never, secondApproval };
+  if (i.recurringSameAmount && i.claimType === "reimbursement" && i.bill === "clean" && !secondApproval) return { route: "auto", reasons: ["auto_recurring"], secondApproval: false };
 
   const reasons: RoutingReason[] = [];
   if (i.claimType === "reimbursement") {
@@ -88,6 +93,7 @@ export const ROUTING_WORDS: Record<RoutingReason, string> = {
   monthly_limit: tr("The student already had the most automatic approvals allowed this month."),
   auto_reimbursement: tr("Approved automatically: within Typical and the automatic limit, with the bill attached."),
   auto_advance: tr("Approved automatically: an advance within the category's Min."),
+  auto_recurring: tr("Approved automatically: this month of a monthly repeat, at the same amount as the first month, with its receipt."),
 };
 
 // ---------- applying a decision ----------
@@ -132,6 +138,7 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
     claimType: claim.claimType, amountPaise: claim.amountRequestedPaise!, bill,
     flagged: hits.length > 0 || claim.status === "flagged", // a claim already flagged stays flagged, whatever the caller passed in
     autosThisMonth: autos,
+    recurringSameAmount: (await (await import("./recurring")).recurringSameAmount(db, claim)) === true,
     category: { typicalPaise: category.typicalPaise, minPaise: category.minPaise, emergency: category.emergency, course: category.claimTypes.includes("staged") },
   }, routeRulesOf(rules));
   await db.query(

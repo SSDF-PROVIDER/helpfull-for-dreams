@@ -102,6 +102,7 @@ export async function editStudent(
     }
     if (c.status !== undefined && c.status !== cur.status) {
       await db.query("UPDATE students SET status = $2 WHERE person_id = $1", [p.personId, c.status]);
+      await (await import("./recurring")).stopRecurringForStudent(db, p.personId, c.status, now, keys); // stops monthly repeats (#75)
       // suspended: cannot sign in, and signed out now. Dropped out: can still sign in to close bills.
       await db.query("UPDATE users SET status = $2 WHERE person_id = $1 AND role = 'student'", [p.personId, c.status === "suspended" ? "suspended" : "active"]);
       if (c.status === "suspended") await revokeAllSessions(db, p.personId, now);
