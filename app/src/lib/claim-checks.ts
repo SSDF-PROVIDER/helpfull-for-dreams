@@ -42,7 +42,8 @@ export async function blockFacts(db: Db, studentPersonId: string, now = new Date
   const [overdue, advances, course] = await Promise.all([
     // Overdue now, even if the bill-clock job has not moved the claim yet (#71); a paused clock is not overdue.
     refs(`SELECT id, ref FROM claims WHERE student_person_id = $1
-            AND (status = 'bill_overdue' OR (status = 'paid' AND claim_type = 'advance' AND bill_due_at <= $2 AND bill_clock_paused_at IS NULL))
+            AND ((status = 'bill_overdue' AND (bill_due_at IS NULL OR bill_due_at <= $2)) -- an extension (#72) lifts it until its date
+              OR (status = 'paid' AND claim_type = 'advance' AND bill_due_at <= $2 AND bill_clock_paused_at IS NULL))
           ORDER BY submitted_at LIMIT 1`, [now]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'advance' AND status <> ALL($2) ORDER BY created_at", [ADVANCE_BILL_DONE]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'staged' AND status <> ALL($2) ORDER BY created_at", [COURSE_ENDED]),

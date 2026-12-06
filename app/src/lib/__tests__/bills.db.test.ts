@@ -3,10 +3,11 @@ import { billReminderTimes, runBillClocks, startBillClock, uploadBill } from "..
 import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
 import { academicYearStart, sendLifecycleNotices } from "../lifecycle";
-import { confirmPayment, recordPayment } from "../payments";
-import { ruleSetVersion } from "../settings";
+import { recordPayment } from "../payments";
+import { currentRuleSet, ruleSetVersion } from "../settings";
 import { addIstDays, istDate } from "../time";
 import { withTransaction } from "../tx";
+import { paidAdvance as paidAdvanceOf } from "./bills-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
 import { jpeg } from "./files";
@@ -19,14 +20,7 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
   beforeEach(() => resumeIfPaused(db));
   afterAll(async () => { await resumeIfPaused(db); await db.end(); });
 
-  /** An advance paid and confirmed at `t0` (day 0). */
-  async function paidAdvance(t0 = new Date()) {
-    const r = await readyClaim(db, { amountRupees: 2000, claimType: "advance" });
-    const [payer, checker] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
-    const { paymentId } = await recordPayment(db, { claimId: r.claim.id, paidBy: payer, utr: utr(), mode: "imps", paidOn: istDate(new Date()), amountPaise: r.due, fromAccount: "Trust SB" }, {}, new Date(), { scanner }, k);
-    await confirmPayment(db, { paymentId, confirmedBy: checker }, t0, k);
-    return { ...r, t0 };
-  }
+  const paidAdvance = () => paidAdvanceOf(db);
   const clock = async (id: string) => (await db.query<{ bill_due_at: Date; bill_clock_paused_at: Date | null }>("SELECT bill_due_at, bill_clock_paused_at FROM claims WHERE id = $1", [id])).rows[0]!;
   const notes = async (student: string, template: string) =>
     (await db.query<{ id: string; dedupe_key: string }>("SELECT id, dedupe_key FROM notifications WHERE person_id = $1 AND template = $2 ORDER BY created_at", [student, template])).rows;
@@ -152,7 +146,7 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
     const { s, claim } = await paidAdvance();
     const year = 2150 + Math.floor(Math.random() * 40); // final year far ahead, different on each run
     await db.query("UPDATE students SET passing_year = $2 WHERE person_id = $1", [s.personId, year]);
-    const rollover = academicYearStart(year + 1, 6);
+    const rollover = academicYearStart(year + 1, (await currentRuleSet(db)).values.academic_year_start_month); // other files may change it
     await sendLifecycleNotices(db, new Date(rollover.getTime() - 29 * 86_400_000));
     const toStudent = await notes(s.personId, "bills.open_before_graduation");
     expect(toStudent).toHaveLength(1);
