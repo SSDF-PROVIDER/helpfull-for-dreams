@@ -230,6 +230,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - `assertMayApprove` is the server's check before any approval: active, in term, within the limit and today's cap. `eligibleApprovers` lists who may be given a claim (limit, cap, no conflict, health-cleared for health claims).
 - The daily `approvers-inactive` job pauses an approver with no activity (decision or sign-in) for 14 days and nothing in their queue, and tells the sponsors.
 
+## Assignment and response times (Phase 3, issue #48)
+- `src/lib/assignment.ts`. A claim routed to an approver, and an advance's bill waiting to be verified, is given **round-robin** to an eligible approver (`eligibleApprovers`, #46): whoever was given a claim longest ago. A claim is assigned as soon as it is routed when an approver is free; the `claim-assignment` job (every 5 minutes) assigns the rest.
+- **Nobody eligible** (limit, daily cap, conflicts, health clearance): the job sends the claim to the sponsors (a new routing decision, reason `no_approver`) and tells them. A bill stays open to the sponsors and is tried again on every pass.
+- **Response time**: an Emergency has 8 working hours (Monday to Saturday, 9 AM to 6 PM India time) and every eligible approver is told; anything else has 3 days. The approver is reminded near the end (2 hours, or 1 day). Past it the claim goes to an approver who has not run out of time on it (or the sponsors), and the sponsors are alerted.
+- A request for information keeps the claim with the same approver; the student's reply starts the response time again. Any other move (a decision, a second approval, a checked bill) ends the assignment.
+- Every assignment is kept in `claim_assignments` with why it ended (`decided`, `response_time`, `unavailable`, `conflict`). Each approver with a queue gets a daily summary at 8 AM.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

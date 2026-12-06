@@ -141,6 +141,7 @@ export async function transition(
     await (await import("./recovery")).undoTakings(db, c.id, now); // a deduction taken from it is owed again (#73)
   }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
+  await (await import("./assignment")).afterTransition(db, c.id, c.status, p.to, now);
   // An appealed claim is back in review: whatever it matches by now (its bill may have been used on a newer claim) is recorded for the approver.
   if (p.to === "appealed") await (await import("./fraud")).recordHitsOnAppeal(db, c.id, now);
   return { claim: toClaim(r), from: c.status };

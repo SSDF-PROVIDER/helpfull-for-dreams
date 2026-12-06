@@ -44,7 +44,7 @@ export const MAX_HEALTH_CLEARED = 2;
 /** No activity for this long, with an empty queue, pauses an approver. */
 export const INACTIVE_DAYS = 14;
 /** Claims waiting on the approver they are assigned to. */
-export const OPEN_QUEUE = ["awaiting_approver", "flagged", "info_requested", "appealed", "awaiting_second_approval"] as const;
+export const OPEN_QUEUE = ["awaiting_approver", "flagged", "info_requested", "appealed", "awaiting_second_approval", "bill_submitted"] as const;
 
 export interface Approver {
   personId: string; name: string | null; limitPaise: number; dailyCapPaise: number; healthCleared: boolean;
@@ -222,6 +222,11 @@ export async function openClaimsOf(db: Db, personId: string): Promise<number> {
   return (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM claims WHERE assigned_approver_id = $1 AND status = ANY($2)", [personId, OPEN_QUEUE])).rows[0]!.n;
 }
 
+/** Ends the kept assignment records (#48) of claims taken off an approver. */
+async function endOpenAssignments(db: Db, claimIds: string[], reason: "unavailable" | "conflict", now: Date): Promise<void> {
+  if (claimIds.length > 0) await db.query("UPDATE claim_assignments SET ended_at = $2, end_reason = $3 WHERE claim_id = ANY($1) AND ended_at IS NULL", [claimIds, now, reason]);
+}
+
 /** Sends the approver's open claims back to round-robin (#48 assigns them again). Returns their refs. */
 export async function returnQueue(db: Db, personId: string, now: Date, o: { onlyHealth?: boolean } = {}): Promise<string[]> {
   const { rows } = await db.query<{ id: string; ref: string }>(
@@ -230,6 +235,7 @@ export async function returnQueue(db: Db, personId: string, now: Date, o: { only
         AND (NOT $3 OR EXISTS (SELECT 1 FROM category_versions v WHERE v.id = c.category_version_id AND v.health))
       RETURNING c.id, c.ref`, [personId, OPEN_QUEUE, o.onlyHealth === true],
   );
+  await endOpenAssignments(db, rows.map((r) => r.id), "unavailable", now);
   for (const r of rows) {
     await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [r.id, "returned to round-robin: the approver is no longer available", now]);
   }
@@ -317,6 +323,7 @@ export async function addConflict(pool: Pool, p: { sponsorPersonId: string; appr
       "UPDATE claims SET assigned_approver_id = NULL, assigned_at = NULL WHERE assigned_approver_id = $1 AND student_person_id = $2 AND status = ANY($3) RETURNING id",
       [a.personId, p.studentPersonId, OPEN_QUEUE],
     );
+    await endOpenAssignments(db, rows.map((r) => r.id), "conflict", now);
     for (const r of rows) await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [r.id, "returned to round-robin: a conflict was recorded", now]);
     await appendAudit(db, { actorPersonId: p.sponsorPersonId, actorRole: "sponsor", action: "approver.conflict_added", entityType: "approver", entityId: a.personId, subjectPersonId: p.studentPersonId, reason }, keys);
   });
