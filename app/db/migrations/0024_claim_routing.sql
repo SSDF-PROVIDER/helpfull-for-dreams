@@ -1,5 +1,5 @@
--- Issue #39: how each submitted claim was routed, and why. One row per decision (a claim can be routed again later, for example
--- after an appeal); write-once. Every decision names the rule version it was made under, so it can always be explained.
+-- Issue #39: how each submitted claim was routed, and why. One row per decision; write-once. Readers use the LATEST row of a claim
+-- (a later issue may route a claim again, for example after an appeal, and then adds a row). Every decision names the rule version it was made under, so it can always be explained.
 CREATE TABLE claim_routing (
   id               bigserial PRIMARY KEY,
   claim_id         uuid NOT NULL REFERENCES claims(id),

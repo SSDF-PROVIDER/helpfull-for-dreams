@@ -8,7 +8,7 @@ import { rupees } from "../money";
 /** The plan's numbers, spelled out here on purpose: these tests state the rules, the code reads them from the settings. */
 const rules: RouteRules = { autoApproveMaxPaise: rupees(10_000), autoApprovalsPerMonth: 2, advanceAutoBasis: "category_min", secondApprovalThresholdPaise: rupees(10_000) };
 const category = { typicalPaise: rupees(1500), minPaise: rupees(500), emergency: false, course: false };
-const base: RouteInput = { claimType: "reimbursement", amountPaise: rupees(1000), category, hasBill: true, flagged: false, autosThisMonth: 0 };
+const base: RouteInput = { claimType: "reimbursement", amountPaise: rupees(1000), category, bill: "clean", flagged: false, autosThisMonth: 0 };
 const route = (over: Partial<RouteInput> = {}, r: Partial<RouteRules> = {}) => decideRoute({ ...base, ...over }, { ...rules, ...r });
 
 describe("automatic approval of a reimbursement", () => {
@@ -23,18 +23,25 @@ describe("automatic approval of a reimbursement", () => {
     const big = { ...category, typicalPaise: rupees(50_000) };
     expect(route({ category: big, amountPaise: rupees(10_000) }).route).toBe("auto");
     expect(route({ category: big, amountPaise: rupees(10_000) + 1 })).toMatchObject({ route: "approver", reasons: ["over_auto_limit", "needs_second_approval"] }); // also above the second-approval limit, which is the same 10,000 by default
-    expect(route({ category: big, amountPaise: rupees(10_000) + 1, hasBill: true }).secondApproval).toBe(true);
+    expect(route({ category: big, amountPaise: rupees(10_000) + 1, bill: "clean" }).secondApproval).toBe(true);
   });
   it("above both, both reasons are given", () => {
     expect(route({ amountPaise: rupees(12_000) }).reasons).toEqual(["over_typical", "over_auto_limit", "needs_second_approval"]);
   });
-  it("without the bill it goes to a person", () => expect(route({ hasBill: false })).toMatchObject({ route: "approver", reasons: ["no_documents"] }));
+  it("a bill still waiting for its virus check does not count: it goes to a person, with its own reason", () => {
+    expect(route({ bill: "pending" })).toMatchObject({ route: "approver", reasons: ["bill_not_checked"] });
+    expect(route({ bill: "pending", amountPaise: rupees(2000) }).reasons).toEqual(["over_typical", "bill_not_checked"]);
+  });
+  it("an advance needs no bill, so a bill that is not checked changes nothing for it", () => {
+    expect(route({ claimType: "advance", amountPaise: rupees(100), bill: "pending" }).route).toBe("auto");
+  });
+  it("without the bill it goes to a person", () => expect(route({ bill: "none" })).toMatchObject({ route: "approver", reasons: ["no_documents"] }));
 });
 
 describe("automatic approval of an advance", () => {
   const advance = (over: Partial<RouteInput> = {}) => route({ claimType: "advance", ...over });
   it("is automatic up to the category's Min, and it needs no bill (that comes later)", () => {
-    expect(advance({ amountPaise: rupees(500), hasBill: false })).toEqual({ route: "auto", reasons: ["auto_advance"], secondApproval: false });
+    expect(advance({ amountPaise: rupees(500), bill: "none" })).toEqual({ route: "auto", reasons: ["auto_advance"], secondApproval: false });
     expect(advance({ amountPaise: rupees(100) }).route).toBe("auto");
   });
   it("the Min is the edge: one paise above goes to a person (Typical does not matter for an advance)", () => {

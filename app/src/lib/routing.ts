@@ -26,7 +26,8 @@ import type { RuleValues } from "./settings";
 export interface RouteInput {
   claimType: ClaimType; amountPaise: number;
   category: { typicalPaise: number; minPaise: number; emergency: boolean; /** a course category (it allows the staged kind) */ course: boolean };
-  hasBill: boolean;
+  /** The bills on the claim: none, at least one still waiting for its virus check (quarantine), or all checked and clean. */
+  bill: "none" | "pending" | "clean";
   /** The fraud checks flagged it (a match, or a flagged student). */
   flagged: boolean;
   /** Automatic approvals this student already had in the month. */
@@ -61,7 +62,8 @@ export function decideRoute(i: RouteInput, rules: RouteRules): RouteDecision {
   if (i.claimType === "reimbursement") {
     if (i.amountPaise > i.category.typicalPaise) reasons.push("over_typical");
     if (i.amountPaise > rules.autoApproveMaxPaise) reasons.push("over_auto_limit");
-    if (!i.hasBill) reasons.push("no_documents");
+    if (i.bill === "none") reasons.push("no_documents");
+    else if (i.bill === "pending") reasons.push("bill_not_checked"); // never approved on a file nobody has checked
   } else if (rules.advanceAutoBasis === "off") reasons.push("advance_auto_off");
   else if (i.amountPaise > i.category.minPaise) reasons.push("advance_over_min");
   // A claim that needs a second person is never automatic, whatever the other limits say (they are separate settings).
@@ -79,6 +81,7 @@ export const ROUTING_WORDS: Record<RoutingReason, string> = {
   over_typical: tr("The amount is above the category's Typical."),
   over_auto_limit: tr("The amount is above the limit for automatic approval."),
   no_documents: tr("No bill is attached."),
+  bill_not_checked: tr("The bill has not passed the virus check yet, so nobody can open it."),
   advance_over_min: tr("The advance is above the category's Min."),
   advance_auto_off: tr("Advances are not approved automatically."),
   needs_second_approval: tr("The amount needs a second approver, so it is never approved automatically."),
@@ -98,6 +101,18 @@ export async function autosThisMonth(db: Db, studentPersonId: string, now: Date,
   return rows[0]!.n;
 }
 
+/**
+ * The state of the bills on a claim: the newest version of each bill that was not found infected. "clean" only when there is at least
+ * one and every one has passed the virus check; "pending" when any is still waiting (the scanner was down); otherwise "none".
+ */
+export async function billState(db: Db, claimId: string): Promise<RouteInput["bill"]> {
+  const { rows } = await db.query<{ scan_status: string }>(
+    `SELECT DISTINCT ON (v.document_id) v.scan_status FROM document_versions v JOIN documents d ON d.id = v.document_id
+      WHERE d.subject_type = 'claim' AND d.subject_id = $1 AND d.kind = 'bill' AND v.scan_status <> 'infected' ORDER BY v.document_id, v.version DESC`, [claimId]);
+  if (rows.length === 0) return "none";
+  return rows.some((r) => r.scan_status === "pending") ? "pending" : "clean";
+}
+
 export interface Routed { claim: Claim; decision: RouteDecision }
 
 /**
@@ -111,10 +126,12 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
   if (claim.status !== "submitted" && claim.status !== "flagged") throw new ClaimError("illegal_move", "Only a submitted claim is routed");
   const rules = (await ruleSetVersion(db, claim.ruleVersion))!.values; // the rules it was submitted under
   const category = (await getCategoryVersion(db, claim.categoryVersionId))!;
-  const hasBill = (await db.query("SELECT 1 FROM documents WHERE subject_type = 'claim' AND subject_id = $1 AND kind = 'bill' LIMIT 1", [claim.id])).rows.length > 0;
+  const bill = await billState(db, claim.id);
   const autos = await autosThisMonth(db, claim.studentPersonId, now, rules.academic_year_start_month);
   const decision = decideRoute({
-    claimType: claim.claimType, amountPaise: claim.amountRequestedPaise!, hasBill, flagged: hits.length > 0, autosThisMonth: autos,
+    claimType: claim.claimType, amountPaise: claim.amountRequestedPaise!, bill,
+    flagged: hits.length > 0 || claim.status === "flagged", // a claim already flagged stays flagged, whatever the caller passed in
+    autosThisMonth: autos,
     category: { typicalPaise: category.typicalPaise, minPaise: category.minPaise, emergency: category.emergency, course: category.claimTypes.includes("staged") },
   }, routeRulesOf(rules));
   await db.query(

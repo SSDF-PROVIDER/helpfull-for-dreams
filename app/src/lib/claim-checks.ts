@@ -61,8 +61,11 @@ export function blocksFor(f: BlockFacts, o: { claimType?: ClaimType; emergency?:
     out.push({ code: "unbilled_advance", message: `You already have an advance (${first.ref}) whose bill is not verified yet. A new advance can start after that.`, action: { label: "Open that claim", href: `/student/claims/${first.id}` } });
   }
   if (o.claimType === "staged" && f.unfinishedCourses.length >= f.maxUnfinishedCourses) {
-    const first = f.unfinishedCourses[0]!;
-    out.push({ code: "unfinished_course", message: `You already have a course (${first.ref}) that is not finished. A new course can start after that.`, action: { label: "Open that claim", href: `/student/claims/${first.id}` } });
+    const first = f.unfinishedCourses[0]; // none when the rules allow no unfinished course at all
+    out.push({
+      code: "unfinished_course", message: first ? `You already have a course (${first.ref}) that is not finished. A new course can start after that.` : "A new course cannot be started now.",
+      ...(first ? { action: { label: "Open that claim", href: `/student/claims/${first.id}` } } : {}),
+    });
   }
   return out;
 }

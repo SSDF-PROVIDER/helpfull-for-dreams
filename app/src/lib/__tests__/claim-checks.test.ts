@@ -46,6 +46,10 @@ describe("what blocks a new claim (pure rules)", () => {
     expect(codes(facts({ unfinishedCourses: [ref(1), ref(2)], maxUnfinishedCourses: 2 }), { claimType: "staged" })).toEqual(["unfinished_course"]);
     expect(blocksFor(facts({ unfinishedCourses: [ref(1), ref(2)], maxUnfinishedCourses: 2 }), { claimType: "staged" })[0]!.message).toContain("SSDF-2026-000001");
   });
+  it("a rule that allows no unfinished course at all blocks a new course without a crash, even when there is none to name", () => {
+    const blocks = blocksFor(facts({ unfinishedCourses: [], maxUnfinishedCourses: 0 }), { claimType: "staged" });
+    expect(blocks).toEqual([{ code: "unfinished_course", message: "A new course cannot be started now." }]);
+  });
   it("every block that applies is reported together, so the student sees everything in one go", () => {
     const f = facts({ overdueBill: ref(1), unbilledAdvances: [ref(2)] });
     expect(codes(f, { claimType: "advance" })).toEqual(["bill_overdue", "unbilled_advance"]);

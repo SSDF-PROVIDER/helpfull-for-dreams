@@ -4,7 +4,9 @@ import { claimTimeline, getClaim } from "../claims";
 import { CURRENT_DECLARATION } from "../declaration";
 import { flagStudent } from "../fraud";
 import { rupees } from "../money";
-import { latestRouting, waitingFor } from "../routing";
+import { billState, latestRouting, routeClaim, waitingFor } from "../routing";
+import { withTransaction } from "../tx";
+import { rescanPending } from "../documents";
 import { approveRuleChange, currentRuleSet, proposeRuleChange } from "../settings";
 import { periodWindow } from "../allowance";
 import { DAY_MS } from "../time";
@@ -75,6 +77,67 @@ describe.skipIf(!hasDb)("routing and automatic approval (#39)", () => {
       const { id, claim } = await reimbursement(s, cat, 1600);
       expect(claim.status).toBe("awaiting_approver");
       expect(await decision(id)).toMatchObject({ route: "approver", reasons: ["over_typical"], secondApproval: false });
+    });
+  });
+
+  describe("a bill that has not been checked", () => {
+    /** A small reimbursement whose bills were attached with the given scanners (down = waiting in quarantine). */
+    async function withBills(s: string, cat: string, scanners: boolean[]) {
+      const view = await saveDraft(db, { studentPersonId: s, categoryId: cat, claimType: "reimbursement", ...draftInput("reimbursement", 700) }, new Date(), k);
+      for (const down of scanners) {
+        const scanner = new FakeScanner(); scanner.down = down;
+        await attachDocument(db, { studentPersonId: s, claimId: view.claim.id, file: jpeg("bill page") }, {}, new Date(), { scanner }, k);
+      }
+      return view.claim.id;
+    }
+    it("is never approved automatically: it goes to a person until the check has passed", async () => {
+      const s = await student(db), cat = await category();
+      const id = await withBills(s, cat, [true]);
+      expect(await billState(db, id)).toBe("pending");
+      const claim = await submit(s, id);
+      expect(claim.status).toBe("awaiting_approver");
+      expect(await decision(id)).toMatchObject({ route: "approver", reasons: ["bill_not_checked"] });
+    });
+    it("a claim with one checked page and one still waiting also goes to a person; all checked, it is automatic", async () => {
+      const cat = await category(), s1 = await student(db), s2 = await student(db);
+      const mixed = await withBills(s1, cat, [false, true]);
+      expect(await billState(db, mixed)).toBe("pending");
+      expect((await submit(s1, mixed)).status).toBe("awaiting_approver");
+      const clean = await withBills(s2, cat, [false, false]);
+      expect(await billState(db, clean)).toBe("clean");
+      expect(AUTO_END).toContain((await submit(s2, clean)).status);
+    });
+    it("a newer version found infected later is ignored: the older clean version is what counts", async () => {
+      const s = await student(db), cat = await category();
+      const id = await withBills(s, cat, [false]);
+      const docId = (await db.query<{ id: string }>("SELECT id FROM documents WHERE subject_id = $1", [id])).rows[0]!.id;
+      const down = new FakeScanner(); down.down = true;
+      await attachDocument(db, { studentPersonId: s, claimId: id, file: (await import("./files")).infectedJpeg(), documentId: docId }, {}, new Date(), { scanner: down }, k);
+      expect(await billState(db, id)).toBe("pending"); // the newest version is waiting
+      await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k); // found infected and wiped
+      expect(await billState(db, id)).toBe("clean");
+    });
+    it("no bill at all is its own reason", async () => {
+      const s = await student(db), cat = await category({ emergency: true });
+      expect(await billState(db, (await saveDraft(db, { studentPersonId: s, categoryId: cat, claimType: "advance", ...draftInput("advance", 100) }, new Date(), k)).claim.id)).toBe("none");
+    });
+  });
+
+  describe("routing a claim that is already flagged", () => {
+    it("never makes it automatic, whatever the caller says about the fraud checks, and does not fail", async () => {
+      const cat = await category(), file = jpeg("route twice");
+      const a = await student(db), b = await student(db);
+      const draftWith = async (s: string) => {
+        const view = await saveDraft(db, { studentPersonId: s, categoryId: cat, claimType: "reimbursement", ...draftInput("reimbursement", 100) }, new Date(), k);
+        await attachDocument(db, { studentPersonId: s, claimId: view.claim.id, file }, {}, new Date(), { scanner: new FakeScanner() }, k);
+        return view.claim.id;
+      };
+      await submit(a, await draftWith(a));
+      const flagged = await submit(b, await draftWith(b));
+      expect(flagged.status).toBe("flagged");
+      const again = await withTransaction(db, (tx) => routeClaim(tx, flagged.id, [], new Date(), k)); // a caller that passes no hits
+      expect(again.decision).toMatchObject({ route: "approver", reasons: ["flagged"] });
+      expect(again.claim.status).toBe("flagged");
     });
   });
 
