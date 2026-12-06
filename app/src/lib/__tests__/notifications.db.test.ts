@@ -14,6 +14,15 @@ describe.skipIf(!hasDb)("notifications (#28)", () => {
   // and a dispatch (oldest first, a batch at a time) would never reach this file's own. They were never going to be sent: set them aside.
   beforeAll(async () => { await db.query("UPDATE notification_deliveries SET status = 'skipped', error = 'left by an earlier test run' WHERE status = 'queued'"); });
   const dispatch = (now: Date, d: Capture) => dispatchQueued(db, now, { delivery: d }, k, 5000);
+  // Other files leave thousands of messages queued (alerts to every sponsor they made). They are sent once, before this file's
+  // own dates (2041 on), so each dispatch below sees only this file's messages.
+  beforeAll(async () => {
+    const before = z("2041-01-01T05:00:00Z");
+    for (let i = 0; i < 100; i++) {
+      const r = await dispatchQueued(db, before, { delivery: new Capture() }, k, 5000);
+      if (r.sent + r.failed + r.skipped + r.deferred + r.retried < 5000) break;
+    }
+  });
   const deliveries = async (id: string) => (await db.query<{ channel: string; channel_order: number; status: string; attempts: number; scheduled_for: Date }>("SELECT channel, channel_order, status, attempts, scheduled_for FROM notification_deliveries WHERE notification_id = $1 ORDER BY channel_order", [id])).rows;
 
   it("creates the in-app message at once and queues email then SMS, in that order", async () => {

@@ -177,6 +177,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Same bank account** paid `same_account_hold_count` (3) times in `same_account_hold_days` (7), across all students (a keyed fingerprint of the account; the number stays encrypted): the next payment to it is held until a sponsor reviews it with a note (`POST /api/money/ready-to-pay/{claimId}/review-hold`).
 - More than `manual_payments_per_day` (15) payments in a day: sponsors are told once (time for bulk payouts).
 
+## Advance bills: clock, reminders and blocks (Phase 5, issue #71)
+- `src/lib/bills.ts`. When an advance's payment is confirmed (day 0) the student has until the end of day 14 [`bill_grace_days`], India time, to upload the bill: `claims.bill_due_at` is midnight going into day 15. The student is told the date, reminded on day 7, and warned on day 12 (also by SMS); reminders and the block notice wait out quiet hours (9 PM to 8 AM).
+- From `bill_due_at` new claims are blocked (not Emergency). The check reads the deadline itself, so it holds from the first second of day 15 even before the `bill-clocks` job (every 10 minutes) moves the claim to BILL OVERDUE.
+- A reminder that could not be delivered (any channel failed after its retries) **stops the clock**: `bill_clock_paused_at` is set and the reminder is sent again. Once one gets through, the deadline moves on by the time the clock stood still. Nothing is blocked while it stands still.
+- `POST /api/student/claims/{id}/bill` (file): from PAID or BILL OVERDUE the claim becomes BILL SUBMITTED, which lifts the block until the bill is checked (#72). Refused while the payment is still being confirmed (the 14 days start at confirmation).
+- 30 days before graduation, final-year students with an open bill or course proof, and whoever approved each such claim, are reminded (with the graduation notices).
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

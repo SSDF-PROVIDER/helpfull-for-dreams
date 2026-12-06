@@ -9,6 +9,7 @@ import { ADVISORY_LOCKS } from "./locks";
  * the student must be allowed to claim, no advance bill may be overdue, an unbilled advance blocks another advance, and
  * an unfinished course blocks another course. An EMERGENCY is never blocked by bills. (A bill mismatch and unverified bank
  * details are blocks too, but the bill verification and the bank-details screens they depend on are not built yet.)
+ * The bill block is checked against the deadline itself, so it holds from the first second of day 15 (#71).
  */
 export interface ClaimBlock {
   code: "not_eligible" | "bill_overdue" | "unbilled_advance" | "unfinished_course";
@@ -39,7 +40,10 @@ export async function blockFacts(db: Db, studentPersonId: string, now = new Date
   const rules = (await currentRuleSet(db)).values;
   const refs = async (sql: string, params: unknown[]) => (await db.query<Ref>(sql, [studentPersonId, ...params])).rows;
   const [overdue, advances, course] = await Promise.all([
-    refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND status = 'bill_overdue' ORDER BY submitted_at LIMIT 1", []),
+    // Overdue now, even if the bill-clock job has not moved the claim yet (#71); a paused clock is not overdue.
+    refs(`SELECT id, ref FROM claims WHERE student_person_id = $1
+            AND (status = 'bill_overdue' OR (status = 'paid' AND claim_type = 'advance' AND bill_due_at <= $2 AND bill_clock_paused_at IS NULL))
+          ORDER BY submitted_at LIMIT 1`, [now]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'advance' AND status <> ALL($2) ORDER BY created_at", [ADVANCE_BILL_DONE]),
     refs("SELECT id, ref FROM claims WHERE student_person_id = $1 AND claim_type = 'staged' AND status <> ALL($2) ORDER BY created_at", [COURSE_ENDED]),
   ]);
