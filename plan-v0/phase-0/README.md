@@ -36,10 +36,10 @@ Fill in **Owner**, **Status** and **Date** as work happens. Statuses: Not starte
 | [college-and-bank-checklists.md](college-and-bank-checklists.md) | #5, #9 | What to ask the bank and the college; notes for #7 and #8 point to the files below |
 | [people.md](people.md) | #6 | Sheet to name owners, sponsors, grievance officer and tech volunteers |
 | [tax-and-fcra.md](tax-and-fcra.md) | #7 | Questions for the CA and the suggested decision on 12A / 80G / FCRA |
-| [sms-dlt-templates.md](sms-dlt-templates.md) | #8 | DLT steps and 10 ready-to-register SMS templates |
+| [sms-dlt-templates.md](sms-dlt-templates.md) | #8 | DLT steps and 12 ready-to-register SMS templates (kept in step with the code by a test) |
 | [fund-rules-policy-draft.md](fund-rules-policy-draft.md) | #10 | A first draft of the policy for the sponsors to edit |
 | [privacy-notice-and-terms-draft.md](privacy-notice-and-terms-draft.md) | #11 | Privacy notice, terms outline and data processing agreement checklist |
 | [cost-survey.md](cost-survey.md) | #12 | Questions and the method for Min / Typical / Max |
-| [decisions-register.md](decisions-register.md) | #13 | Every open decision and default value, with status |
+| [decisions-register.md](decisions-register.md) | #13 | Every open decision, and every rule value the app has with its starting value (kept in step with the code by a test) |
 
-These are drafts for your team. Anything legal or tax-related needs a lawyer or CA to review before use.
+The SMS list and the rule values are generated from the code and checked by tests, so what you register or confirm is exactly what the app does. The rest are drafts for your team. Anything legal or tax-related needs a lawyer or CA to review before use.
