@@ -31,6 +31,7 @@ Or without Docker: copy `.env.example` to `.env`, start a PostgreSQL, then `npm 
 | Student lifecycle: graduation, claim window, expiry | `src/lib/lifecycle.ts`, `src/app/api/admin/graduation/*`, `src/app/api/student/status`, migration 0014 | #31 |
 | Categories and category versions (sponsor screens) | `src/lib/categories.ts`, `src/lib/money.ts`, `src/app/staff/sponsor/categories/`, `db/migrations/0015_categories.sql` | #34 |
 | Design system, PWA shell, owner and admin screens | `src/components/*`, `src/app/**/page.tsx`, `src/app/manifest.ts`, `public/sw.js`, `src/lib/staff-admin.ts`, `students-admin.ts`, `e2e/` | #16, #29, #30 |
+| Routing and automatic approval | `src/lib/routing.ts`, migration 0024 | #39 |
 | Fraud checks: same file, same bill, flagged student | `src/lib/fraud.ts`, migration 0023 | #38 |
 | Claim form, live checks, allowance, courses, my claims; student home | `src/lib/claim-form.ts`, `claim-checks.ts`, `allowance.ts`, `claim-actions.ts`, `declaration.ts`, `claim-form-view.ts`, `src/components/client/claim-wizard.tsx`, `src/app/student/claims/*`, `src/app/api/student/claims/*`, migrations 0021 and 0022 | #35, #36, #37, #43, #44 |
 | File upload, virus scan and document versions | `src/lib/documents.ts`, `file-check.ts`, `virus-scan.ts`, `upload-limits.ts`, migration 0016 | #33 |
@@ -102,6 +103,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - The wording a student sees for blocks, amounts and terms goes through the same translation setup as the rest of the app.
 - Built on the claims table and status machine of #40: this branch is stacked on it.
 
+
+## Routing and automatic approval (issue #39)
+- After the fraud checks, in the same submit transaction, `routeClaim` decides who decides the claim and stores the decision (`claim_routing`, write-once) with the **reasons** and the **rule version** it was made under. The numbers all come from the rules in force (`auto_approve_max_paise`, `auto_approvals_per_month`, `advance_auto_approve_basis`, `two_approver_threshold_paise`), never from the code.
+- **Automatic** only if ALL hold: not flagged, not an emergency, not a course; a reimbursement is at most the category's **Typical** and at most the automatic limit (₹10,000), with the bill attached; or an advance is at most the category's **Min**; it does not need a second approver; and the student has fewer than the allowed automatic approvals this month (2 by default, counted in India time). An automatic claim goes straight to the funds step (set aside, or queued).
+- **Otherwise a person:** an **approver**; a **sponsor** for a course (paid in two parts, or a reimbursement in a course category). A flagged claim stays FLAGGED (what the approver sees first); the rest become "waiting for an approver". An amount above the second-approval limit is noted on the decision (a second sponsor for courses); the limit is checked again on the approved amount when it is decided (`needsSecondApproval`).
+- A bill that is still waiting for its virus check (the scanner was down) does not count: such a claim goes to a person ("the bill has not passed the virus check"), never to an automatic approval and payment. For an advance the cap is the category's Min, as the plan says (and with the default settings an advance above ₹10,000 needs a second approver, so it is never automatic either).
+- The student sees only the status (the timeline never carries the reasons). `waitingFor("approver" | "sponsor")` is the queue the assignment engine (Phase 3) hands out; picking WHICH approver, SLAs and the 5% post-check are Phase 3.
 
 ## Fraud checks (issue #38)
 - Right after a claim is submitted (`submitDraft`, same transaction) it is compared with the other claims (`fraud.ts`): the same **file** (SHA-256 of the latest version of each document) on another claim; the same **bill** (number + seller + amount, with capitals, spaces and punctuation ignored, in any script) on another claim; a **student flagged** after a write-off or failed post-check (`flagStudent`, for those later issues to call). A hit moves the claim to FLAGGED and records what it matched in `claim_flags` (write-once) for the approver and sponsor.

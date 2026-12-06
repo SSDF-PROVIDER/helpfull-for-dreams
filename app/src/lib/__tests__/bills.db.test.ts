@@ -1,11 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { billReminderTimes, runBillClocks, uploadBill } from "../bills";
+import { billReminderTimes, runBillClocks, startBillClock, uploadBill } from "../bills";
 import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
 import { academicYearStart, sendLifecycleNotices } from "../lifecycle";
 import { recordPayment } from "../payments";
 import { ruleSetVersion } from "../settings";
 import { addIstDays, istDate } from "../time";
+import { withTransaction } from "../tx";
 import { paidAdvance as paidAdvanceOf } from "./bills-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
@@ -96,6 +97,24 @@ describe.skipIf(!hasDb)("advance bill clock, reminders and blocks (#71)", () => 
     expect(after.bill_due_at).toEqual(new Date(due0.getTime() + (day17.getTime() - day8.getTime())));
     expect(await blockCodes(s.personId, new Date(after.bill_due_at.getTime() - 1))).toEqual([]);
     expect(await blockCodes(s.personId, after.bill_due_at)).toEqual(["bill_overdue"]);
+  });
+
+  it("a payment made again after a return starts a new clock with its own reminders; old failures do not pause it", async () => {
+    const { s, claim } = await paidAdvance();
+    const first = await clock(claim.id);
+    const grace = await graceOf(claim.id);
+    await runBillClocks(db, billReminderTimes(first.bill_due_at, grace).first, k);
+    const [old] = await notes(s.personId, "bill.reminder");
+    await db.query("UPDATE notification_deliveries SET status = 'failed', error = 'smtp down' WHERE notification_id = $1", [old!.id]);
+    // The bank returned the money; it was paid again and confirmed a few days later (day 0 again).
+    const t1 = addIstDays(first.bill_due_at, -2);
+    await withTransaction(db, async (c) => { await startBillClock(c, (await getClaim(c, claim.id))!, t1, k); });
+    const second = await clock(claim.id);
+    expect(second.bill_due_at).toEqual(addIstDays(t1, grace + 1));
+    await runBillClocks(db, billReminderTimes(second.bill_due_at, grace).first, k);
+    expect(second.bill_clock_paused_at).toBeNull();
+    expect((await clock(claim.id)).bill_clock_paused_at).toBeNull();
+    expect(await notes(s.personId, "bill.reminder")).toHaveLength(2); // the new clock's own reminder
   });
 
   it("uploading the bill lifts the block provisionally; it is refused before the payment is confirmed and for other claims", async () => {

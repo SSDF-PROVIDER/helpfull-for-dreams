@@ -37,7 +37,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const cat = await categoryWith(db), file = jpeg("shared");
       const first = await submitted({ categoryId: cat, file });
       const second = await submitted({ categoryId: cat, file });
-      expect(first.status).toBe("submitted");
+      expect(first.status).not.toBe("flagged");
       expect(second.status).toBe("flagged");
       expect(await claimFlags(db, second.id)).toEqual([expect.objectContaining({ kind: "same_file", matchedClaimId: first.id, matchedRef: first.ref, detail: expect.stringContaining(first.ref) })]);
       expect(await claimFlags(db, first.id)).toEqual([]);
@@ -51,7 +51,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const cat = await categoryWith(db);
       await submitted({ categoryId: cat });
       const clean = await submitted({ categoryId: cat });
-      expect(clean.status).toBe("submitted");
+      expect(clean.status).not.toBe("flagged");
       expect(await claimFlags(db, clean.id)).toEqual([]);
     });
     it("a document whose newest version was found infected later still counts by its older clean version, on both sides", async () => {
@@ -69,7 +69,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const cat = await categoryWith(db), file = jpeg("twice");
       const c = await prepare({ categoryId: cat, file });
       await attachDocument(db, { studentPersonId: c.studentId, claimId: c.id, file }, {}, new Date(), { scanner: new FakeScanner() }, k);
-      expect((await c.submit()).status).toBe("submitted");
+      expect((await c.submit()).status).not.toBe("flagged");
     });
     it("only the file a claim finally relied on counts: a replaced version is not a match, the current one is", async () => {
       const cat = await categoryWith(db), old = jpeg("replaced"), current = jpeg("kept");
@@ -77,7 +77,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const docId = (await db.query<{ id: string }>("SELECT id FROM documents WHERE subject_id = $1", [c1.id])).rows[0]!.id;
       await attachDocument(db, { studentPersonId: c1.studentId, claimId: c1.id, file: current, documentId: docId }, {}, new Date(), { scanner: new FakeScanner() }, k);
       await c1.submit();
-      expect((await submitted({ categoryId: cat, file: old })).status).toBe("submitted"); // the first file was replaced, never relied on
+      expect((await submitted({ categoryId: cat, file: old })).status).not.toBe("flagged"); // the first file was replaced, never relied on
       expect((await submitted({ categoryId: cat, file: current })).status).toBe("flagged");
     });
   });
@@ -96,7 +96,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
         const cat = await categoryWith(db), tag = unique();
         await submitted({ categoryId: cat, number: `INV-2026/001 ${tag}`.replace(/ /g, ""), vendor: `College Book Store ${tag}` });
         const again = await submitted({ categoryId: cat, number: `${number}${tag}`, vendor: `${vendor}${tag}`.replace(/ z/i, " ") });
-        expect(again.status, `${number} / ${vendor}`).toBe("submitted"); // sanity: the tag stays part of the text, so these are different bills
+        expect(again.status, `${number} / ${vendor}`).not.toBe("flagged"); // sanity: the tag stays part of the text, so these are different bills
       }
       const cat = await categoryWith(db), tag = unique();
       await submitted({ categoryId: cat, number: `INV-001-${tag}`, vendor: `College Store ${tag}` });
@@ -107,9 +107,9 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
     it("a different amount (even one paise), seller or number is a different bill", async () => {
       const cat = await categoryWith(db), tag = unique();
       await submitted({ categoryId: cat, number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1500 });
-      expect((await submitted({ categoryId: cat, number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1500.01 })).status).toBe("submitted");
-      expect((await submitted({ categoryId: cat, number: `INV-${tag}`, vendor: `Other ${tag}`, amount: 1500 })).status).toBe("submitted");
-      expect((await submitted({ categoryId: cat, number: `INV-${tag}X`, vendor: `Store ${tag}`, amount: 1500 })).status).toBe("submitted");
+      expect((await submitted({ categoryId: cat, number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1500.01 })).status).not.toBe("flagged");
+      expect((await submitted({ categoryId: cat, number: `INV-${tag}`, vendor: `Other ${tag}`, amount: 1500 })).status).not.toBe("flagged");
+      expect((await submitted({ categoryId: cat, number: `INV-${tag}X`, vendor: `Store ${tag}`, amount: 1500 })).status).not.toBe("flagged");
     });
     it("the key is stored when the claim is submitted, only for a claim that has all three, and never changes after", async () => {
       const cat = await categoryWith(db), tag = unique();
@@ -124,22 +124,22 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
 
   describe("only active claims count", () => {
     const flow = async (firstStatus: string | null) => {
-      const cat = await categoryWith(db), tag = unique(), same = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 900 };
+      const cat = await categoryWith(db), tag = unique(), same = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1900 };
       const first = await submitted({ categoryId: cat, ...same });
       if (firstStatus) await walk(db, first.id, first.studentId, ...(ADVANCE_PATH[firstStatus as keyof typeof ADVANCE_PATH] ?? []));
       return (await submitted({ categoryId: cat, ...same })).status;
     };
     it("a rejected or cancelled claim does not count: its bill can be used again", async () => {
-      expect(await flow("rejected")).toBe("submitted");
-      expect(await flow("cancelled")).toBe("submitted");
+      expect(await flow("rejected")).not.toBe("flagged");
+      expect(await flow("cancelled")).not.toBe("flagged");
     });
     it("a claim that is waiting, approved, paid or finished counts", async () => {
       for (const s of [null, "awaiting_approver", "approved", "ready_to_pay", "paid", "settled", "returned"]) expect(await flow(s), String(s)).toBe("flagged");
     });
     it("a draft does not count, and a draft that expired does not either (neither was ever submitted)", async () => {
-      const cat = await categoryWith(db), tag = unique(), same = { categoryId: cat, number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 800 };
+      const cat = await categoryWith(db), tag = unique(), same = { categoryId: cat, number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1800 };
       const draft = await prepare(same);
-      expect((await submitted(same)).status).toBe("submitted");
+      expect((await submitted(same)).status).not.toBe("flagged");
       await moveClaim(db, { claimId: draft.id, to: "expired", actor: { kind: "system" } }, new Date(), k);
       expect((await submitted(same)).status).toBe("flagged"); // the claim submitted above is active; the expired draft is not what matched
     });
@@ -151,11 +151,11 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const a = await submitted({ categoryId: cat, ...same });
       await walk(db, a.id, a.studentId, ...ADVANCE_PATH.rejected!);
       const b = await submitted({ categoryId: cat, ...same });
-      expect(b.status).toBe("submitted"); // the rejected claim does not count, so the new one is clean
+      expect(b.status).not.toBe("flagged"); // the rejected claim does not count, so the new one is clean
       return { a, b, cat };
     };
     it("coming back into review, it is recorded as matching the newer claim, so the approver sees both are live", async () => {
-      const tag = unique(), { a, b } = await rejectedThenSameBill({ number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 640 });
+      const tag = unique(), { a, b } = await rejectedThenSameBill({ number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1640 });
       expect(await claimFlags(db, a.id)).toEqual([]);
       await walk(db, a.id, a.studentId, "appealed");
       expect(await claimFlags(db, a.id)).toEqual([expect.objectContaining({ kind: "same_bill", matchedClaimId: b.id, matchedRef: b.ref })]);
@@ -193,8 +193,8 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const s = await student(db), cat = await categoryWith(db);
       const before = await submitted({ categoryId: cat, studentId: s });
       await flagStudent(db, { personId: s, reason: "write_off" }, new Date(), k);
-      expect(await status(before.id)).toBe("submitted");
-      expect((await submitted({ categoryId: cat })).status).toBe("submitted");
+      expect(await status(before.id)).not.toBe("flagged");
+      expect((await submitted({ categoryId: cat })).status).not.toBe("flagged");
     });
     it("flagging is recorded in the audit log", async () => {
       const s = await student(db);
@@ -271,26 +271,26 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
   });
 
   describe("simultaneous duplicates (two tabs, two phones, two students)", () => {
-    const outcomes = async (claims: { submit: () => Promise<{ status: string }> }[]) => (await Promise.all(claims.map((c) => c.submit()))).map((c) => c.status).sort();
+    const outcomes = async (claims: { submit: () => Promise<{ status: string }> }[]) => (await Promise.all(claims.map((c) => c.submit()))).map((c) => (c.status === "flagged" ? "flagged" : "clean")).sort();
     it("the same file submitted at the same moment by two students gives one clean claim and one flag", async () => {
       for (let round = 0; round < 3; round++) {
         const cat = await categoryWith(db), file = jpeg(`race ${round}`);
-        expect(await outcomes([await prepare({ categoryId: cat, file }), await prepare({ categoryId: cat, file })]), `round ${round}`).toEqual(["flagged", "submitted"]);
+        expect(await outcomes([await prepare({ categoryId: cat, file }), await prepare({ categoryId: cat, file })]), `round ${round}`).toEqual(["clean", "flagged"]);
       }
     });
     it("the same bill submitted at the same moment gives one clean claim and one flag", async () => {
       for (let round = 0; round < 3; round++) {
-        const cat = await categoryWith(db), same = { categoryId: cat, number: `INV-${unique()}`, vendor: `Store ${unique()}`, amount: 777 };
-        expect(await outcomes([await prepare(same), await prepare(same)]), `round ${round}`).toEqual(["flagged", "submitted"]);
+        const cat = await categoryWith(db), same = { categoryId: cat, number: `INV-${unique()}`, vendor: `Store ${unique()}`, amount: 1777 };
+        expect(await outcomes([await prepare(same), await prepare(same)]), `round ${round}`).toEqual(["clean", "flagged"]);
       }
     });
     it("one student sending the same bill from two tabs at once gives one clean claim and one flag", async () => {
-      const cat = await categoryWith(db), s = await student(db), same = { categoryId: cat, studentId: s, number: `INV-${unique()}`, vendor: `Store ${unique()}`, amount: 650 };
-      expect(await outcomes([await prepare(same), await prepare(same)])).toEqual(["flagged", "submitted"]);
+      const cat = await categoryWith(db), s = await student(db), same = { categoryId: cat, studentId: s, number: `INV-${unique()}`, vendor: `Store ${unique()}`, amount: 1650 };
+      expect(await outcomes([await prepare(same), await prepare(same)])).toEqual(["clean", "flagged"]);
     });
     it("four at once: exactly one is clean and three are flagged", async () => {
       const cat = await categoryWith(db), file = jpeg("four");
-      expect(await outcomes(await Promise.all([1, 2, 3, 4].map(() => prepare({ categoryId: cat, file }))))).toEqual(["flagged", "flagged", "flagged", "submitted"]);
+      expect(await outcomes(await Promise.all([1, 2, 3, 4].map(() => prepare({ categoryId: cat, file }))))).toEqual(["clean", "flagged", "flagged", "flagged"]);
     });
     /** Holds the lock another claim would hold while it is being submitted, in its own transaction. */
     async function holdLock(...keys: (string | null)[]) {
@@ -325,16 +325,16 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       const done = claim.submit();
       expect(await settledWithin(done, 500)).toBe(false);
       await holder.release();
-      expect((await done).status).toBe("submitted");
+      expect((await done).status).not.toBe("flagged");
     });
     it("and the same for the bill: it waits while another claim with the same bill is mid-submit", async () => {
-      const cat = await categoryWith(db), tag = unique(), same = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 530 };
+      const cat = await categoryWith(db), tag = unique(), same = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1530 };
       const claim = await prepare({ categoryId: cat, ...same });
       const holder = await holdLock(billKey({ billNumber: same.number, vendor: same.vendor, amountPaise: rupees(same.amount) }));
       const done = claim.submit();
       expect(await settledWithin(done, 500)).toBe(false);
       await holder.release();
-      expect((await done).status).toBe("submitted");
+      expect((await done).status).not.toBe("flagged");
     });
     it("a claim with a different file and bill is not held up by someone else's lock", async () => {
       const cat = await categoryWith(db), claim = await prepare({ categoryId: cat });
@@ -343,16 +343,16 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
       await holder.release();
     });
     it("claims that share two things in different order do not wait on each other forever", async () => {
-      const cat = await categoryWith(db), tag = unique(), fileA = jpeg("x1"), fileB = jpeg("x2"), bill = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 410 };
+      const cat = await categoryWith(db), tag = unique(), fileA = jpeg("x1"), fileB = jpeg("x2"), bill = { number: `INV-${tag}`, vendor: `Store ${tag}`, amount: 1410 };
       const one = await prepare({ categoryId: cat, file: fileA, ...bill });
       await attachDocument(db, { studentPersonId: one.studentId, claimId: one.id, file: fileB }, {}, new Date(), { scanner: new FakeScanner() }, k);
       const two = await prepare({ categoryId: cat, file: fileB, ...bill });
       await attachDocument(db, { studentPersonId: two.studentId, claimId: two.id, file: fileA }, {}, new Date(), { scanner: new FakeScanner() }, k);
-      expect(await outcomes([one, two])).toEqual(["flagged", "submitted"]); // and it finishes: no deadlock
+      expect(await outcomes([one, two])).toEqual(["clean", "flagged"]); // and it finishes: no deadlock
     });
     it("claims with nothing in common are not held up by each other: all go through", async () => {
       const cat = await categoryWith(db);
-      expect(await outcomes(await Promise.all([1, 2, 3].map(() => prepare({ categoryId: cat }))))).toEqual(["submitted", "submitted", "submitted"]);
+      expect(await outcomes(await Promise.all([1, 2, 3].map(() => prepare({ categoryId: cat }))))).toEqual(["clean", "clean", "clean"]);
     });
   });
 });
