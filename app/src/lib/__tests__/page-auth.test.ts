@@ -29,9 +29,19 @@ describe("staff pages and the confidentiality agreement (#47)", () => {
   it("an approver who has accepted goes in", async () => {
     expect(await go()).toBe("ok");
   });
-  it("people with another staff role are not sent there (their own pages must keep working), and are not even asked", async () => {
+  it("anyone who holds the approver role is sent there, whatever else they hold (and once they accept their other pages open)", async () => {
     state.accepted = false;
-    for (const roles of [["sponsor"], ["owner"], ["admin"], ["approver", "sponsor"]]) {
+    for (const roles of [["approver", "sponsor"], ["approver", "admin"], ["approver", "owner"]]) {
+      state.principal = { personId: "p1", roles };
+      expect(await go(), roles.join()).toBe("redirect:/staff/approver/agreement");
+      state.accepted = true;
+      expect(await go(), `${roles.join()} accepted`).toBe("ok");
+      state.accepted = false;
+    }
+  });
+  it("people without the approver role are not sent there, and are not even asked", async () => {
+    state.accepted = false; state.asked = 0;
+    for (const roles of [["sponsor"], ["owner"], ["admin"], ["owner", "sponsor"]]) {
       state.principal = { personId: "p1", roles };
       expect(await go(), roles.join()).toBe("ok");
     }

@@ -49,12 +49,19 @@ describe("an approver opens nothing before accepting the confidentiality agreeme
     expect((await withPermission("claim.decide", handler)(req, {})).status).toBe(200);
     expect(handler).toHaveBeenCalledTimes(1);
   });
-  it("does not ask, and does not block, anyone who is not relying on the approver role", async () => {
-    for (const roles of [["sponsor"], ["owner"], ["admin"], ["approver", "sponsor"]] as Role[][]) {
+  it("does not ask, and does not block, anyone who does not hold the approver role", async () => {
+    for (const roles of [["sponsor"], ["owner"], ["admin"]] as Role[][]) {
       as(roles);
       expect((await withPermission("claim.decide", handler)(req, {})).status === 200, roles.join()).toBe(roles.includes("sponsor"));
     }
     expect(asked).toEqual([]);
+  });
+  it("a sponsor who is also an approver waits only where the approver role gives them more: deciding alone, not the work both roles do", async () => {
+    as(["approver", "sponsor"]);
+    expect((await withPermission("claim.decide", handler)(req, {})).status).toBe(403); // the approver role lets them decide without a second person
+    expect((await withPermission("bill.verify", handler)(req, {})).status).toBe(200);
+    expect((await withPermission("audit.view", handler)(req, {})).status).toBe(200);
+    expect(asked).toEqual(["p9"]); // asked once, for the first only
   });
   it("a role that is refused anyway is refused as before (no agreement question for a student)", async () => {
     as(["student"]);

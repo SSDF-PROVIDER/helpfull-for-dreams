@@ -25,7 +25,7 @@ export default async function ApproverAgreement() {
       ) : (
         <Card title={t("Accept")}>
           <ApiForm
-            endpoint="/api/approver/agreement" submitLabel={t("I accept")} then="redirect" redirectTo="/staff" reset={false}
+            endpoint="/api/approver/agreement" submitLabel={t("I accept")} then="redirect" redirectTo="/staff" reset={false} refreshOnError={["stale_version"]}
             fields={[
               { name: "version", label: "", type: "hidden", value: CURRENT_CONFIDENTIALITY },
               { name: "accepted", label: t("I have read this agreement and I accept it."), type: "checkbox" },
