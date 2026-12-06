@@ -4,11 +4,14 @@ import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, LinkButton, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
+import { EmergencyProofForm } from "@/components/client/emergency-proof";
 import { ClaimWizard } from "@/components/client/claim-wizard";
 import { BUILT_ACTIONS, actionsFor } from "@/lib/claim-actions";
 import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
+import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
+import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { CURRENT_DECLARATION, declarationText } from "@/lib/declaration";
@@ -19,6 +22,7 @@ import { formatRupees } from "@/lib/money";
 import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
 import { lastDayBefore } from "@/lib/time";
+
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "My claim" };
@@ -40,11 +44,12 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
     return (
       <AppShell home="/student" nav={nav} roleLabel={t("Student")}>
         <PageHeader title={`${t("Claim")} ${claim.ref}`} subtitle={category.name} />
-        <ClaimWizard categories={ctx.wizardCategories.filter((c) => c.id === category.categoryId)} courseTerms={ctx.courseTerms} declaration={{ version: CURRENT_DECLARATION, paragraphs: declarationText(CURRENT_DECLARATION)! }} draft={await toWizardDraft(db, view)} />
+        <ClaimWizard categories={ctx.wizardCategories.filter((c) => c.id === category.categoryId)} terms={ctx.terms} declaration={{ version: CURRENT_DECLARATION, paragraphs: declarationText(CURRENT_DECLARATION)! }} draft={await toWizardDraft(db, view)} />
       </AppShell>
     );
   }
 
+  const emergency = await emergencyInfo(db, claim.id);
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
   const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
@@ -61,6 +66,19 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
           {course ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate, which is due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
           {details.billNumber ? <p className="muted">{t("Bill")} {details.billNumber} · {details.vendor} · {details.billDate}</p> : null}
         </Card>
+        {emergency && !NO_PROOF_STATUSES.includes(claim.status) ? (
+          <Card title={t("Emergency proof")}>
+            {emergency.kind ? <p>{t("Kind of emergency")}: <strong>{t(EMERGENCY_KIND_WORDS[emergency.kind])}</strong></p> : null}
+            {emergency.hasProof ? (
+              <Alert kind="success" title={t("We have your proof.")}><p>{t("An approver will look at it with your claim.")}</p></Alert>
+            ) : emergency.windowOpen ? (
+              <Alert kind="warning" title={t("Please send your proof by {date}.", { date: lastDayBefore(emergency.proofDueAt) })}><p>{t("A bill, a medical or police report, or a letter. Your claim is already with the fund; the proof helps it to be decided.")}</p></Alert>
+            ) : (
+              <Alert kind="error" title={t("The time to send proof has passed.")}><p>{t("Please contact the fund if you still have it.")}</p></Alert>
+            )}
+            {emergency.windowOpen ? <EmergencyProofForm claimId={claim.id} more={emergency.hasProof} /> : null}
+          </Card>
+        ) : null}
         {actions.length > 0 ? (
           <Card title={t("What you can do")}>
             {actions.includes("cancel") ? (

@@ -15,7 +15,7 @@ export const metadata = { title: "New claim" };
 export default async function NewClaim({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
   const p = await requireStudent();
   const db = getPool();
-  const { wizardCategories: categories, facts, courseTerms } = await loadWizardContext(db, p.personId);
+  const { wizardCategories: categories, facts, terms } = await loadWizardContext(db, p.personId);
   const blocks = blocksFor(facts); // what blocks every claim; what blocks only some kinds is shown on the form
   const start = z.string().uuid().safeParse((await searchParams).category);
   return (
@@ -30,7 +30,7 @@ export default async function NewClaim({ searchParams }: { searchParams: Promise
               {blocks.map((b) => (
                 <Alert key={b.code} kind="warning" title={b.message}>{b.action ? <p><LinkButton href={b.action.href} variant="secondary">{t(b.action.label)}</LinkButton></p> : null}{emergencyStillOpen(blocks, categories) ? <p>{t("An emergency claim can still be made.")}</p> : null}</Alert>
               ))}
-              <ClaimWizard categories={categories} courseTerms={courseTerms} declaration={{ version: CURRENT_DECLARATION, paragraphs: declarationText(CURRENT_DECLARATION)! }} startCategoryId={start.success ? start.data : undefined} />
+              <ClaimWizard categories={categories} terms={terms} declaration={{ version: CURRENT_DECLARATION, paragraphs: declarationText(CURRENT_DECLARATION)! }} startCategoryId={start.success ? start.data : undefined} />
             </div>
           )}
     </AppShell>

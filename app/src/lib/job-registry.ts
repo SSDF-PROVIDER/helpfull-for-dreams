@@ -9,6 +9,7 @@ import { applyDueContactChanges, applyDueRecoveries } from "./contact";
 import { getDelivery } from "./delivery";
 import type { Delivery } from "./delivery";
 import { rescanPending } from "./documents";
+import { noteOverdueProofs } from "./emergency";
 import { summarizeRescans } from "./virus-scan";
 import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
 import { dailyAt, every } from "./jobs";
@@ -32,6 +33,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "recoveries-due", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ applied: await applyDueRecoveries(pool, now, { delivery: delivery() }) }) },
     // Graduation at the June rollover, the end of the claim window, and the yearly notices.
     { name: "student-lifecycle", schedule: dailyAt("04:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sweepLifecycle(pool, now)), ...(await sendLifecycleNotices(pool, now)) }) },
+    // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
+    { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     // Advance bills (#71): reminders on day 7 and 12, the clock paused while reminders fail, BILL OVERDUE after day 14.

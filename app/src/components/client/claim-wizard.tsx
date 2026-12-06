@@ -3,7 +3,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { t } from "@/i18n";
 import { Alert, Badge, Button, CheckboxField, FileField, TextAreaField, TextField } from "@/components/ui";
-import type { ClaimType } from "@/lib/domain";
+import { EMERGENCY_KINDS, EMERGENCY_KIND_WORDS } from "@/lib/domain";
+import type { ClaimType, EmergencyKind } from "@/lib/domain";
 import { formatRupees, rupees } from "@/lib/money";
 import { lastDayBefore } from "@/lib/time";
 import { useApi } from "./api";
@@ -20,11 +21,11 @@ export interface WizardCategory {
 export interface WizardDocument { documentId: string; kind: string; version: number; checking: boolean }
 export interface WizardDraft {
   id: string; categoryId: string; claimType: ClaimType; amount: string; purpose: string; billNumber: string; vendor: string; billDate: string;
-  courseEndDate: string; items: { description: string; price: string }[]; documents: WizardDocument[]; expiresOn: string;
+  courseEndDate: string; emergencyKind: EmergencyKind | ""; items: { description: string; price: string }[]; documents: WizardDocument[]; expiresOn: string;
 }
 export interface WizardDeclaration { version: string; paragraphs: readonly string[] }
-/** What a course claim is paid in, from the rules now in force. */
-export interface WizardCourseTerms { firstPartPct: number; proofDays: number }
+/** Numbers the form quotes to the student, from the rules now in force: how a course is paid, and how long an emergency has to send proof. */
+export interface WizardTerms { firstPartPct: number; proofDays: number; emergencyProofDays: number }
 
 type Step = "category" | "type" | "details" | "documents" | "review";
 /** Amounts in the form are rupees. */
@@ -34,7 +35,7 @@ const rupeesText = (n: number) => formatRupees(rupees(n));
  * The claim form: category, kind of claim, details, documents, then the declaration and submit. The draft is saved as the
  * student goes (and can be left and continued), and nothing is sent to the fund until they accept the declaration.
  */
-export function ClaimWizard({ categories, declaration, courseTerms, draft, startCategoryId }: { categories: WizardCategory[]; declaration: WizardDeclaration; courseTerms: WizardCourseTerms; draft?: WizardDraft; startCategoryId?: string }) {
+export function ClaimWizard({ categories, declaration, terms, draft, startCategoryId }: { categories: WizardCategory[]; declaration: WizardDeclaration; terms: WizardTerms; draft?: WizardDraft; startCategoryId?: string }) {
   const router = useRouter();
   const call = useApi();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -47,6 +48,7 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
   const [vendor, setVendor] = useState(draft?.vendor ?? "");
   const [billDate, setBillDate] = useState(draft?.billDate ?? "");
   const [courseEndDate, setCourseEndDate] = useState(draft?.courseEndDate ?? "");
+  const [emergencyKind, setEmergencyKind] = useState<EmergencyKind | "">(draft?.emergencyKind ?? "");
   const [items, setItems] = useState(draft?.items ?? []);
   const [documents, setDocuments] = useState(draft?.documents ?? []);
   const [expiresOn, setExpiresOn] = useState(draft?.expiresOn ?? "");
@@ -74,7 +76,7 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
     setBusy(true); setError(null);
     const r = await call<{ id: string; expiresAt: string | null }>("/api/student/claims", { body: {
       claimId, categoryId, claimType, amount: filledItems.length > 0 ? undefined : amount.trim() === "" ? null : Number(amount),
-      purpose, billNumber, vendor, billDate, ...(isCourse ? { courseEndDate } : {}), items: filledItems.map((i) => ({ description: i.description, price: Number(i.price) })),
+      purpose, billNumber, vendor, billDate, ...(isCourse ? { courseEndDate } : {}), ...(category?.emergency && emergencyKind ? { emergencyKind } : {}), items: filledItems.map((i) => ({ description: i.description, price: Number(i.price) })),
     } });
     setBusy(false);
     if (!r.ok) { fail(r); return false; }
@@ -153,7 +155,7 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
           {([
             { type: "reimbursement", title: t("I have already paid"), hint: t("You send the bill with the claim. After it is checked, the money goes to your bank account.") },
             { type: "advance", title: t("I have not paid yet (advance)"), hint: t("The money is paid first. You must send the bill within 14 days.") },
-            { type: "staged", title: t("Pay for a course in two parts"), hint: t("{pct}% is paid after approval and the rest after you send your completion certificate, which is due {days} days after the course ends. A sponsor decides every course claim.", { pct: courseTerms.firstPartPct, days: courseTerms.proofDays }) },
+            { type: "staged", title: t("Pay for a course in two parts"), hint: t("{pct}% is paid after approval and the rest after you send your completion certificate, which is due {days} days after the course ends. A sponsor decides every course claim.", { pct: terms.firstPartPct, days: terms.proofDays }) },
           ] as const).filter((o) => category.claimTypes.includes(o.type)).map((o) => (
             <div className="check" key={o.type}>
               <input id={`type-${o.type}`} type="radio" name="type" disabled={Boolean(category.blocked[o.type])} checked={claimType === o.type} onChange={() => setClaimType(o.type)} />
@@ -170,8 +172,20 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
           <TextField label={filledItems.length > 0 ? t("Amount (the total of your items)") : t("Amount (₹)")} name="amount" type="number" step="0.01" min="0" inputMode="decimal" required
             hint={category ? t("You can ask for up to {max} {period} in this category.", { max: category.maxText, period: category.period }) : undefined}
             value={filledItems.length > 0 ? String(itemsTotal) : amount} readOnly={filledItems.length > 0} onChange={(e) => setAmount(e.target.value)} />
-          {isCourse ? <TextField label={t("Date the course ends")} name="courseEndDate" type="date" required hint={t("Your completion certificate is due {days} days after this date.", { days: courseTerms.proofDays })} value={courseEndDate} onChange={(e) => setCourseEndDate(e.target.value)} /> : null}
-          {isReimbursement ? (
+          {isCourse ? <TextField label={t("Date the course ends")} name="courseEndDate" type="date" required hint={t("Your completion certificate is due {days} days after this date.", { days: terms.proofDays })} value={courseEndDate} onChange={(e) => setCourseEndDate(e.target.value)} /> : null}
+          {category?.emergency ? (
+            <fieldset className="stack">
+              <legend><strong>{t("What kind of emergency is it?")}</strong> <span aria-hidden="true">*</span><span className="sr-only"> {t("(required)")}</span></legend>
+              <p className="hint">{t("You can send your proof (a bill, a report or a letter) up to {days} days after you submit, from your claim page.", { days: terms.emergencyProofDays })}</p>
+              {EMERGENCY_KINDS.map((k) => (
+                <div className="check" key={k}>
+                  <input id={`kind-${k}`} type="radio" name="emergencyKind" checked={emergencyKind === k} onChange={() => setEmergencyKind(k)} />
+                  <div><label htmlFor={`kind-${k}`}>{t(EMERGENCY_KIND_WORDS[k])}</label></div>
+                </div>
+              ))}
+            </fieldset>
+          ) : null}
+          {isReimbursement && !category?.emergency ? (
             <>
               <TextField label={t("Bill number")} name="billNumber" required maxLength={40} value={billNumber} onChange={(e) => setBillNumber(e.target.value)} />
               <TextField label={t("Who sold it (the seller)")} name="vendor" required maxLength={100} value={vendor} onChange={(e) => setVendor(e.target.value)} />
@@ -225,8 +239,9 @@ export function ClaimWizard({ categories, declaration, courseTerms, draft, start
             <div><dt className="muted">{t("Kind of claim")}</dt><dd>{isReimbursement ? t("I have already paid") : isCourse ? t("Course, paid in two parts") : t("Advance")}</dd></div>
             <div><dt className="muted">{t("Amount")}</dt><dd>{filledItems.length > 0 ? rupeesText(itemsTotal) : amount ? rupeesText(Number(amount)) : "-"}</dd></div>
             <div><dt className="muted">{t("What it is for")}</dt><dd>{purpose || "-"}</dd></div>
-            {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: courseTerms.firstPartPct, days: courseTerms.proofDays })}</dd></div> : null}
-            {isReimbursement ? <div><dt className="muted">{t("Bill")}</dt><dd>{[billNumber, vendor, billDate].filter(Boolean).join(" · ") || "-"} · {t("{n} file(s)", { n: documents.length })}</dd></div> : null}
+            {category?.emergency && emergencyKind ? <div><dt className="muted">{t("Kind of emergency")}</dt><dd>{t(EMERGENCY_KIND_WORDS[emergencyKind])}</dd></div> : null}
+            {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: terms.firstPartPct, days: terms.proofDays })}</dd></div> : null}
+            {isReimbursement && !category?.emergency ? <div><dt className="muted">{t("Bill")}</dt><dd>{[billNumber, vendor, billDate].filter(Boolean).join(" · ") || "-"} · {t("{n} file(s)", { n: documents.length })}</dd></div> : null}
           </dl>
           {needsBill ? <Alert kind="warning" title={t("Your bill is missing.")}><p>{t("Go back and add a photo or PDF of the bill.")}</p></Alert> : null}
           {needsCertificate ? <Alert kind="warning" title={t("Your completion certificate is missing.")}><p>{t("A course paid back in one payment needs the receipt and the certificate. Go back and add the certificate.")}</p></Alert> : null}

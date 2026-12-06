@@ -25,7 +25,7 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
   async function prepare(o: { categoryId: string; studentId?: string; number?: string; vendor?: string; amount?: number; file?: Buffer; emergency?: boolean }) {
     const studentId = o.studentId ?? (await student(db));
     const view = await saveDraft(db, { studentPersonId: studentId, categoryId: o.categoryId, claimType: "reimbursement", amountPaise: rupees(o.amount ?? 1500), purpose: "Books",
-      billNumber: o.number ?? `INV-${unique()}`, vendor: o.vendor ?? `Store ${unique()}`, billDate: istDate(new Date()) }, new Date(), k);
+      billNumber: o.number ?? `INV-${unique()}`, vendor: o.vendor ?? `Store ${unique()}`, billDate: istDate(new Date()), ...(o.emergency ? { emergencyKind: "medical" as const } : {}) }, new Date(), k);
     await attachDocument(db, { studentPersonId: studentId, claimId: view.claim.id, file: o.file ?? png() }, {}, new Date(), { scanner: new FakeScanner() }, k);
     return { id: view.claim.id, ref: view.claim.ref, studentId, submit: () => submitDraft(db, { claimId: view.claim.id, studentPersonId: studentId, declarationVersion: CURRENT_DECLARATION, accepted: true }, new Date(), k) };
   }
@@ -256,8 +256,8 @@ describe.skipIf(!hasDb)("fraud checks (#38)", () => {
   describe("emergencies and the money", () => {
     it("an emergency claim goes through the same checks (it is not exempt from fraud checks, only from bill blocks)", async () => {
       const cat = await categoryWith(db, { emergency: true, claimTypes: ["reimbursement", "advance"] }), file = jpeg("emergency");
-      await submitted({ categoryId: cat, file });
-      expect((await submitted({ categoryId: cat, file })).status).toBe("flagged");
+      await submitted({ categoryId: cat, file, emergency: true });
+      expect((await submitted({ categoryId: cat, file, emergency: true })).status).toBe("flagged");
     });
     it("a flagged claim still counts against the category's Max until it is decided", async () => {
       const cat = await categoryWith(db, { period: "per_year", maxRupees: 5000 }), file = jpeg("counts");
