@@ -222,6 +222,17 @@ export async function openClaimsOf(db: Db, personId: string): Promise<number> {
   return (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM claims WHERE assigned_approver_id = $1 AND status = ANY($2)", [personId, OPEN_QUEUE])).rows[0]!.n;
 }
 
+/** The approver's open claims from one student go back to round-robin (a conflict: recorded by a sponsor, or declared by the approver). */
+export async function returnStudentClaims(db: Db, approverPersonId: string, studentPersonId: string, why: string, now: Date): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    "UPDATE claims SET assigned_approver_id = NULL, assigned_at = NULL WHERE assigned_approver_id = $1 AND student_person_id = $2 AND status = ANY($3) RETURNING id",
+    [approverPersonId, studentPersonId, OPEN_QUEUE],
+  );
+  await endOpenAssignments(db, rows.map((r) => r.id), "conflict", now);
+  for (const r of rows) await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [r.id, why, now]);
+  return rows.map((r) => r.id);
+}
+
 /** Ends the kept assignment records (#48) of claims taken off an approver. */
 async function endOpenAssignments(db: Db, claimIds: string[], reason: "unavailable" | "conflict", now: Date): Promise<void> {
   if (claimIds.length > 0) await db.query("UPDATE claim_assignments SET ended_at = $2, end_reason = $3 WHERE claim_id = ANY($1) AND ended_at IS NULL", [claimIds, now, reason]);
@@ -318,13 +329,7 @@ export async function addConflict(pool: Pool, p: { sponsorPersonId: string; appr
       if ((e as { code?: string }).code === "23505") throw new ApproverError("conflict_exists", "This conflict is already recorded");
       throw e;
     }
-    // The approver's open claims from that student go back to round-robin.
-    const { rows } = await db.query<{ id: string }>(
-      "UPDATE claims SET assigned_approver_id = NULL, assigned_at = NULL WHERE assigned_approver_id = $1 AND student_person_id = $2 AND status = ANY($3) RETURNING id",
-      [a.personId, p.studentPersonId, OPEN_QUEUE],
-    );
-    await endOpenAssignments(db, rows.map((r) => r.id), "conflict", now);
-    for (const r of rows) await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'assignment','system',$2,$3)", [r.id, "returned to round-robin: a conflict was recorded", now]);
+    await returnStudentClaims(db, a.personId, p.studentPersonId, "returned to round-robin: a conflict was recorded", now);
     await appendAudit(db, { actorPersonId: p.sponsorPersonId, actorRole: "sponsor", action: "approver.conflict_added", entityType: "approver", entityId: a.personId, subjectPersonId: p.studentPersonId, reason }, keys);
   });
 }

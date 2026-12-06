@@ -237,6 +237,14 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - A request for information keeps the claim with the same approver; the student's reply starts the response time again. Any other move (a decision, a second approval, a checked bill) ends the assignment.
 - Every assignment is kept in `claim_assignments` with why it ended (`decided`, `response_time`, `unavailable`, `conflict`). Each approver with a queue gets a daily summary at 8 AM.
 
+## Approver dashboard and claim review (Phase 3, issue #49)
+- `src/lib/review.ts`; pages `/staff/approver` (dashboard) and `/staff/approver/claims/{id}` (review); API `GET /api/approver/dashboard`, `GET /api/approver/claims/{id}`, `POST /api/approver/claims/{id}/decision` (step-up for every decision).
+- An approver sees and decides only the claims assigned to them (#48); a health claim only if health-cleared. Opening a claim is logged.
+- **Dashboard:** Emergency, my queue, second approvals, bills to verify, appeals, and today's approved amount against the daily cap.
+- **Review:** student (name, ID, bank last 4 digits), flags, category, type, amount, purpose, documents (listed; the viewer is #52), allowance left, past claims and open bills (overdue ones marked, which matters on an Emergency).
+- **Decisions:** approve (over the second-approval threshold it waits for a second approver, #50; otherwise it is approved and funded at once), approve part (less than asked, with why; the student accepts), reject (a reason from a fixed list plus an explanation), ask for information (the claim stays with the approver), conflict of interest (recorded; the claim goes back to round-robin). Approving checks the limit and today's cap (`assertMayApprove`, #46). The student is told of each decision.
+- An approver may check only a bill in their own queue (or an unassigned one); a sponsor may check any.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

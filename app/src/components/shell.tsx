@@ -37,6 +37,7 @@ export const roleLabel = (roles: Role[]): string => roles.map((r) => t(ROLE_WORD
 /** The menu for each role. Admins deliberately have no claims, money or reports (plan section 1). */
 export function staffNav(roles: Role[]): NavItem[] {
   const items: NavItem[] = [{ href: "/staff", label: t("Home") }, { href: "/staff/approvals", label: t("Waiting for you") }];
+  if (roles.includes("approver")) items.push({ href: "/staff/approver", label: t("My claims") });
   if (roles.includes("owner")) items.push({ href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
   if (roles.includes("sponsor")) items.push({ href: "/staff/sponsor/categories", label: t("Categories") });
   if (roles.includes("admin")) items.push(
