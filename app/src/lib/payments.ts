@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
+import { startBillClock } from "./bills";
 import { payeeFor } from "./bank";
 import type { Payee } from "./bank";
 import { getClaim, transition } from "./claims";
@@ -247,7 +248,6 @@ export async function insertPayment(
   // Queued now, sent by the dispatcher only after this transaction commits.
   await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
   await afterRecorded(db, now); // past today's limit (payments already on their way) or many manual payments: sponsors are told
-  // Phase 5 (#71): an advance's bill clock starts here.
   return { paymentId, ref };
 }
 
@@ -275,7 +275,8 @@ async function markConfirmed(db: Db, pay: PaymentRow, via: { by: string | null; 
   const actor = via.by ? { kind: "staff" as const, personId: via.by, role: "sponsor" as const } : { kind: "system" as const };
   const { claim } = await transition(db, { claimId: pay.claim_id, to: "paid", actor, reason: via.statementLineId ? `${pay.ref} matched on the bank statement` : `${pay.ref} confirmed` }, now, keys);
   const next = claim.claimType === "reimbursement" || (claim.claimType === "staged" && pay.tranche_no === 2) ? "settled"
-    : claim.claimType === "staged" ? "awaiting_completion_proof" : null; // an advance stays PAID until its bill (Phase 5)
+    : claim.claimType === "staged" ? "awaiting_completion_proof" : null;
+  if (claim.claimType === "advance") await startBillClock(db, claim, now, keys); // an advance stays PAID until its bill comes (#71)
   if (next) await transition(db, { claimId: claim.id, to: next, actor: { kind: "system" }, reason: next === "settled" ? "paid in full" : "first part paid; completion proof due" }, now, keys);
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "payment.confirmed", entityType: "payment", entityId: pay.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : pay.ref }, keys);
 }

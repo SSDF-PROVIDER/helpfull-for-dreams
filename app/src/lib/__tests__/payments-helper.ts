@@ -9,6 +9,7 @@ import { rupees } from "../money";
 import { withTransaction } from "../tx";
 import { FakeScanner } from "../virus-scan";
 import { approvedClaim } from "./claims-helper";
+import type { ClaimType } from "../domain";
 import type { CategoryKind } from "./claims-helper";
 import { jpeg } from "./files";
 import { k } from "./helpers";
@@ -33,7 +34,7 @@ export const utr = () => `UTR${Date.now().toString(36).toUpperCase()}${n++}`;
  * A student with verified bank details (a new account number unless one is given) and a claim that is READY TO PAY,
  * its money set aside.
  */
-export async function readyClaim(db: Pool, opts: { amountRupees?: number; kind?: CategoryKind; verify?: boolean; accountNumber?: string } = {}) {
+export async function readyClaim(db: Pool, opts: { amountRupees?: number; kind?: CategoryKind; verify?: boolean; accountNumber?: string; claimType?: ClaimType } = {}) {
   const amountRupees = opts.amountRupees ?? 1500;
   const s = await makeStudent(db);
   const checker = await makeStaff(db, "sponsor");
@@ -44,7 +45,7 @@ export async function readyClaim(db: Pool, opts: { amountRupees?: number; kind?:
     await checkBankDetails(db, { versionId: v, sponsorPersonId: checker, nameMatches: true }, new Date(), k);
   }
   await addToPool(db, rupees(amountRupees));
-  const claim = await approvedClaim(db, { amountRupees, kind: opts.kind, student: s.personId });
+  const claim = await approvedClaim(db, { amountRupees, kind: opts.kind, student: s.personId, claimType: opts.claimType });
   // Anything left waiting by other test files would hold this claim in the queue; fund it directly.
   await db.query("UPDATE claims SET status = 'cancelled' WHERE status = 'waiting_for_funds'").catch(() => undefined);
   expect(await withTransaction(db, (c) => fundApprovedClaim(c, { claimId: claim.id, actor: { kind: "system" } }, new Date(), k))).toBe("ready_to_pay");

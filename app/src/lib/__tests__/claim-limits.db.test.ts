@@ -212,7 +212,7 @@ describe.skipIf(!hasDb)("live checks and allowance (#36, #37)", () => {
       const s = await student(db), cat = await categoryWith(db);
       const waiting = await submittedClaim(db, s, cat, "advance", 800);
       await walk(db, waiting.id, s, ...ADVANCE_PATH.paid!);
-      expect(await listBillsDue(db, s)).toEqual([{ id: waiting.id, ref: waiting.ref, category: (await getDraftView(db, waiting.id, s)).category.name, amountPaise: rupees(800), overdue: false, dueAt: null }]);
+      expect(await listBillsDue(db, s)).toEqual([{ id: waiting.id, ref: waiting.ref, category: (await getDraftView(db, waiting.id, s)).category.name, amountPaise: rupees(800), overdue: false, dueAt: null, clockPaused: false }]);
       await walk(db, waiting.id, s, "bill_overdue");
       expect((await listBillsDue(db, s))[0]).toMatchObject({ id: waiting.id, overdue: true });
       await walk(db, waiting.id, s, "bill_submitted");

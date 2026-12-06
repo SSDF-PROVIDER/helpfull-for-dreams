@@ -244,11 +244,14 @@ export async function attachDocument(
 }
 
 /** Advances that were paid and whose bill is still to come (or is overdue), for "Bills due" on the home page. */
-export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null }
-export async function listBillsDue(db: Db, studentPersonId: string): Promise<BillDue[]> {
-  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; timer_due_at: Date | null }>(
-    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.timer_due_at
+export interface BillDue { id: string; ref: string; category: string; amountPaise: number | null; overdue: boolean; dueAt: Date | null; clockPaused: boolean }
+export async function listBillsDue(db: Db, studentPersonId: string, now = new Date()): Promise<BillDue[]> {
+  const { rows } = await db.query<{ id: string; ref: string; category: string; amount: string | null; status: string; bill_due_at: Date | null; bill_clock_paused_at: Date | null }>(
+    `SELECT c.id, c.ref, v.name AS category, c.amount_requested_paise AS amount, c.status, c.bill_due_at, c.bill_clock_paused_at
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
       WHERE c.student_person_id = $1 AND c.claim_type = 'advance' AND c.status IN ('paid', 'bill_overdue') ORDER BY (c.status = 'bill_overdue') DESC, c.created_at`, [studentPersonId]);
-  return rows.map((r) => ({ id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount), overdue: r.status === "bill_overdue", dueAt: r.timer_due_at }));
+  return rows.map((r) => ({
+    id: r.id, ref: r.ref, category: r.category, amountPaise: r.amount === null ? null : Number(r.amount),
+    overdue: r.status === "bill_overdue" || (!r.bill_clock_paused_at && r.bill_due_at !== null && r.bill_due_at <= now), dueAt: r.bill_due_at, clockPaused: r.bill_clock_paused_at !== null,
+  }));
 }
