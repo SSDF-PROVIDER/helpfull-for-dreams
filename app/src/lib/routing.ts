@@ -8,10 +8,12 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { ClaimType, Route, RoutingReason } from "./domain";
 import { fundApprovedClaim } from "./funds";
+import { notifyRole } from "./notifications";
 import type { FraudHit } from "./fraud";
 import { tr } from "@/i18n";
 import { ruleSetVersion } from "./settings";
 import type { RuleValues } from "./settings";
+import { isCourseCategory } from "./domain";
 
 /**
  * Routing and auto-approval (issue #39, plan section 5). After a claim is submitted and has passed the fraud checks, this decides
@@ -141,7 +143,7 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
     flagged: hits.length > 0 || claim.status === "flagged", // a claim already flagged stays flagged, whatever the caller passed in
     autosThisMonth: autos,
     recurringSameAmount: (await (await import("./recurring")).recurringSameAmount(db, claim)) === true,
-    category: { typicalPaise: category.typicalPaise, minPaise: category.minPaise, emergency: category.emergency, course: category.claimTypes.includes("staged") },
+    category: { typicalPaise: category.typicalPaise, minPaise: category.minPaise, emergency: category.emergency, course: isCourseCategory(category) },
   }, routeRulesOf(rules));
   await db.query(
     "INSERT INTO claim_routing (claim_id, route, reasons, second_approval, rule_version, autos_before, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
@@ -156,6 +158,8 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
   } else if (claim.status === "submitted") {
     await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, now, keys);
   }
+  // A course claim is a sponsor's from the start: tell the sponsors it is waiting (an approver's claim that no approver can take is told by the assignment job).
+  if (decision.route === "sponsor" && decision.reasons.includes("course")) await notifyRole(db, "sponsor", { template: "claim.course_waiting", vars: { claim: claim.ref }, dedupeKey: `course-waiting:${claim.id}:${now.getTime()}` }, now);
   // Given to an approver at once when one is free (round-robin, #48); if none is, the assignment job sends it to the sponsors.
   if (decision.route === "approver") await (await import("./assignment")).assignClaim(db, claim.id, now, keys, { noFallback: true });
   return { claim: (await getClaim(db, claim.id))!, decision };

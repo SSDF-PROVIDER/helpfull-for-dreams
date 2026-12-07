@@ -15,10 +15,10 @@ export default async function SponsorClaims() {
   const rows = await sponsorQueue(getPool(), p.personId);
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
-      <PageHeader title={t("Claims to decide")} subtitle={t("Claims no approver could take, and second approvals no approver holds. Your approval of a claim always needs a second person.")} />
+      <PageHeader title={t("Claims to decide")} subtitle={t("Course claims, which only sponsors decide; claims no approver could take; and second approvals no approver holds. Your approval of a course claim needs a second sponsor only above the second-approval amount; your approval of any other claim here always needs a second person.")} />
       <DataTable caption={t("Waiting for a sponsor")} rowKey={(r) => r.id} rows={rows} empty={t("Nothing is waiting for a sponsor.")} columns={[
         { header: t("Claim"), cell: (r) => <a href={`/staff/approver/claims/${r.id}`}>{r.ref}</a> },
-        { header: t("Category"), cell: (r) => <>{r.categoryName} {r.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null}</> },
+        { header: t("Category"), cell: (r) => <>{r.categoryName} {r.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null} {r.course ? <Badge tone="info">{t("Course")}</Badge> : null}</> },
         { header: t("Amount"), cell: (r) => (r.amountPaise === null ? "-" : formatRupees(r.amountPaise)) },
         { header: t("Status"), cell: (r) => t(STATUS_LABELS[r.status]) },
         { header: t("Submitted"), cell: (r) => fmtDate(r.submittedAt) },

@@ -422,6 +422,25 @@ await flow("a student claims for a course paid in two parts, and cannot start a 
   await c.close();
 });
 
+await flow("a sponsor decides the course claim: it is marked as a course, they see the terms, and the student sees it approved", async () => {
+  const a = await newPage("sponsor");
+  await a.p.goto(base + "/staff/sponsor/claims", { waitUntil: "networkidle" });
+  const row = a.p.locator("tr", { hasText: S.courseCategoryName });
+  ok(await row.getByText("Course", { exact: true }).isVisible(), "course decision: the sponsors' queue marks it as a course");
+  await row.getByRole("link", { name: /^SSDF-/ }).click();
+  await text(a.p, "A course claim: you decide it").first().waitFor({ timeout: 8000 });
+  ok(await text(a.p, "paid in two parts").first().isVisible(), "course decision: the page explains the two parts and when a second sponsor is needed");
+  ok(await text(a.p, "a different sponsor has to confirm it").first().isVisible(), "course decision: and that a second sponsor is needed only above the second-approval amount");
+  await scan(a.p, "course claim review");
+  await a.p.getByRole("button", { name: "Approve ₹4,000" }).click();
+  await a.p.waitForURL(base + "/staff/sponsor/claims", { timeout: 8000 });
+  ok((await a.p.locator("tr", { hasText: S.courseCategoryName }).count()) === 0, "course decision: an approval within the amount is final, so it leaves the queue");
+  const s = await newPage("student");
+  await s.p.goto(base + "/student", { waitUntil: "networkidle" });
+  ok(await s.p.locator("li", { hasText: S.courseCategoryName }).filter({ hasText: /Approved|Ready to pay|Waiting for funds/ }).first().isVisible(), "course decision: the student sees the claim approved");
+  await a.c.close(); await s.c.close();
+});
+
 await flow("a submitted claim shows its history, documents and declaration, and can be cancelled", async () => {
   const { c, p } = await newPage("student");
   await p.goto(base + "/student/claims", { waitUntil: "networkidle" });

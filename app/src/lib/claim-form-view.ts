@@ -13,6 +13,7 @@ import { documentsFor } from "./documents";
 import { formatRupees } from "./money";
 import { currentRuleSet } from "./settings";
 import { lastDayBefore } from "./time";
+import { isCourseCategory } from "./domain";
 
 /** A category as the claim form shows it to this student: what is left of it and which kinds of claim are blocked now. */
 export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowance: Allowance): WizardCategory {
@@ -25,7 +26,7 @@ export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowanc
     id: c.categoryId, name: c.name, group: c.group, description: c.description, period: periodPhrase(c.supportPeriod), maxText: formatRupees(c.maxPaise),
     // A per-incident category shares nothing between claims, so there is no "left" to show.
     leftText: c.supportPeriod === "per_incident" ? "" : t("{left} left.", { left: formatRupees(allowance.leftPaise) }),
-    claimTypes: c.claimTypes, emergency: c.emergency, course: c.claimTypes.includes("staged"), blocked,
+    claimTypes: c.claimTypes, emergency: c.emergency, course: isCourseCategory(c), blocked,
   };
 }
 

@@ -18,12 +18,14 @@ import { priorDeciders } from "./appeals";
 import { assignClaim, firstApprover } from "./assignment";
 import { fundApprovedClaim } from "./funds";
 import { rupeesText } from "./money";
-import { notify } from "./notifications";
+import { notify, notifyRole } from "./notifications";
 import { getFields } from "./personal-data";
 import type { RequestCtx } from "./request-context";
 import { latestRouting, needsSecondApproval, routeRulesOf } from "./routing";
 import { ruleSetVersion } from "./settings";
 import { withTransaction } from "./tx";
+import { isCourseClaim } from "./domain";
+import type { ClaimType } from "./domain";
 
 /**
  * The approver's dashboard and claim review (issue #49, plan v0 sections 5 and 13.2).
@@ -107,6 +109,8 @@ export interface ReviewView {
   pastClaims: { ref: string; categoryName: string; amountPaise: number | null; status: ClaimStatus; submittedAt: Date | null }[];
   openBills: { ref: string; status: ClaimStatus; dueAt: Date | null; overdue: boolean }[];
   dueAt: Date | null;
+  /** A course claim (#54): paid in two parts, or a course category's reimbursement. The terms are those of the rules the claim was submitted under. */
+  course: { staged: boolean; firstPartPct: number; endDate: string | null; secondApprovalOverPaise: number } | null;
 }
 
 export type DeciderRole = "approver" | "sponsor";
@@ -114,9 +118,10 @@ export interface Decider { personId: string; roles: readonly string[] }
 
 /**
  * In what role this person may review and decide the claim, or null (it is not theirs: "not found", never revealed).
- * An approver: a claim assigned to them (a health claim only if health-cleared). A sponsor: a claim routed to the
- * sponsors (no approver could take it), or a second approval no approver holds that they did not give first. Never a
- * course claim (#54).
+ * An approver: a claim assigned to them (a health claim only if health-cleared); a course claim is never theirs to DECIDE, even if one
+ * were ever assigned, but the bill of a course category's advance is checked by an approver like any other (the one status that reaches
+ * them). A sponsor: a claim routed to the sponsors (a course claim, or one no approver could take), or a second approval
+ * no approver holds that they did not give first.
  */
 export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderRole | null> {
   // Whoever may do the claim's open post-check (#55) sees it too; nothing on it is decidable, so that is all they can do.
@@ -124,10 +129,10 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   if (check) return check;
   const category = (await getCategoryVersion(db, c.categoryVersionId))!;
   const assignee = (await db.query<{ a: string | null }>("SELECT assigned_approver_id AS a FROM claims WHERE id = $1", [c.id])).rows[0]!.a;
-  if (who.roles.includes("approver") && assignee === who.personId) {
+  if (who.roles.includes("approver") && assignee === who.personId && (c.status === "bill_submitted" || !isCourseClaim(c, category))) {
     return !category.health || (await getApprover(db, who.personId))?.healthCleared ? "approver" : null;
   }
-  if (!who.roles.includes("sponsor") || category.claimTypes.includes("staged") || c.claimType === "staged") return null;
+  if (!who.roles.includes("sponsor")) return null;
   if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'sponsor' AND status = 'active'", [who.personId])).rows.length === 0) return null;
   if (c.status === "awaiting_second_approval") return assignee === null && (await firstApprover(db, c.id)) !== who.personId ? "sponsor" : null;
   // An appeal no approver holds: a sponsor who made no earlier decision on the claim (#51).
@@ -136,18 +141,25 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   return null;
 }
 
-/** What waits for the sponsors (#50): claims no approver could take, and second approvals no approver holds. Never a course claim (#54). */
-export async function sponsorQueue(db: Db, sponsorPersonId: string): Promise<{ id: string; ref: string; status: ClaimStatus; emergency: boolean; amountPaise: number | null; categoryName: string; submittedAt: Date | null }[]> {
-  const { rows } = await db.query<{ id: string; ref: string; status: ClaimStatus; emergency: boolean; amount: string | null; name: string; submitted_at: Date | null }>(
-    `SELECT c.id, c.ref, c.status, v.emergency, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, v.name, c.submitted_at
+/** What waits for the sponsors (#50, #54): course claims, claims no approver could take, and second approvals no approver holds. */
+export async function sponsorQueue(db: Db, sponsorPersonId: string): Promise<{ id: string; ref: string; status: ClaimStatus; emergency: boolean; amountPaise: number | null; categoryName: string; submittedAt: Date | null; course: boolean }[]> {
+  const { rows } = await db.query<{ id: string; ref: string; status: ClaimStatus; emergency: boolean; amount: string | null; name: string; submitted_at: Date | null; claim_types: string[]; claim_type: string }>(
+    `SELECT c.id, c.ref, c.status, v.emergency, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, v.name, c.submitted_at, v.claim_types, c.claim_type
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
-      WHERE c.assigned_approver_id IS NULL AND NOT ('staged' = ANY(v.claim_types)) AND c.claim_type <> 'staged'
+      WHERE c.assigned_approver_id IS NULL
         AND ((c.status = ANY($1) AND c.status <> 'appealed' AND (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'sponsor')
           OR (c.status = 'appealed' AND NOT EXISTS (SELECT 1 FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.actor_person_id = $2 AND e.actor_role IN ('approver', 'sponsor')))
           OR (c.status = 'awaiting_second_approval' AND (SELECT e.actor_person_id FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.to_status = 'awaiting_second_approval' ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM $2))
       ORDER BY v.emergency DESC, c.submitted_at, c.ref LIMIT 200`, [DECIDABLE, sponsorPersonId],
   );
-  return rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, emergency: r.emergency, amountPaise: r.amount === null ? null : Number(r.amount), categoryName: r.name, submittedAt: r.submitted_at }));
+  return rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, emergency: r.emergency, amountPaise: r.amount === null ? null : Number(r.amount), categoryName: r.name, submittedAt: r.submitted_at, course: isCourseClaim({ claimType: r.claim_type as ClaimType }, { claimTypes: r.claim_types as ClaimType[] }) }));
+}
+
+/** What a sponsor needs to know about a course claim, from the rules it was submitted under (nothing is loaded for any other claim). */
+async function courseTerms(db: Db, c: Claim, category: { claimTypes: readonly ClaimType[] }, endDate: string | null): Promise<ReviewView["course"]> {
+  if (!isCourseClaim(c, category)) return null;
+  const rules = (await ruleSetVersion(db, c.ruleVersion))!.values;
+  return { staged: c.claimType === "staged", firstPartPct: rules.course_first_part_pct, endDate, secondApprovalOverPaise: routeRulesOf(rules).secondApprovalThresholdPaise };
 }
 
 /** The claim as the person deciding it reviews it (see `accessOf`); the opening is logged. */
@@ -162,8 +174,8 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
     const bank = (await db.query<{ account_last4: string }>(
       "SELECT account_last4 FROM bank_account_versions WHERE student_person_id = $1 AND status = 'verified' ORDER BY version DESC LIMIT 1", [c.studentPersonId])).rows[0];
     const flaggedStudent = (await db.query("SELECT 1 FROM student_flags WHERE person_id = $1 LIMIT 1", [c.studentPersonId])).rows.length > 0;
-    const d = (await db.query<{ purpose: string; bill_number: string; vendor: string; bill_date: string | null; emergency_kind: string | null; items: { description: string; amountPaise: number }[] }>(
-      "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, emergency_kind, items FROM claim_details WHERE claim_id = $1", [c.id])).rows[0];
+    const d = (await db.query<{ purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; emergency_kind: string | null; items: { description: string; amountPaise: number }[] }>(
+      "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, emergency_kind, items FROM claim_details WHERE claim_id = $1", [c.id])).rows[0];
     const docs = (await documentsFor(db, "claim", c.id)).map((x) => ({ documentId: x.documentId, versionId: x.id, kind: x.kind, version: x.version, scanStatus: x.scanStatus }));
     const allowance = await allowanceFor(db, c.studentPersonId, category, c.submittedAt ?? now, { exceptClaimId: c.id });
     const past = (await db.query<{ ref: string; name: string; amount: string | null; status: ClaimStatus; submitted_at: Date | null }>(
@@ -188,6 +200,7 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
       pastClaims: past.map((r) => ({ ref: r.ref, categoryName: r.name, amountPaise: r.amount === null ? null : Number(r.amount), status: r.status, submittedAt: r.submitted_at })),
       openBills: bills.map((b) => ({ ref: b.ref, status: b.status, dueAt: b.bill_due_at, overdue: b.status === "bill_overdue" || (b.status === "paid" && b.bill_due_at !== null && b.bill_due_at <= now) })),
       dueAt: due,
+      course: await courseTerms(db, c, category, d?.course_end_date ?? null),
     };
   });
 }
@@ -285,10 +298,14 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     if (as === "approver") await assertMayApprove(db, p.personId, amount, now);
     await db.query("UPDATE claims SET amount_approved_paise = $2 WHERE id = $1", [c.id, amount]);
     const rules = routeRulesOf((await ruleSetVersion(db, c.ruleVersion))!.values);
+    // A course claim is a sponsor's to decide: they stand in for no one, so a second sponsor is needed only over the threshold (#54).
+    const course = isCourseClaim(c, (await getCategoryVersion(db, c.categoryVersionId))!);
     // Over the threshold (on the approved amount), or a sponsor standing in for an approver: a second person must agree.
-    if (as === "sponsor" || needsSecondApproval(amount, rules)) {
+    if ((as === "sponsor" && !course) || needsSecondApproval(amount, rules)) {
       await transition(db, { claimId: c.id, to: "awaiting_second_approval", actor, reason: note }, now, keys);
-      await assignClaim(db, c.id, now, keys, { noFallback: true }); // to another approver at once if one is free; else the job tells the sponsors
+      // To another approver at once if one is free (the job tells the sponsors if not); a course claim's second approval is another sponsor's, never an approver's.
+      if (!course) await assignClaim(db, c.id, now, keys, { noFallback: true });
+      else await notifyRole(db, "sponsor", { template: "claim.course_second", vars: { claim: c.ref }, dedupeKey: `course-second:${c.id}:${now.getTime()}`, except: [p.personId] }, now);
       return { status: "awaiting_second_approval", amountApprovedPaise: amount };
     }
     if (d.kind === "approve_part") {

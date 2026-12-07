@@ -53,11 +53,12 @@ export async function notify(db: Db, p: { personId: string; template: TemplateKe
   return id;
 }
 
-/** Everyone who currently holds a role (for example all sponsors). */
-export async function notifyRole(db: Db, role: Role, p: { template: TemplateKey; vars?: Vars; dedupeKey?: string }, now = new Date()): Promise<number> {
+/** Everyone who currently holds a role (for example all sponsors), except those named (for example the sponsor who has just acted). */
+export async function notifyRole(db: Db, role: Role, p: { template: TemplateKey; vars?: Vars; dedupeKey?: string; except?: readonly string[] }, now = new Date()): Promise<number> {
+  const { except = [], ...message } = p;
   const { rows } = await db.query<{ person_id: string }>("SELECT DISTINCT person_id FROM users WHERE role = $1 AND status = 'active'", [role]);
   let n = 0;
-  for (const r of rows) if (await notify(db, { personId: r.person_id, ...p }, now)) n++;
+  for (const r of rows) if (!except.includes(r.person_id) && (await notify(db, { personId: r.person_id, ...message }, now))) n++;
   return n;
 }
 

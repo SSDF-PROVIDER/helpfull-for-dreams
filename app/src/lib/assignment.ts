@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { isCourseClaim } from "./domain";
 import { eligibleApprovers, OPEN_QUEUE } from "./approvers";
 import { appendAudit } from "./audit";
 import { getCategoryVersion } from "./categories";
@@ -108,7 +109,7 @@ export async function assignClaim(db: Db, claimId: string, now: Date, keys: Keys
   const isBill = c.status === "bill_submitted", isSecond = c.status === "awaiting_second_approval", isAppeal = c.status === "appealed";
   const category = (await getCategoryVersion(db, c.categoryVersionId))!;
   // A course's second approval and appeal are the sponsors' (#54).
-  if ((isSecond || isAppeal) && (category.claimTypes.includes("staged") || c.claimType === "staged")) return { to: "none" };
+  if ((isSecond || isAppeal) && isCourseClaim(c, category)) return { to: "none" };
   if (!isBill && !isSecond && !isAppeal && (await latestRoute(db, c.id)) !== "approver") return { to: "none" };
   const amountPaise = c.amountApprovedPaise ?? c.amountRequestedPaise ?? 0;
   const exclude = new Set(o.exclude ?? []);

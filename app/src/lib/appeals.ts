@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { isCourseClaim } from "./domain";
 import { appendAudit } from "./audit";
 import { getCategoryVersion } from "./categories";
 import { getClaim, transition } from "./claims";
@@ -54,7 +55,7 @@ export async function appealClaim(pool: Pool, p: { claimId: string; studentPerso
     const c = await getClaim(db, p.claimId, { lock: true });
     if (!c || c.studentPersonId !== p.studentPersonId) throw new AppealError("not_found", "Unknown claim"); // never reveal another student's claim
     const category = (await getCategoryVersion(db, c.categoryVersionId))!;
-    if (category.claimTypes.includes("staged") || c.claimType === "staged") throw new AppealError("not_rejected", "A course claim is reviewed by the sponsors; ask for help from the claim page");
+    if (isCourseClaim(c, category)) throw new AppealError("not_rejected", "A course claim is reviewed by the sponsors; ask for help from the claim page");
     const state = await appealState(db, c, now);
     if (!state.canAppeal) {
       throw new AppealError(state.why, state.why === "already_appealed" ? "This claim was already appealed; the decision on the appeal is final"
