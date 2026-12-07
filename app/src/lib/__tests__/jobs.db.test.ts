@@ -120,5 +120,8 @@ describe.skipIf(!hasDb)("scheduled jobs (#27)", () => {
       await j.run({ pool: db, now, slot: now });
       if (j.name === "housekeeping") expect(await j.run({ pool: db, now, slot: now })).toMatchObject({ rateEvents: 0 });
     }
-  });
+    // The time limit is generous on purpose: the claim-assignment job tells every sponsor about each claim no approver can take, and the
+    // shared test database holds hundreds of sponsors and claims that other test files left behind (a few seconds alone, more when the
+    // files run side by side). This test checks that each job runs, not how fast; production has a handful of sponsors.
+  }, 180_000);
 });
