@@ -396,7 +396,7 @@ export async function touchApprover(db: Db, personId: string, now: Date): Promis
  * Who may be given a claim (the assignment engine, #48, picks among them): active, in term, limit at least the amount, the
  * amount still fits today's cap, no conflict with the student, and health-cleared for a health claim.
  */
-export async function eligibleApprovers(db: Db, c: { amountPaise: number; studentPersonId: string; health: boolean }, now: Date): Promise<string[]> {
+export async function eligibleApprovers(db: Db, c: { amountPaise: number; studentPersonId: string; health: boolean }, now: Date, o: { ignoreCap?: boolean } = {}): Promise<string[]> {
   const { rows } = await db.query<{ person_id: string; daily_cap_paise: string }>(
     `SELECT a.person_id, a.daily_cap_paise FROM approvers a
       WHERE a.status = 'active' AND a.term_until > $1 AND a.limit_paise >= $2 AND (a.health_cleared OR NOT $3)
@@ -405,7 +405,8 @@ export async function eligibleApprovers(db: Db, c: { amountPaise: number; studen
       ORDER BY a.created_at, a.person_id`, [now, c.amountPaise, c.health, c.studentPersonId],
   );
   const out: string[] = [];
-  for (const r of rows) if ((await approvedToday(db, r.person_id, now)) + c.amountPaise <= Number(r.daily_cap_paise)) out.push(r.person_id);
+  // A post-check (#55) approves no money, so the daily cap does not apply to it.
+  for (const r of rows) if (o.ignoreCap || (await approvedToday(db, r.person_id, now)) + c.amountPaise <= Number(r.daily_cap_paise)) out.push(r.person_id);
   return out;
 }
 
