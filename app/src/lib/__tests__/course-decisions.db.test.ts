@@ -12,7 +12,7 @@ import { latestRouting } from "../routing";
 import { currentRuleSet } from "../settings";
 import { FakeScanner } from "../virus-scan";
 import { makeApprover } from "./approvers-helper";
-import { categoryWith, courseEnd, draftInput, student, submittedClaim } from "./claim-flow-helper";
+import { ADVANCE_PATH, categoryWith, courseEnd, draftInput, student, submittedClaim, walk } from "./claim-flow-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { jpeg } from "./files";
 import { makeStaff } from "./students-helper";
@@ -179,6 +179,18 @@ describe.skipIf(!hasDb)("sponsor decisions for course claims (#54)", () => {
     });
   });
 
+  it("the bill of an advance in a course category is still checked by an approver, who can open it; a course claim waiting for a decision is still never theirs", async () => {
+    const a = await makeApprover(db, big), s = await student(db);
+    const category = await categoryWith(db, { claimTypes: ["reimbursement", "advance", "staged"] }); // an advance here is a course claim too
+    const c = await submittedClaim(db, s, category, "advance", 3000);
+    expect(await latestRouting(db, c.id)).toMatchObject({ route: "sponsor", reasons: expect.arrayContaining(["course"]) });
+    await expect(review(c.id, approver(a))).rejects.toMatchObject({ code: "not_found" }); // waiting for a decision: a sponsor's
+    await walk(db, c.id, s, ...ADVANCE_PATH.bill_submitted!); // decided, paid, and the student's bill is in
+    expect(await runAssignment(db, new Date(), k, { claimIds: [c.id] })).toMatchObject({ assigned: 1 }); // the bill goes to an approver as for any advance
+    expect(await assignee(c.id)).toBe(a);
+    expect((await review(c.id, approver(a))).as).toBe("approver"); // so they can open the claim to check it
+    await expect(decide(c.id, approver(a), { kind: "approve" })).rejects.toMatchObject({ code: "not_waiting" }); // there is nothing for them to decide
+  });
   it("contrast: a sponsor standing in for an approver on an ORDINARY claim still needs a second person at any amount", async () => {
     const s = await makeStaff(db, "sponsor");
     const c = await submittedClaim(db, await student(db), await categoryWith(db), "advance", 3000); // no approver exists: the job sends it to the sponsors

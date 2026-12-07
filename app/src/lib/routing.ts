@@ -159,7 +159,7 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
     await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, now, keys);
   }
   // A course claim is a sponsor's from the start: tell the sponsors it is waiting (an approver's claim that no approver can take is told by the assignment job).
-  if (decision.route === "sponsor" && decision.reasons.includes("course")) await notifyRole(db, "sponsor", { template: "claim.course_waiting", vars: { claim: claim.ref }, dedupeKey: `course-waiting:${claim.id}` }, now);
+  if (decision.route === "sponsor" && decision.reasons.includes("course")) await notifyRole(db, "sponsor", { template: "claim.course_waiting", vars: { claim: claim.ref }, dedupeKey: `course-waiting:${claim.id}:${now.getTime()}` }, now);
   // Given to an approver at once when one is free (round-robin, #48); if none is, the assignment job sends it to the sponsors.
   if (decision.route === "approver") await (await import("./assignment")).assignClaim(db, claim.id, now, keys, { noFallback: true });
   return { claim: (await getClaim(db, claim.id))!, decision };

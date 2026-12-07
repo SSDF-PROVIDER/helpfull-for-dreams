@@ -111,8 +111,9 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           ) : v.course ? (
             <Alert kind="info" title={t("A course claim: you decide it")}>
               <p>{v.course.staged
-                ? t("It is paid in two parts: {pct}% when it is approved, the rest after the student's completion certificate{end}.", { pct: v.course.firstPartPct, end: v.course.endDate ? ` (the course ends on ${v.course.endDate})` : "" })
+                ? t("It is paid in two parts: {pct}% when it is approved, the rest after the student's completion certificate.", { pct: v.course.firstPartPct })
                 : t("It is a reimbursement of a course fee: the receipt and the completion certificate are with the documents.")}</p>
+              {v.course.endDate ? <p>{t("The course ends on {date}.", { date: v.course.endDate })}</p> : null}
               <p>{t("If you approve more than {amount}, a different sponsor has to confirm it before it is paid. Up to that, your decision is final.", { amount: formatRupees(v.course.secondApprovalOverPaise) })}</p>
             </Alert>
           ) : v.as === "sponsor" ? (
