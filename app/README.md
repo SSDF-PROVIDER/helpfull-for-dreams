@@ -292,6 +292,12 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Result** (step-up, like a decision): passed (a note is optional), or failed with a note. A failure flags the claim (`claim_flags` kind `failed_post_check`, with the note), flags the student (`student_flags`, so every later claim needs a person), and tells the sponsors. The claim's own status does not change (it may already be paid). A result stands once given.
 - **Recovery** (sponsors, `/staff/sponsor/post-checks`, `money.record_pay_confirm`): recover nothing, ask the student to return an amount, or deduct it from their next payment (only while they are still a student), up to what was paid on the claim (all of it by default). Before anything is paid only "nothing" can be decided. Decided once; recorded in the claim's timeline and the audit log. A recovery moves the money in the ledger, so the unaccounted-money clocks (#73) never count it twice.
 
+## "Not received" (Phase 4, issue #63)
+- `src/lib/not-received.ts`; migration `0049_not_received.sql`. Confirming payments (a second person or a statement line, never the payer; the daily alert past `unconfirmed_alert_days`) was built with #62 in `payments.ts`.
+- On a claim that is paid (confirmed or not), the student's **Payment not received?** appears once the rule `not_received_after_days` (3 by default) has passed since the payment was recorded; before then the claim page says from when. It shows the payment (reference, amount, UTR, date, account ending) and asks the student to check their bank first.
+- Reporting opens a ticket of kind `not_received` (#53) that **names the payment** (`tickets.payment_id`, set once): its message carries the reference and UTR and anything the student adds, and the sponsors' ticket page shows the payment's details and whether it was confirmed by a person or the bank statement. The sponsors are told at once (`ticket.not_received`, not held for quiet hours). One open report per claim; a second press leads to it.
+- A claim already settled (a reimbursement confirmed) has no button, as in the plan's actions table: the student uses Help.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;
