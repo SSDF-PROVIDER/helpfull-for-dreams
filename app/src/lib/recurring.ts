@@ -18,6 +18,7 @@ import { currentRuleSet } from "./settings";
 import { istDate } from "./time";
 import { withTransaction } from "./tx";
 import type { Scanner } from "./virus-scan";
+import { isCourseCategory } from "./domain";
 
 /**
  * Recurring monthly claims (issue #75, plan v0 section 3: hostel, mess, bus pass, internet).
@@ -110,7 +111,7 @@ export async function startRecurring(pool: Pool, p: { studentPersonId: string; c
       if (e instanceof CategoryError) throw new RecurringError("not_allowed", e.message);
       throw e;
     }
-    if (current.supportPeriod !== "monthly" || current.emergency || current.claimTypes.includes("staged")) throw new RecurringError("not_allowed", "Only a monthly category (hostel, mess, bus pass, internet) can repeat monthly");
+    if (current.supportPeriod !== "monthly" || current.emergency || isCourseCategory(current)) throw new RecurringError("not_allowed", "Only a monthly category (hostel, mess, bus pass, internet) can repeat monthly");
     if ((await studentStatus(db, c.studentPersonId)) !== "active") throw new RecurringError("not_allowed", "Only an active student can turn on a monthly repeat");
     const until = periodWindow("per_semester", now, (await currentRuleSet(db)).values.academic_year_start_month)!.to!;
     const amountPaise = c.amountApprovedPaise ?? c.amountRequestedPaise!;

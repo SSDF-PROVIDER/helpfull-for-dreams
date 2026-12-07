@@ -16,7 +16,7 @@ import type { Claim } from "./claims";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import { CURRENT_DECLARATION } from "./declaration";
-import { EMERGENCY_KINDS } from "./domain";
+import { EMERGENCY_KINDS, isCourseCategory } from "./domain";
 import type { ClaimType, EmergencyKind } from "./domain";
 import { documentsFor, uploadDocument } from "./documents";
 import type { Uploaded } from "./documents";
@@ -181,7 +181,7 @@ export async function missingForSubmit(db: Db, view: DraftView): Promise<string[
     const kinds = new Set((await documentsFor(db, "claim", claim.id)).map((d) => d.kind));
     if (!kinds.has("bill")) out.push("a photo or PDF of the bill");
     // A course paid back in one payment needs the receipt AND the certificate that the course was completed.
-    if (category.claimTypes.includes("staged") && !kinds.has("completion_proof")) out.push("a photo or PDF of the completion certificate");
+    if (isCourseCategory(category) && !kinds.has("completion_proof")) out.push("a photo or PDF of the completion certificate");
   }
   return out;
 }

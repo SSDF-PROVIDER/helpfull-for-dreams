@@ -25,6 +25,14 @@ export type SupportPeriod = (typeof SUPPORT_PERIODS)[number];
 export const CLAIM_TYPES = ["reimbursement", "advance", "staged"] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
 
+/**
+ * What makes a claim a course claim (decided by a sponsor, never automatic): a category is a course category when it allows the staged
+ * kind (paid in two parts), and a claim is a course claim when it is staged OR a reimbursement in such a category. One definition, used
+ * wherever the difference matters (routing, assignment, review, appeals, the claim form).
+ */
+export const isCourseCategory = (category: { claimTypes: readonly ClaimType[] }): boolean => category.claimTypes.includes("staged");
+export const isCourseClaim = (claim: { claimType: ClaimType }, category: { claimTypes: readonly ClaimType[] }): boolean => claim.claimType === "staged" || isCourseCategory(category);
+
 /** What a stored document is for (plan section 14). Bank photos are the passbook or cancelled-cheque picture. */
 export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof", "payment_proof"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
