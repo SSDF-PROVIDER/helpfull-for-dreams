@@ -135,7 +135,7 @@ export interface PostCheckReport { assigned: number; released: number; failed: n
 
 /**
  * The job: an open post-check whose approver is no longer active (paused, left, signed out for good), or now has a
- * conflict with the student, is taken back; every
+ * conflict with the student (or lost the health clearance a health claim needs), is taken back; every
  * open one nobody holds is offered to the approvers again.
  */
 export async function runPostChecks(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<PostCheckReport> {
@@ -143,8 +143,10 @@ export async function runPostChecks(pool: Pool, now = new Date(), keys: Keys = g
   const { rows } = await pool.query<{ claim_id: string; approver_person_id: string | null; active: boolean }>(
     `SELECT p.claim_id, p.approver_person_id,
             COALESCE(a.status = 'active' AND a.term_until > $1 AND EXISTS (SELECT 1 FROM users u WHERE u.person_id = a.person_id AND u.role = 'approver' AND u.status = 'active')
-              AND NOT EXISTS (SELECT 1 FROM approver_conflicts x WHERE x.approver_person_id = a.person_id AND x.student_person_id = c.student_person_id AND x.removed_at IS NULL), false) AS active
-       FROM post_checks p JOIN claims c ON c.id = p.claim_id LEFT JOIN approvers a ON a.person_id = p.approver_person_id
+              AND NOT EXISTS (SELECT 1 FROM approver_conflicts x WHERE x.approver_person_id = a.person_id AND x.student_person_id = c.student_person_id AND x.removed_at IS NULL)
+              AND (a.health_cleared OR NOT v.health), false) AS active
+       FROM post_checks p JOIN claims c ON c.id = p.claim_id JOIN category_versions v ON v.id = c.category_version_id
+       LEFT JOIN approvers a ON a.person_id = p.approver_person_id
       WHERE p.outcome IS NULL ORDER BY p.selected_at LIMIT 500`, [now]);
   for (const r of rows) {
     if (r.approver_person_id !== null && r.active) continue;
@@ -154,7 +156,7 @@ export async function runPostChecks(pool: Pool, now = new Date(), keys: Keys = g
           const done = await db.query("UPDATE post_checks SET approver_person_id = NULL, assigned_at = NULL WHERE claim_id = $1 AND outcome IS NULL AND approver_person_id = $2", [r.claim_id, r.approver_person_id]);
           if (done.rowCount) {
             report.released++;
-            await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'post_check','system',$2,$3)", [r.claim_id, "post-check taken back: its approver is no longer active, or has a conflict with the student", now]);
+            await db.query("INSERT INTO claim_events (claim_id, kind, actor_role, reason, occurred_at) VALUES ($1,'post_check','system',$2,$3)", [r.claim_id, "post-check taken back: its approver can no longer check it", now]);
           }
         }
         if (await assignPostCheck(db, r.claim_id, now, keys)) report.assigned++;
