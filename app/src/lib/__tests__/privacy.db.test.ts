@@ -7,7 +7,7 @@ import { getFields, KeyDestroyedError } from "../personal-data";
 import { ERASURE_GRACE_DAYS, cancelErasure, erasureState, myData, myDataPdf, requestErasure, runErasures } from "../privacy";
 import { DAY_MS } from "../time";
 import { paidAdvance } from "./bills-helper";
-import { categoryWith, readyReimbursement } from "./claim-flow-helper";
+import { categoryWith, readyReimbursement, submittedClaim } from "./claim-flow-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { resumeIfPaused } from "./payments-helper";
 import { makeStudent } from "./students-helper";
@@ -21,7 +21,8 @@ describe.skipIf(!hasDb)("privacy rights: download my data and erasure (#82)", ()
   const audit = async (personId: string, action: string) => (await db.query("SELECT 1 FROM audit_events WHERE subject_person_id = $1 AND action = $2", [personId, action])).rows.length;
 
   it("download my data: details, bank (last 4), claims and payments with UTR, as JSON and as a readable PDF; each download is audited", async () => {
-    const a = await paidAdvance(db, { amountRupees: 1200 });
+    // A small payment: the whole suite shares one day's payment limit (Rs 1,00,000), and other files need most of it.
+    const a = await paidAdvance(db, { amountRupees: 100 });
     const d = await myData(db, a.s.personId, new Date(), k);
     expect(d.you).toMatchObject({ studentId: a.s.id, mobile: a.s.mobile });
     expect(d.you.name).toBeTruthy();
@@ -29,7 +30,7 @@ describe.skipIf(!hasDb)("privacy rights: download my data and erasure (#82)", ()
     expect(JSON.stringify(d)).not.toMatch(/accountNumber|account_number/);
     expect(d.claims.map((c) => c.ref)).toContain(a.claim.ref);
     expect(d.payments).toHaveLength(1);
-    expect(d.payments[0]).toMatchObject({ claim: a.claim.ref, amountRupees: 1200 });
+    expect(d.payments[0]).toMatchObject({ claim: a.claim.ref, amountRupees: 100 });
     expect(d.payments[0]!.utr).toBeTruthy();
     expect(await audit(a.s.personId, "privacy.data_downloaded")).toBe(1);
     const pdf = await myDataPdf(d);
@@ -65,7 +66,9 @@ describe.skipIf(!hasDb)("privacy rights: download my data and erasure (#82)", ()
   });
 
   it("an open claim holds the request back, whatever the date; the student can cancel, and ask again later", async () => {
-    const a = await paidAdvance(db); // paid, its bill still to come: open
+    const student = await makeStudent(db);
+    await submittedClaim(db, student.personId, await categoryWith(db), "advance", 500); // submitted: open (no payment needed)
+    const a = { s: student };
     const t0 = new Date();
     const st = await requestErasure(db, a.s.personId, t0, k);
     expect(st.check.blockers.join(" ")).toMatch(/still open/);
