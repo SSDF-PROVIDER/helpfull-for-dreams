@@ -4,8 +4,15 @@ import type { ClaimStatus } from "./claim-status";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
-import { KeyDestroyedError, findPersonByLookup, getFields } from "./personal-data";
+import { normalizeMobile } from "./identity";
 import { formatRupees } from "./money";
+import { displayName, findPersonByLookup } from "./personal-data";
+import { istDayRange } from "./time";
+import { auditRole, canTrace, findsByContact, isUuid, seesIdentity } from "./trace-access";
+import type { TraceViewer } from "./trace-access";
+
+export { canTrace } from "./trace-access";
+export type { TraceViewer } from "./trace-access";
 
 /**
  * Trace views and universal search (issue #78, plan section 9), for sponsors and owners.
@@ -17,26 +24,31 @@ import { formatRupees } from "./money";
  * The claim trace rebuilds a claim's whole history in time order from the records that hold it: the claim's own timeline
  * (status changes, assignments, decisions, clocks, post-checks), its documents and their versions (fingerprint, uploader),
  * its payments (UTR, mode, who paid, who confirmed or the statement line), money the student returned, and every ledger movement made for
- * it. People are named. The audit log keeps the rest (each view of a document, each field changed), linked from the page.
+ * it. People are named, except the student to a viewer without `student.view_identity` (see trace-access.ts). The audit log
+ * keeps the rest (each view of a document, each field changed), linked from the page.
  */
+
+/** A search shorter than this would match too much; longer is not a reference, UTR, ID or date. */
+export const QUERY_MIN = 3;
+export const QUERY_MAX = 120;
+/** Most claims listed for one kind of match (a person or a day can have many). */
+const CLAIMS_PER_MATCH = 50;
 
 export type SearchHit =
   | { kind: "claim"; claimId: string; ref: string; status: ClaimStatus; why: string }
   | { kind: "donation"; donationId: string; ref: string; amountPaise: number; why: string }
-  | { kind: "person"; personId: string; name: string | null; why: string }
+  | { kind: "person"; personId: string; name: string; why: string }
   | { kind: "day"; day: string; why: string };
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 async function claimsWhere(db: Db, sql: string, args: unknown[], why: string): Promise<SearchHit[]> {
-  const { rows } = await db.query<{ id: string; ref: string; status: ClaimStatus }>(`SELECT c.id, c.ref, c.status FROM claims c WHERE ${sql} ORDER BY c.created_at DESC LIMIT 50`, args);
+  const { rows } = await db.query<{ id: string; ref: string; status: ClaimStatus }>(`SELECT c.id, c.ref, c.status FROM claims c WHERE ${sql} ORDER BY c.created_at DESC LIMIT ${CLAIMS_PER_MATCH}`, args);
   return rows.map((r) => ({ kind: "claim", claimId: r.id, ref: r.ref, status: r.status, why }));
 }
 
 /** What the box matched; empty when nothing did. */
-export async function traceSearch(db: Db, viewer: { personId: string; role: "sponsor" | "owner" }, query: string, keys: Keys = getKeys()): Promise<SearchHit[]> {
+export async function traceSearch(db: Db, viewer: TraceViewer, query: string, keys: Keys = getKeys()): Promise<SearchHit[]> {
   const q = query.trim();
-  if (q.length < 3 || q.length > 120) return [];
+  if (!canTrace(viewer.roles) || q.length < QUERY_MIN || q.length > QUERY_MAX) return [];
   const up = q.toUpperCase();
   const hits: SearchHit[] = [];
 
@@ -49,29 +61,29 @@ export async function traceSearch(db: Db, viewer: { personId: string; role: "spo
         OR id IN (SELECT donation_id FROM refunds WHERE ref = $1 OR utr = $1) LIMIT 20`, [up])).rows;
   hits.push(...donations.map((d): SearchHit => ({ kind: "donation", donationId: d.id, ref: d.ref, amountPaise: Number(d.amount_paise), why: d.ref === up ? "donation reference" : d.bank_reference === up ? "bank reference" : "refund to the donor" })));
 
-  if (DAY.test(q) && !Number.isNaN(Date.parse(`${q}T00:00:00+05:30`))) {
+  const day = istDayRange(q);
+  if (day) {
     hits.push({ kind: "day", day: q, why: "date" });
-    hits.push(...await claimsWhere(db, "(c.submitted_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date", [q], "submitted that day"));
+    hits.push(...await claimsWhere(db, "c.submitted_at >= $1 AND c.submitted_at < $2", [day.from, day.to], "submitted that day"));
   }
 
-  // A person, by the searchable fields. Mobiles are stored as 10 digits; emails in lower case.
-  const digits = q.replace(/\D/g, "");
-  const tries: [string, string][] = [["student_id", up], ["student_id", q], ["email", q.toLowerCase()]];
-  if (digits.length >= 10) tries.push(["mobile", digits.slice(-10)]);
+  // A person, by the searchable fields: the student ID as typed or in capitals, the email in lower case, the mobile as stored.
+  const tries: [string, string][] = findsByContact(viewer.roles) ? [["student_id", up], ["student_id", q], ["email", q.toLowerCase()]] : [];
+  const mobile = findsByContact(viewer.roles) ? normalizeMobile(q) : null;
+  if (mobile) tries.push(["mobile", mobile]);
   const found = new Map<string, string>();
   for (const [field, value] of tries) {
     const id = await findPersonByLookup(db, field, value, keys);
     if (id && !found.has(id)) found.set(id, field === "student_id" ? "student ID" : field);
   }
   for (const [personId, why] of found) {
-    const name = await getFields(db, personId, ["name"], keys).then((f) => f.name, (e: unknown) => (e instanceof KeyDestroyedError ? null : Promise.reject(e)));
-    hits.push({ kind: "person", personId, name, why });
+    hits.push({ kind: "person", personId, name: await displayName(db, personId, keys), why });
     hits.push(...await claimsWhere(db, "c.student_person_id = $1", [personId], `claim of this person (${why})`));
   }
 
   const seen = new Set<string>();
   const unique = hits.filter((h) => { const key = h.kind === "claim" ? `c:${h.claimId}` : h.kind === "person" ? `p:${h.personId}` : h.kind === "donation" ? `d:${h.ref}` : `day:${h.day}`; if (seen.has(key)) return false; seen.add(key); return true; });
-  await appendAudit(db, { actorPersonId: viewer.personId, actorRole: viewer.role, action: "trace.search", entityType: "trace", entityId: "search",
+  await appendAudit(db, { actorPersonId: viewer.personId, actorRole: auditRole(viewer.roles), action: "trace.search", entityType: "trace", entityId: "search",
     reason: unique.length ? `found: ${[...new Set(unique.map((h) => h.why))].join(", ")}` : "nothing found" }, keys);
   return unique;
 }
@@ -79,27 +91,27 @@ export async function traceSearch(db: Db, viewer: { personId: string; role: "spo
 export interface TraceItem { at: Date; kind: "claim" | "assignment" | "document" | "payment" | "return" | "ledger"; text: string; by: string | null; detail: string | null }
 export interface ClaimTrace {
   claim: { id: string; ref: string; status: ClaimStatus; claimType: string; categoryName: string; categoryVersion: number; ruleVersion: number;
-    amountRequestedPaise: number | null; amountApprovedPaise: number | null; studentPersonId: string; studentName: string | null; createdAt: Date };
+    amountRequestedPaise: number | null; amountApprovedPaise: number | null; studentPersonId: string;
+    /** Null when the viewer may not see a student's identity (an owner). */ studentName: string | null; createdAt: Date };
   items: TraceItem[];
 }
 
 /** The whole history of one claim, oldest first. Null for an unknown claim. Opening it is in the audit log. */
-export async function claimTrace(db: Db, viewer: { personId: string; role: "sponsor" | "owner" }, claimId: string, keys: Keys = getKeys()): Promise<ClaimTrace | null> {
-  if (!/^[0-9a-f-]{36}$/i.test(claimId)) return null;
+export async function claimTrace(db: Db, viewer: TraceViewer, claimId: string, keys: Keys = getKeys()): Promise<ClaimTrace | null> {
+  if (!canTrace(viewer.roles) || !isUuid(claimId)) return null;
   const c = (await db.query<{ id: string; ref: string; status: ClaimStatus; claim_type: string; name: string; version: number; rule_version: number; amount_requested_paise: string | null;
     amount_approved_paise: string | null; student_person_id: string; created_at: Date }>(
     `SELECT c.id, c.ref, c.status, c.claim_type, cv.name, cv.version, c.rule_version, c.amount_requested_paise, c.amount_approved_paise, c.student_person_id, c.created_at
        FROM claims c JOIN category_versions cv ON cv.id = c.category_version_id WHERE c.id = $1`, [claimId])).rows[0];
   if (!c) return null;
 
+  // A name per person, looked up once. The role is added only where the record says it (the claim's own timeline). The student is
+  // named only to a viewer who may see their identity.
   const names = new Map<string, string>();
+  if (!seesIdentity(viewer.roles)) names.set(c.student_person_id, "Student");
   const who = async (personId: string | null, role?: string | null): Promise<string> => {
-    if (!personId) return role === "system" || !role ? "System" : role;
-    // An erased person's key is gone: say so. Someone with no name on record shows by the start of their id.
-    if (!names.has(personId)) {
-      const name = await getFields(db, personId, ["name"], keys).then((f) => f.name ?? `Person ${personId.slice(0, 8)}`, (e: unknown) => (e instanceof KeyDestroyedError ? "Erased person" : Promise.reject(e)));
-      names.set(personId, name);
-    }
+    if (!personId) return "System";
+    if (!names.has(personId)) names.set(personId, await displayName(db, personId, keys));
     return `${names.get(personId)!}${role ? ` (${role})` : ""}`;
   };
   const items: TraceItem[] = [];
@@ -134,9 +146,9 @@ export async function claimTrace(db: Db, viewer: { personId: string; role: "spon
       WHERE p.claim_id = $1 ORDER BY p.recorded_at`, [claimId])).rows;
   for (const p of pays) {
     items.push({ at: p.recorded_at, kind: "payment", text: `${p.ref} paid ${formatRupees(Number(p.amount_paise))} by ${p.mode.toUpperCase()}${p.tranche_no > 1 ? ` (part ${p.tranche_no})` : ""}`,
-      by: await who(p.paid_by, "sponsor"), detail: `UTR ${p.utr}; paid on ${p.paid_on}${p.account_last4 ? `; to the account ending ${p.account_last4}` : ""}${p.status === "returned" ? "; came back" : ""}` });
+      by: await who(p.paid_by), detail: `UTR ${p.utr}; paid on ${p.paid_on}${p.account_last4 ? `; to the account ending ${p.account_last4}` : ""}${p.status === "returned" ? "; came back" : ""}` });
     if (p.confirmed_at) {
-      items.push({ at: p.confirmed_at, kind: "payment", text: `${p.ref} confirmed`, by: p.confirmed_via === "person" ? await who(p.confirmed_by, "sponsor") : "Bank statement",
+      items.push({ at: p.confirmed_at, kind: "payment", text: `${p.ref} confirmed`, by: p.confirmed_via === "person" ? await who(p.confirmed_by) : "Bank statement",
         detail: p.confirmed_via === "statement" ? `statement line ${p.line_date ?? ""}`.trim() : null });
     }
   }
@@ -145,7 +157,7 @@ export async function claimTrace(db: Db, viewer: { personId: string; role: "spon
   const returns = (await db.query<{ ref: string; amount_paise: string; utr: string; status: string; recorded_at: Date; recorded_by: string }>(
     "SELECT ref, amount_paise, utr, status, recorded_at, recorded_by FROM student_returns WHERE claim_id = $1 ORDER BY recorded_at", [claimId])).rows;
   for (const r of returns) {
-    items.push({ at: r.recorded_at, kind: "return", text: `${r.ref}: student returned ${formatRupees(Number(r.amount_paise))}`, by: await who(r.recorded_by, "sponsor"), detail: `UTR ${r.utr}; ${r.status}` });
+    items.push({ at: r.recorded_at, kind: "return", text: `${r.ref}: student returned ${formatRupees(Number(r.amount_paise))}`, by: await who(r.recorded_by), detail: `UTR ${r.utr}; ${r.status}` });
   }
 
   // Every ledger movement made for it (payments and returns are filed under the claim): what moved between which buckets.
@@ -157,15 +169,15 @@ export async function claimTrace(db: Db, viewer: { personId: string; role: "spon
       ORDER BY t.created_at`, [claimId])).rows;
   for (const l of ledger) {
     const moved = (l.entries ?? []).map((e) => `${e.account} ${Number(e.amount) > 0 ? "+" : "−"}${formatRupees(Math.abs(Number(e.amount)))}`).join(", ");
-    items.push({ at: l.created_at, kind: "ledger", text: `Ledger: ${l.kind}${l.ref ? ` (${l.ref})` : ""}`, by: l.created_by ? await who(l.created_by) : "System", detail: [moved, l.memo].filter(Boolean).join("; ") });
+    items.push({ at: l.created_at, kind: "ledger", text: `Ledger: ${l.kind}${l.ref ? ` (${l.ref})` : ""}`, by: await who(l.created_by), detail: [moved, l.memo].filter(Boolean).join("; ") });
   }
 
   items.sort((a, b) => a.at.getTime() - b.at.getTime());
-  await appendAudit(db, { actorPersonId: viewer.personId, actorRole: viewer.role, action: "trace.claim_viewed", entityType: "claim", entityId: claimId, subjectPersonId: c.student_person_id }, keys);
+  await appendAudit(db, { actorPersonId: viewer.personId, actorRole: auditRole(viewer.roles), action: "trace.claim_viewed", entityType: "claim", entityId: claimId, subjectPersonId: c.student_person_id }, keys);
   return {
     claim: { id: c.id, ref: c.ref, status: c.status, claimType: c.claim_type, categoryName: c.name, categoryVersion: c.version, ruleVersion: c.rule_version,
       amountRequestedPaise: c.amount_requested_paise === null ? null : Number(c.amount_requested_paise), amountApprovedPaise: c.amount_approved_paise === null ? null : Number(c.amount_approved_paise),
-      studentPersonId: c.student_person_id, studentName: (await who(c.student_person_id)), createdAt: c.created_at },
+      studentPersonId: c.student_person_id, studentName: seesIdentity(viewer.roles) ? names.get(c.student_person_id) ?? await displayName(db, c.student_person_id, keys) : null, createdAt: c.created_at },
     items,
   };
 }

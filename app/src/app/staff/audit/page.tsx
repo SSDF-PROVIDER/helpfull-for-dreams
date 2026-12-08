@@ -6,6 +6,8 @@ import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
 import { listAudit } from "@/lib/staff-admin";
 import type { AuditRow } from "@/lib/staff-admin";
+import { istDayRange } from "@/lib/time";
+import { isUuid } from "@/lib/trace-access";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Audit log" };
@@ -14,11 +16,10 @@ export default async function Audit({ searchParams }: { searchParams: Promise<{ 
   const p = await requireStaff();
   const q = await searchParams;
   // From the trace search: one person (what was done about them, and by them), or one day in India.
-  const subject = q.subject && /^[0-9a-f-]{36}$/i.test(q.subject) ? q.subject : undefined;
-  const day = q.day && /^\d{4}-\d{2}-\d{2}$/.test(q.day) && !Number.isNaN(Date.parse(`${q.day}T00:00:00+05:30`)) ? q.day : undefined;
-  const from = day ? new Date(`${day}T00:00:00+05:30`) : undefined;
-  const to = from ? new Date(from.getTime() + 86_400_000) : undefined;
-  const { rows, scope, next } = await listAudit(getPool(), p, { action: q.action || undefined, entityId: q.entity || undefined, subjectPersonId: subject, from, to, before: q.before ? Number(q.before) : undefined, limit: 50 });
+  const subject = q.subject && isUuid(q.subject) ? q.subject : undefined;
+  const range = q.day ? istDayRange(q.day) : null;
+  const day = range ? q.day : undefined;
+  const { rows, scope, next } = await listAudit(getPool(), p, { action: q.action || undefined, entityId: q.entity || undefined, subjectPersonId: subject, from: range?.from, to: range?.to, before: q.before ? Number(q.before) : undefined, limit: 50 });
   const all = scope === "all";
   const more = next ? `?${new URLSearchParams({ ...(q.action ? { action: q.action } : {}), ...(q.entity ? { entity: q.entity } : {}), ...(subject ? { subject } : {}), ...(day ? { day } : {}), before: String(next) })}` : null;
   return (

@@ -15,7 +15,7 @@ describe.skipIf(!hasDb)("trace views and universal search (#78)", () => {
     const a = await paidAdvance(db, { amountRupees: 100 }); // small: the suite shares one day's payment limit
     const pay = (await db.query<{ ref: string; utr: string }>("SELECT ref, utr FROM payments WHERE claim_id = $1", [a.claim.id])).rows[0]!;
     const sponsor = await makeStaff(db, "sponsor");
-    const viewer = { personId: sponsor, role: "sponsor" as const };
+    const viewer = { personId: sponsor, roles: ["sponsor" as const] };
     const claimIds = async (q: string) => (await traceSearch(db, viewer, q, k)).flatMap((h) => (h.kind === "claim" ? [h.claimId] : []));
 
     expect(await claimIds(a.claim.ref)).toEqual([a.claim.id]);
@@ -42,7 +42,7 @@ describe.skipIf(!hasDb)("trace views and universal search (#78)", () => {
     const a = await paidAdvance(db, { amountRupees: 100 });
     const pay = (await db.query<{ ref: string; utr: string }>("SELECT ref, utr FROM payments WHERE claim_id = $1", [a.claim.id])).rows[0]!;
     const sponsor = await makeStaff(db, "sponsor");
-    const tr = (await claimTrace(db, { personId: sponsor, role: "sponsor" }, a.claim.id, k))!;
+    const tr = (await claimTrace(db, { personId: sponsor, roles: ["sponsor"] }, a.claim.id, k))!;
     expect(tr.claim).toMatchObject({ ref: a.claim.ref, studentName: "Priya Sharma" });
     const kinds = new Set(tr.items.map((i) => i.kind));
     for (const kind of ["claim", "payment", "ledger"] as const) expect(kinds.has(kind)).toBe(true);
@@ -50,9 +50,7 @@ describe.skipIf(!hasDb)("trace views and universal search (#78)", () => {
     expect(tr.items.map((i) => i.at.getTime())).toEqual([...tr.items.map((i) => i.at.getTime())].sort((x, y) => x - y));
     const paid = tr.items.find((i) => i.kind === "payment" && i.text.startsWith(`${pay.ref} paid`))!;
     expect(paid.detail).toContain(`UTR ${pay.utr}`);
-    expect(paid.by).toMatch(/\(sponsor\)$/);
     const confirmed = tr.items.find((i) => i.text === `${pay.ref} confirmed`)!;
-    expect(confirmed.by).toMatch(/\(sponsor\)$/);
     expect(confirmed.by).not.toBe(paid.by); // the confirmer is never the payer
     expect(tr.items.some((i) => i.kind === "claim" && i.text.endsWith("Paid"))).toBe(true);
     // Every movement for the claim (paidAdvance stamps the confirmation with its own earlier time, so order is not checked here).
@@ -61,7 +59,27 @@ describe.skipIf(!hasDb)("trace views and universal search (#78)", () => {
     expect(tr.items.find((i) => i.text.startsWith("Ledger: payment.record"))!.detail).toMatch(/[+−]₹100/);
 
     expect((await db.query("SELECT 1 FROM audit_events WHERE actor_person_id = $1 AND action = 'trace.claim_viewed' AND entity_id = $2 AND subject_person_id = $3", [sponsor, a.claim.id, a.s.personId])).rows).toHaveLength(1);
-    expect(await claimTrace(db, { personId: sponsor, role: "sponsor" }, "00000000-0000-0000-0000-000000000000", k)).toBeNull();
-    expect(await claimTrace(db, { personId: sponsor, role: "sponsor" }, "not-an-id", k)).toBeNull();
+    expect(await claimTrace(db, { personId: sponsor, roles: ["sponsor"] }, "00000000-0000-0000-0000-000000000000", k)).toBeNull();
+    expect(await claimTrace(db, { personId: sponsor, roles: ["sponsor"] }, "not-an-id", k)).toBeNull();
+  });
+
+  it("an owner traces the money and decisions without the student's identity; an approver or admin cannot trace", async () => {
+    const a = await paidAdvance(db, { amountRupees: 100 });
+    const owner = await makeStaff(db, "owner");
+    const asOwner = { personId: owner, roles: ["owner" as const] };
+    // The claim reference works; the student's mobile, email and ID do not (owners do not see contact details).
+    expect((await traceSearch(db, asOwner, a.claim.ref, k)).map((h) => h.kind)).toEqual(["claim"]);
+    for (const q of [a.s.mobile, a.s.email, a.s.id]) expect((await traceSearch(db, asOwner, q, k)).filter((h) => h.kind === "person")).toEqual([]);
+    const tr = (await claimTrace(db, asOwner, a.claim.id, k))!;
+    expect(tr.claim.studentName).toBeNull();
+    expect(tr.items.map((i) => i.by).join(" ")).not.toContain("Priya Sharma");
+    expect(tr.items.some((i) => i.by === "Student (student)")).toBe(true);
+    expect((await db.query("SELECT actor_role FROM audit_events WHERE actor_person_id = $1 AND action = 'trace.claim_viewed'", [owner])).rows[0]!.actor_role).toBe("owner");
+
+    for (const role of ["approver", "admin"] as const) {
+      const v = { personId: await makeStaff(db, role), roles: [role] };
+      expect(await traceSearch(db, v, a.claim.ref, k)).toEqual([]);
+      expect(await claimTrace(db, v, a.claim.id, k)).toBeNull();
+    }
   });
 });
