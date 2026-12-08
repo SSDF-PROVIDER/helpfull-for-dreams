@@ -113,14 +113,16 @@ export async function readDocumentVersion(
   pool: Pool, p: { versionId: string; viewer: Viewer; allowedRoles: readonly Role[]; allowOwner?: boolean }, ctx: RequestCtx = {}, keys: Keys = getKeys(),
 ): Promise<{ bytes: Buffer; contentType: UploadMime; sha256: string; version: number }> {
   return withTransaction(pool, async (db) => {
-    const r = (await db.query<VRow & { content_enc: Buffer | null; owner_person_id: string }>(
-      `SELECT v.${VCOLS.replaceAll(", ", ", v.")}, v.content_enc, d.owner_person_id FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE v.id = $1`, [p.versionId],
+    const r = (await db.query<VRow & { content_enc: Buffer | null; owner_person_id: string; purged_at: Date | null }>(
+      `SELECT v.${VCOLS.replaceAll(", ", ", v.")}, v.content_enc, v.purged_at, d.owner_person_id FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE v.id = $1`, [p.versionId],
     )).rows[0];
     if (!r) throw new FileError("unknown_document", "We could not find that document", 404);
     const grantingRole = p.viewer.roles.find((role) => p.allowedRoles.includes(role));
     const isOwner = Boolean(p.allowOwner) && r.owner_person_id === p.viewer.personId;
     if (!grantingRole && !isOwner) throw new FileError("not_allowed", "You may not open this document", 403);
     if (r.scan_status === "pending") throw new FileError("not_scanned", "This file is still being checked. Try again in a few minutes.", 409);
+    // Removed once its keeping period passed (retention, #82): the record stays, the file does not.
+    if (r.purged_at) throw new FileError("removed", "This file was removed after the period it is kept for.", 410);
     if (r.scan_status === "infected" || !r.content_enc) throw new FileError("infected", "This file was blocked by the virus check.", 410);
     const bytes = decryptBytes(await dataKey(db, r.owner_person_id, keys), r.owner_person_id, PURPOSE, r.content_enc);
     if (sha256Hex(bytes) !== r.sha256) throw new FileError("corrupt", "This file does not match its fingerprint and cannot be shown", 500);
