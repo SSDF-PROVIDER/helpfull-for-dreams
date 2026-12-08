@@ -83,6 +83,19 @@ export async function getFields(
   return out;
 }
 
+/**
+ * A person's name for staff screens: their name, "Erased person" once their key is destroyed, or the start of their id when
+ * no name is on record. Other errors are thrown.
+ */
+export async function displayName(db: Db, personId: string, keys: Keys = getKeys()): Promise<string> {
+  try {
+    return (await getFields(db, personId, ["name"], keys)).name ?? `Person ${personId.slice(0, 8)}`;
+  } catch (e) {
+    if (e instanceof KeyDestroyedError) return "Erased person";
+    throw e;
+  }
+}
+
 /** Finds the person who has this value in a searchable field, or null. */
 export async function findPersonByLookup(
   db: Db,

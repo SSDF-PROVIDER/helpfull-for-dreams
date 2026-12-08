@@ -6,7 +6,7 @@ import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
-import { claimTrace } from "@/lib/trace";
+import { canTrace, claimTrace } from "@/lib/trace";
 import type { TraceItem } from "@/lib/trace";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +15,10 @@ export const metadata = { title: "Claim trace" };
 const KIND: Record<TraceItem["kind"], string> = { claim: "Status", assignment: "Assignment", document: "Document", payment: "Payment", return: "Return", ledger: "Ledger" };
 
 export default async function ClaimTracePage({ params }: { params: Promise<{ id: string }> }) {
-  const p = await requireStaff({ roles: ["sponsor", "owner"] });
+  const p = await requireStaff();
+  if (!canTrace(p.roles)) notFound();
   const { id } = await params;
-  const tr = await claimTrace(getPool(), { personId: p.personId, role: p.roles.includes("sponsor") ? "sponsor" : "owner" }, id);
+  const tr = await claimTrace(getPool(), p, id);
   if (!tr) notFound();
   const c = tr.claim;
   return (
@@ -26,7 +27,7 @@ export default async function ClaimTracePage({ params }: { params: Promise<{ id:
       <div className="stack">
         <Card title={c.ref}>
           <dl>
-            <dt>{t("Student")}</dt><dd>{c.studentName}</dd>
+            <dt>{t("Student")}</dt><dd>{c.studentName ?? t("Not shown to your role")}</dd>
             <dt>{t("Category")}</dt><dd>{c.categoryName} (v{c.categoryVersion}), {c.claimType}</dd>
             <dt>{t("Rules")}</dt><dd>v{c.ruleVersion}</dd>
             <dt>{t("Asked")}</dt><dd>{c.amountRequestedPaise === null ? "-" : formatRupees(c.amountRequestedPaise)}</dd>
