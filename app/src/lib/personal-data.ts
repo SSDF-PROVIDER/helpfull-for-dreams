@@ -109,6 +109,7 @@ export async function destroyPersonData(db: Db | Pool, personId: string): Promis
     await tx.query("DELETE FROM personal_data WHERE person_id = $1", [personId]);
     await tx.query("UPDATE person_keys SET wrapped_key = NULL, destroyed_at = now() WHERE person_id = $1", [personId]);
   };
-  if ("connect" in db) await withTransaction(db as Pool, run);
-  else await run(db);
+  // A transaction's client has release(); the pool does not (both have connect(), so that cannot tell them apart).
+  if ("release" in db) await run(db);
+  else await withTransaction(db as Pool, run);
 }

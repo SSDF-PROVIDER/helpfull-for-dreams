@@ -35,7 +35,7 @@ const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr(
 export const roleLabel = (roles: Role[]): string => roles.map((r) => t(ROLE_WORDS[r])).join(", ");
 
 /** The student's menu, the same on every student page. */
-export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }];
+export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") }];
 
 /** The menu for each role. Admins deliberately have no claims, money or reports (plan section 1). */
 export function staffNav(roles: Role[]): NavItem[] {
