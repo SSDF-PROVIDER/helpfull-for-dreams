@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 // new API route is added without withPermission(...), unless it is listed here as public.
 const PUBLIC_ROUTES = new Set([
   "health/route.ts",
+  "health/worker/route.ts", // for the uptime monitor; says only whether the job worker runs (#80)
   "auth/staff/login/route.ts",
   "auth/staff/invite/accept/route.ts",
   "auth/staff/invite/confirm/route.ts",
