@@ -11,7 +11,7 @@ export const CLAIM_ACTIONS = ["edit_resubmit", "accept_partial", "cancel", "appe
 export type ClaimAction = (typeof CLAIM_ACTIONS)[number];
 
 /** The actions that work today. */
-export const BUILT_ACTIONS: ReadonlySet<ClaimAction> = new Set<ClaimAction>(["cancel", "appeal", "help"]);
+export const BUILT_ACTIONS: ReadonlySet<ClaimAction> = new Set<ClaimAction>(["cancel", "appeal", "not_received", "help"]);
 
 export function actionsFor(c: { status: ClaimStatus; claimType: ClaimType; supportPeriod: SupportPeriod }): ClaimAction[] {
   const s = c.status, out: ClaimAction[] = [];
