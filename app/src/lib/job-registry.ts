@@ -17,6 +17,7 @@ import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
 import { pauseInactiveApprovers } from "./approvers";
+import { alertUnmatchedLines, runMonitoring } from "./monitoring";
 import { runAssignment, sendDailySummaries } from "./assignment";
 import { runPostChecks } from "./post-checks";
 import { runErasures } from "./privacy";
@@ -68,6 +69,9 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "unconfirmed-payments-alert", schedule: dailyAt("09:30"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnconfirmedPayments(pool, now)) }) },
     // A claim whose payment came back is ready to pay again once the student's new bank details are verified.
     { name: "returned-payments-retry", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await retryReturnedPayments(pool, now)) }) },
+    // Monitoring (#80): error rate, failing jobs and disk for owners; unmatched statement lines for sponsors.
+    { name: "monitoring", schedule: every(15), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runMonitoring(pool, now)) }) },
+    { name: "unmatched-lines-alert", schedule: dailyAt("09:40"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnmatchedLines(pool, now)) }) },
     { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
     { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
@@ -90,6 +94,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
           signups: await del("DELETE FROM student_signups WHERE expires_at < $1", [ago(30)]),
           fakeOutbox: await del("DELETE FROM fake_outbox WHERE created_at < $1", [ago(7)]),
           jobRuns: await del("DELETE FROM job_runs WHERE started_at < $1", [ago(180)]),
+          errorEvents: await del("DELETE FROM error_events WHERE occurred_at < $1", [ago(30)]),
         };
       },
     },
