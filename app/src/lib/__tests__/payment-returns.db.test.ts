@@ -86,7 +86,8 @@ describe.skipIf(!hasDb)("returned payments (#65)", () => {
   });
 
   it("a course's first part can come back too, while it waits for the completion proof", async () => {
-    const { claim, due } = await readyClaim(db, { amountRupees: 10_000, kind: "course" });
+    // Rs 2,000 (its first part Rs 1,000): the whole suite shares one day's payment limit (Rs 1,00,000) and comes close to it.
+    const { claim, due } = await readyClaim(db, { amountRupees: 2_000, kind: "course" });
     const [payer, checker] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
     const { paymentId } = await pay(claim.id, payer, due);
     await confirmPayment(db, { paymentId, confirmedBy: checker }, new Date(), k);
