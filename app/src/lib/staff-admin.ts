@@ -224,7 +224,7 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
 
 // ---------- audit log ----------
 export interface AuditRow { seq: number; at: Date; actor: string | null; actorName: string | null; actorRole: string | null; action: string; entityType: string; entityId: string; reason: string | null; fieldNames: string[] }
-export interface AuditFilter { action?: string; entityId?: string; before?: number; limit?: number; from?: Date; to?: Date }
+export interface AuditFilter { action?: string; entityId?: string; subjectPersonId?: string; before?: number; limit?: number; from?: Date; to?: Date }
 
 /**
  * Reads the audit log. Owners and sponsors see everything; approvers and admins see only their own actions
@@ -237,6 +237,8 @@ export async function listAudit(db: Db, viewer: { personId: string; roles: Role[
   if (!all) add("actor_person_id = ?", viewer.personId);
   if (f.action) add("action LIKE ?", `${f.action.replace(/[%_]/g, "")}%`);
   if (f.entityId) add("entity_id = ?", f.entityId);
+  // A person: what was done about them, and what they did.
+  if (f.subjectPersonId) { args.push(f.subjectPersonId); where.push(`(subject_person_id = $${args.length} OR actor_person_id = $${args.length})`); }
   if (f.before) add("seq < ?", f.before);
   if (f.from) add("occurred_at >= ?", f.from);
   if (f.to) add("occurred_at < ?", f.to);

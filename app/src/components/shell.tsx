@@ -47,6 +47,7 @@ export function staffNav(roles: Role[]): NavItem[] {
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
     { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost phone") },
   );
+  if (roles.includes("owner") || roles.includes("sponsor")) items.push({ href: "/staff/trace", label: t("Trace") });
   items.push({ href: "/staff/audit", label: roles.includes("owner") || roles.includes("sponsor") ? t("Audit log") : t("My actions") });
   return items;
 }
