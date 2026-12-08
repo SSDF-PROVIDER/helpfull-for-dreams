@@ -298,6 +298,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Reporting opens a ticket of kind `not_received` (#53) that **names the payment** (`tickets.payment_id`, set once): its message carries the reference and UTR and anything the student adds, and the sponsors' ticket page shows the payment's details and whether it was confirmed by a person or the bank statement. The sponsors are told at once (`ticket.not_received`, not held for quiet hours). One open report per claim; a second press leads to it.
 - A claim already settled (a reimbursement confirmed) has no button, as in the plan's actions table: the student uses Help.
 
+## Privacy rights: download my data and erasure (Phase 6, issue #82)
+- `src/lib/privacy.ts`; migration `0050_privacy_rights.sql`; the student's **Privacy** page (`/student/privacy`).
+- **Download my data** (`GET /api/student/privacy/data?format=json|pdf`): the student's details, bank account (last 4 digits and IFSC only), claims, payments with UTR, help requests and consents, made at once (the plan's limit is 7 days). Never cached; each download is in the audit log. The PDF uses the standard fonts, which write Latin text only (other characters show as "?"); the JSON has everything.
+- **Erasure** (`POST /api/student/privacy/erasure`, `.../erasure/cancel`): the request is recorded at once and waits until every claim is closed, nothing is owed (no open deduction), and the period claim and payment records are kept (the rules `claim_documents_years` / `payment_records_years`, 8 years) has passed since the last claim closed, and at least `ERASURE_GRACE_DAYS` (7) after the request. The page says what must happen first and from when; the student can cancel until then.
+- The daily `privacy-erasures` job carries it out: the person's key and stored values are destroyed (crypto-shredding: every document, message, bank detail and audit value under that key becomes unreadable), the password goes, sessions end, the account is deactivated, queued emails are dropped, and the student record keeps only the id and passing year. The audit log and ledger keep only the id, so the hash chain and money trail stay valid (tested).
+- Not here yet (the second part of #82): the retention jobs that remove bank details, documents and statements once their own periods pass, and anonymising the ledger and audit links after 8 years.
+
 ## Environment safety
 `APP_ENV` is one of `development`, `test`, `staging`, `production`. At start the app **refuses to run** when:
 - required settings are missing or invalid;

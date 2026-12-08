@@ -19,6 +19,7 @@ import { dispatchQueued } from "./notifications";
 import { pauseInactiveApprovers } from "./approvers";
 import { runAssignment, sendDailySummaries } from "./assignment";
 import { runPostChecks } from "./post-checks";
+import { runErasures } from "./privacy";
 import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
 import { DAY_MS } from "./time";
@@ -44,6 +45,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "claim-assignment", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runAssignment(pool, now)) }) },
     // Post-checks (#55): taken back from an approver no longer active, and offered again to the approvers.
     { name: "post-checks", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runPostChecks(pool, now)) }) },
+    // Erasure requests (#82) carried out once claims are closed and the keeping period has passed.
+    { name: "privacy-erasures", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runErasures(pool, now)) }) },
     { name: "approver-daily-summary", schedule: dailyAt("08:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendDailySummaries(pool, now)) }) },
     // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
     { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
