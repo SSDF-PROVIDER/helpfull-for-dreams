@@ -31,8 +31,8 @@ import { withTransaction } from "./tx";
  * - A payment stores the version it was paid to (payeeFor), so later changes never alter what was paid where.
  */
 export class BankError extends DomainError {
-  constructor(code: "invalid" | "not_found" | "in_progress" | "no_change_pending" | "wrong_code" | "rate_limited" | "not_checkable" | "same_person", message: string, problems: string[] = []) {
-    super(code, message, { invalid: 400, not_found: 404, in_progress: 409, no_change_pending: 409, wrong_code: 400, rate_limited: 429, not_checkable: 409, same_person: 403 }[code], problems.length ? { problems } : {});
+  constructor(code: "invalid" | "not_found" | "in_progress" | "no_change_pending" | "wrong_code" | "rate_limited" | "not_checkable" | "same_person" | "removed", message: string, problems: string[] = []) {
+    super(code, message, { invalid: 400, not_found: 404, in_progress: 409, no_change_pending: 409, wrong_code: 400, rate_limited: 429, not_checkable: 409, same_person: 403, removed: 410 }[code], problems.length ? { problems } : {});
   }
 }
 
@@ -57,7 +57,7 @@ export function bankProblems(b: BankInput): string[] {
 
 type VersionStatus = "otp_pending" | "pending_check" | "review" | "verified" | "rejected" | "cancelled" | "superseded";
 interface Row {
-  id: string; student_person_id: string; version: number; holder_name_enc: string; account_number_enc: string; upi_id_enc: string | null;
+  id: string; student_person_id: string; version: number; holder_name_enc: string | null; account_number_enc: string | null; upi_id_enc: string | null;
   account_last4: string; ifsc: string; proof_document_id: string; status: VersionStatus; change_request_id: string | null;
   created_at: Date; checked_by: string | null; checked_at: Date | null; check_note: string | null; effective_from: Date | null;
 }
@@ -65,6 +65,8 @@ interface Row {
 const field = (versionId: string, name: string) => `bank:${versionId}:${name}`;
 
 async function decrypt(db: Db, r: Row, keys: Keys) {
+  // Removed once the keeping period passed (retention, #82); such a version is never payable.
+  if (r.holder_name_enc === null || r.account_number_enc === null) throw new BankError("removed", "These bank details were removed after the period they are kept for");
   const dek = await dataKey(db, r.student_person_id, keys);
   return {
     holderName: decryptValue(dek, r.student_person_id, field(r.id, "holder"), r.holder_name_enc),
