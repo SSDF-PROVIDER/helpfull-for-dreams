@@ -48,9 +48,9 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "approver", event: "Bill to verify", templates: ["bill.to_verify"], sms: false },
   { to: "approver", event: "Daily summary", templates: ["approver.daily_summary"], sms: false },
   // ---- sponsor
-  { to: "sponsor", event: "Ready to pay (daily digest)", templates: ["sponsor.daily_digest"], sms: false },
+  { to: "sponsor", event: "Ready to pay (daily digest, with what waits for their confirmation)", templates: ["sponsor.daily_digest"], sms: false },
   { to: "sponsor", event: "Emergency ready to pay (at once)", templates: ["emergency.ready_to_pay"], sms: true },
-  { to: "sponsor", event: "Payment or donation waiting for your confirmation", templates: ["sponsor.waiting_confirmation", "donation.to_confirm", "return.to_confirm"], sms: false },
+  { to: "sponsor", event: "Payment or donation waiting for your confirmation", templates: ["sponsor.daily_digest", "donation.to_confirm", "return.to_confirm"], sms: false },
   { to: "sponsor", event: "Unconfirmed for more than 3 days", templates: ["payment.unconfirmed"], sms: false },
   { to: "sponsor", event: "Unmatched bank statement line", templates: ["statement.unmatched_debit", "statement.unmatched_lines"], sms: false },
   { to: "sponsor", event: "\"Not received\" ticket", templates: ["ticket.not_received"], sms: false },

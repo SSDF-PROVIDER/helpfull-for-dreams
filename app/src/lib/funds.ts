@@ -186,32 +186,32 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
 
 
 /**
- * Daily, to every sponsor (plan section 10): how many claims are ready to pay and how many wait for funds, and how many payments,
- * donations and student returns wait for their confirmation (recorded by someone else: nobody confirms their own). Each message
- * is sent only when it has something in it, once a day.
+ * Daily, to every sponsor (plan section 10), one message: how many claims are ready to pay, how many wait for funds, and how many
+ * payments, donations and student returns wait for their confirmation (recorded by someone else: nobody confirms their own). Sent
+ * only to a sponsor it has something for, once a day.
  */
-export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ digests: number; confirmations: number }> {
+export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ sent: number }> {
   const q = await pool.query<{ status: string; n: string; total: string | null }>(
     `SELECT c.status, count(*) AS n, sum(COALESCE(c.amount_approved_paise, c.amount_requested_paise)) AS total
        FROM claims c WHERE c.status IN ('ready_to_pay', 'waiting_for_funds') GROUP BY c.status`);
   const by = (s: string) => q.rows.find((r) => r.status === s);
   const [ready, waiting] = [by("ready_to_pay"), by("waiting_for_funds")];
-  const day = istDate(now);
-  let digests = 0;
-  if (ready || waiting) {
-    digests = await notifyRole(pool, "sponsor", { template: "sponsor.daily_digest", vars: {
-      ready: ready?.n ?? "0", ready_total: rupeesText(Number(ready?.total ?? 0)), waiting: waiting?.n ?? "0", waiting_total: rupeesText(Number(waiting?.total ?? 0)),
-    }, dedupeKey: `sponsor.daily_digest:${day}` }, now);
-  }
-  let confirmations = 0;
+  // Everything unconfirmed, with who recorded it, counted once; each sponsor's share leaves out what they recorded themselves.
+  const unconfirmed = (await pool.query<{ by: string; n: string }>(
+    `SELECT by, count(*) AS n FROM (
+       SELECT paid_by AS by FROM payments WHERE status = 'unconfirmed'
+       UNION ALL SELECT recorded_by FROM donations WHERE status = 'unconfirmed'
+       UNION ALL SELECT recorded_by FROM student_returns WHERE status = 'unconfirmed') u GROUP BY by`)).rows;
+  const total = unconfirmed.reduce((s, r) => s + Number(r.n), 0);
+  const own = new Map(unconfirmed.map((r) => [r.by, Number(r.n)]));
+  const vars = { ready: ready?.n ?? "0", ready_total: rupeesText(Number(ready?.total ?? 0)), waiting: waiting?.n ?? "0", waiting_total: rupeesText(Number(waiting?.total ?? 0)) };
+  let sent = 0;
   for (const id of await activeWithRole(pool, "sponsor")) {
-    const n = Number((await pool.query<{ n: string }>(
-      `SELECT (SELECT count(*) FROM payments WHERE status = 'unconfirmed' AND paid_by <> $1)
-            + (SELECT count(*) FROM donations WHERE status = 'unconfirmed' AND recorded_by <> $1)
-            + (SELECT count(*) FROM student_returns WHERE status = 'unconfirmed' AND recorded_by <> $1) AS n`, [id])).rows[0]!.n);
-    if (n > 0 && await notify(pool, { personId: id, template: "sponsor.waiting_confirmation", vars: { count: String(n) }, dedupeKey: `sponsor.waiting_confirmation:${day}` }, now)) confirmations++;
+    const toConfirm = total - (own.get(id) ?? 0);
+    if (!ready && !waiting && toConfirm === 0) continue;
+    if (await notify(pool, { personId: id, template: "sponsor.daily_digest", vars: { ...vars, to_confirm: String(toConfirm) }, dedupeKey: `sponsor.daily_digest:${istDate(now)}` }, now)) sent++;
   }
-  return { digests, confirmations };
+  return { sent };
 }
 
 /** Daily: tells every sponsor when the pool is low (once a day at most). */

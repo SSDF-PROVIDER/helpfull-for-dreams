@@ -44,11 +44,10 @@ describe.skipIf(!hasDb)("notifications of plan section 10 (#79)", () => {
     // A donation recorded by someone else waits for this sponsor's confirmation.
     await recordDonation(db, { recordedBy: await makeStaff(db, "sponsor"), donor: { name: "Lakshmi Narayanan", pan: null, email: "donor@example.org" }, amountPaise: 500_00, mode: "neft", bankReference: utr(), receivedOn: "2026-12-04" }, new Date(), k);
     const at = new Date(Date.UTC(2200 + Math.floor(Math.random() * 500), 0, 2, 3)); // a day no other run used: one digest a day
-    const r = await sendSponsorDigest(db, at);
-    expect(r.digests).toBeGreaterThan(0);
+    expect((await sendSponsorDigest(db, at)).sent).toBeGreaterThan(0);
     const digest = (await told(sponsor, "sponsor.daily_digest"))[0]!;
     expect(Number(digest.ready)).toBeGreaterThanOrEqual(1);
-    expect(Number((await told(sponsor, "sponsor.waiting_confirmation"))[0]!.count)).toBeGreaterThanOrEqual(1);
+    expect(Number(digest.to_confirm)).toBeGreaterThanOrEqual(1);
     // Once a day.
     await sendSponsorDigest(db, new Date(at.getTime() + 60_000));
     expect(await told(sponsor, "sponsor.daily_digest")).toHaveLength(1);

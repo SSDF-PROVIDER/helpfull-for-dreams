@@ -16,8 +16,7 @@ The audit found these events with no message, and they are now sent:
 | Student | Automatic approval | `claim.approved` (a person's decision already told them; an automatic one did not) |
 | Student | Account approved after a sign-up proof | `account.activated` (the template existed but was never sent) |
 | Sponsor | Emergency ready to pay, at once by SMS | `emergency.ready_to_pay` (existed, never sent) |
-| Sponsor | Ready to pay, daily digest; waiting for funds | `sponsor.daily_digest`, 08:15 |
-| Sponsor | Payments waiting for your confirmation | `sponsor.waiting_confirmation` in the same morning run (existed, never sent); donations and returns were already told one by one |
+| Sponsor | Ready to pay (daily digest); waiting for funds; payments waiting for your confirmation | `sponsor.daily_digest` at 08:15, one message with all three counts (donations and returns were already told one by one; the unused `sponsor.waiting_confirmation` is folded into it) |
 | Admin | Sign-up proofs to review | `admin.signup_proof` |
 
 Not messages, on purpose: roll-list import mismatches are shown on the import screen to the admin who imports; the weekly
