@@ -2,7 +2,7 @@ import { closeFinishedBankChanges } from "./bank";
 import { runBillClocks } from "./bills";
 import { runClaimTimers } from "./claims";
 import { runProofClocks } from "./course-proof";
-import { alertIfPoolLow, processFundsQueue } from "./funds";
+import { alertIfPoolLow, processFundsQueue, sendSponsorDigest } from "./funds";
 import { retryReturnedPayments } from "./payment-returns";
 import { alertUnconfirmedPayments } from "./payments";
 import { applyDueContactChanges, applyDueRecoveries } from "./contact";
@@ -72,6 +72,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     // Monitoring (#80): error rate, failing jobs and disk for owners; unmatched statement lines for sponsors.
     { name: "monitoring", schedule: every(15), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runMonitoring(pool, now)) }) },
     { name: "unmatched-lines-alert", schedule: dailyAt("09:40"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnmatchedLines(pool, now)) }) },
+    // The sponsors' morning digest: claims ready to pay and waiting for funds, and what waits for their confirmation (plan section 10).
+    { name: "sponsor-daily-digest", schedule: dailyAt("08:15"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendSponsorDigest(pool, now)) }) },
     { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
     { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {

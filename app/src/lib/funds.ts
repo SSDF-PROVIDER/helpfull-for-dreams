@@ -8,7 +8,7 @@ import { DomainError } from "./domain-error";
 import { poolSummary, reserve } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { rupeesText } from "./money";
-import { notifyRole } from "./notifications";
+import { activeWithRole, notify, notifyRole } from "./notifications";
 import { currentRuleSet, ruleSetVersion } from "./settings";
 import { DAY_MS, istDate } from "./time";
 import { withTransaction } from "./tx";
@@ -67,6 +67,10 @@ export async function inPaymentOrder(db: Db, status: "waiting_for_funds" | "read
   )).rows;
 }
 
+/** Whether the claim was made in an Emergency category (its category version says). */
+const isEmergency = async (db: Db, c: Claim): Promise<boolean> =>
+  (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
+
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
   const due = await amountDueNow(db, c);
   const take = await deductionToTake(db, c.studentPersonId, due); // money the student owes the fund comes off this payment (#73)
@@ -74,6 +78,8 @@ async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): 
   if (!r.ok) return false;
   if (take > 0) await takeDeductions(db, c, take, due - take, now);
   await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: "money set aside" }, now, keys);
+  // An Emergency is paid at once: the sponsors are told now (by SMS too), not in the daily digest (plan section 10).
+  if (await isEmergency(db, c)) await notifyRole(db, "sponsor", { template: "emergency.ready_to_pay", vars: { claim: c.ref }, dedupeKey: `emergency.ready_to_pay:${c.id}:${now.getTime()}` }, now);
   return true;
 }
 
@@ -123,7 +129,7 @@ export async function fundApprovedClaim(db: Db, p: { claimId: string; actor: Act
   const c = await getClaim(db, p.claimId, { lock: true });
   // An approved claim, or a course whose completion proof was just verified (its part 2, #74).
   if (!c || (c.status !== "approved" && c.status !== "auto_approved" && c.status !== "proof_submitted")) throw new FundsError("not_approved", "Only an approved claim can be funded");
-  const emergency = (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
+  const emergency = await isEmergency(db, c);
   // The queue is served first with this claim in its place, so it never takes money ahead of an older claim.
   const r = await serve(db, now, keys, { claim: c, emergency, actor: p.actor });
   if (r.newcomerFunded) return "ready_to_pay";
@@ -178,6 +184,35 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
   return { availablePaise, thresholdPaise, twoWeeksOfPaymentsPaise: twoWeeks, low: availablePaise < thresholdPaise, waiting };
 }
 
+
+/**
+ * Daily, to every sponsor (plan section 10): how many claims are ready to pay and how many wait for funds, and how many payments,
+ * donations and student returns wait for their confirmation (recorded by someone else: nobody confirms their own). Each message
+ * is sent only when it has something in it, once a day.
+ */
+export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ digests: number; confirmations: number }> {
+  const q = await pool.query<{ status: string; n: string; total: string | null }>(
+    `SELECT c.status, count(*) AS n, sum(COALESCE(c.amount_approved_paise, c.amount_requested_paise)) AS total
+       FROM claims c WHERE c.status IN ('ready_to_pay', 'waiting_for_funds') GROUP BY c.status`);
+  const by = (s: string) => q.rows.find((r) => r.status === s);
+  const [ready, waiting] = [by("ready_to_pay"), by("waiting_for_funds")];
+  const day = istDate(now);
+  let digests = 0;
+  if (ready || waiting) {
+    digests = await notifyRole(pool, "sponsor", { template: "sponsor.daily_digest", vars: {
+      ready: ready?.n ?? "0", ready_total: rupeesText(Number(ready?.total ?? 0)), waiting: waiting?.n ?? "0", waiting_total: rupeesText(Number(waiting?.total ?? 0)),
+    }, dedupeKey: `sponsor.daily_digest:${day}` }, now);
+  }
+  let confirmations = 0;
+  for (const id of await activeWithRole(pool, "sponsor")) {
+    const n = Number((await pool.query<{ n: string }>(
+      `SELECT (SELECT count(*) FROM payments WHERE status = 'unconfirmed' AND paid_by <> $1)
+            + (SELECT count(*) FROM donations WHERE status = 'unconfirmed' AND recorded_by <> $1)
+            + (SELECT count(*) FROM student_returns WHERE status = 'unconfirmed' AND recorded_by <> $1) AS n`, [id])).rows[0]!.n);
+    if (n > 0 && await notify(pool, { personId: id, template: "sponsor.waiting_confirmation", vars: { count: String(n) }, dedupeKey: `sponsor.waiting_confirmation:${day}` }, now)) confirmations++;
+  }
+  return { digests, confirmations };
+}
 
 /** Daily: tells every sponsor when the pool is low (once a day at most). */
 export async function alertIfPoolLow(pool: Pool, now = new Date()): Promise<PoolCheck & { alerted: number }> {

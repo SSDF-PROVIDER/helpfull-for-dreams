@@ -1,0 +1,60 @@
+# Notifications audit (Phase 6, issue #79)
+
+## 1. Every event in plan section 10 is sent
+
+The section 10 table is written down in `app/src/lib/notification-events.ts`. A test (`notification-events.test.ts`) checks that
+each event has a template, that each template is really sent from the code, that events the plan wants by SMS have SMS text, and
+that no template is defined without being sent. The templates test keeps SMS to codes, payments, blocks, Emergencies and account
+security.
+
+The audit found these events with no message, and they are now sent:
+
+| To | Event | Now |
+|---|---|---|
+| Student | Claim submitted | `claim.submitted`, when it goes to a person |
+| Student | Flagged for review | `claim.flagged` ("needs a closer look", without saying why) |
+| Student | Automatic approval | `claim.approved` (a person's decision already told them; an automatic one did not) |
+| Student | Account approved after a sign-up proof | `account.activated` (the template existed but was never sent) |
+| Sponsor | Emergency ready to pay, at once by SMS | `emergency.ready_to_pay` (existed, never sent) |
+| Sponsor | Ready to pay, daily digest; waiting for funds | `sponsor.daily_digest`, 08:15 |
+| Sponsor | Payments waiting for your confirmation | `sponsor.waiting_confirmation` in the same morning run (existed, never sent); donations and returns were already told one by one |
+| Admin | Sign-up proofs to review | `admin.signup_proof` |
+
+Not messages, on purpose: roll-list import mismatches are shown on the import screen to the admin who imports; the weekly
+approver report and the monthly impact report come with the reports (#77).
+
+Open: a rejected sign-up proof is not told by message (the applicant's contact details are still the temporary sign-up copies);
+they see the reason on the status page with their application link.
+
+## 2. Plain language and DLT
+
+Templates are short, plain English, and say what to do next. The SMS ones are listed in `plan-v0/phase-0/sms-dlt-templates.md`,
+which a test keeps identical to the code (`npm run dlt-templates -- --md`). Registering them on TRAI DLT needs a registered
+entity (Phase 0: none for now, #4 and #8), so SMS stays off and one-time codes go by email.
+
+## 3. Languages
+
+Decisions register, item 3: English first; Tamil after the pilot. The app's text is written for translation already (`t()`,
+English text is the key; `src/i18n`). Adding Tamil later means a catalogue `src/i18n/ta.ts` and Tamil versions of the message
+templates (and, for SMS, registering them on DLT as separate templates).
+
+## 4. WhatsApp Business as an alternative to SMS
+
+Facts below are as generally documented by Meta at the time of writing; confirm on Meta's current pages before deciding, as terms
+and prices change.
+
+- **What it is:** the WhatsApp Business Platform (Cloud API, hosted by Meta, or through a provider). Messages the business starts
+  must use templates Meta approves in advance, in categories such as authentication (codes), utility (payments, reminders) and
+  marketing. Charges are per message or conversation, by category and country.
+- **Needs:** a Meta Business account, business verification (documents of a legal entity), a phone number not used on the
+  WhatsApp app, and each person's opt-in to receive WhatsApp messages.
+- **For SSDF:**
+  - For: students use WhatsApp more than SMS; messages can be longer and include the claim reference and UTR in full; delivery and
+    read receipts; no TRAI DLT registration.
+  - Against: business verification needs an entity, the same blocker as DLT; every template needs Meta's approval; opt-in must be
+    collected and kept (the consent records, `recordConsent`, can hold it); a second provider to run and pay; students without
+    WhatsApp still need SMS or email.
+- **Recommendation:** not now. Keep in-app and email (working today). When the entity is registered, compare WhatsApp utility and
+  authentication messages with DLT SMS on current prices, and add WhatsApp as a channel behind SMS in the same framework
+  (`notify` queues per channel; a `whatsapp` channel would use the SMS-allowed templates). Revisit after the pilot with the
+  students' own preference.

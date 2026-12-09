@@ -54,11 +54,15 @@ export async function notify(db: Db, p: { personId: string; template: TemplateKe
 }
 
 /** Everyone who currently holds a role (for example all sponsors), except those named (for example the sponsor who has just acted). */
+/** Everyone who holds this role and is active: the people a role-wide notice goes to. */
+export async function activeWithRole(db: Db, role: Role): Promise<string[]> {
+  return (await db.query<{ person_id: string }>("SELECT DISTINCT person_id FROM users WHERE role = $1 AND status = 'active'", [role])).rows.map((r) => r.person_id);
+}
+
 export async function notifyRole(db: Db, role: Role, p: { template: TemplateKey; vars?: Vars; dedupeKey?: string; except?: readonly string[] }, now = new Date()): Promise<number> {
   const { except = [], ...message } = p;
-  const { rows } = await db.query<{ person_id: string }>("SELECT DISTINCT person_id FROM users WHERE role = $1 AND status = 'active'", [role]);
   let n = 0;
-  for (const r of rows) if (!except.includes(r.person_id) && (await notify(db, { personId: r.person_id, ...message }, now))) n++;
+  for (const id of await activeWithRole(db, role)) if (!except.includes(id) && (await notify(db, { personId: id, ...message }, now))) n++;
   return n;
 }
 
