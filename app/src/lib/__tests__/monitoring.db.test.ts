@@ -71,7 +71,9 @@ describe.skipIf(!hasDb)("monitoring and alerts (#80)", () => {
     const imp = randomUUID();
     // A day long ago that moves 5 days earlier with every minute: a line left by an earlier run on this database is always at
     // least 5 days newer, so it never counts in the checks below (good for about 3 months of minutes).
-    const day = (n: number) => new Date(Date.UTC(1899, 0, 1) - (Math.floor(Date.now() / 60_000) % 130_000) * 5 * DAY_MS + n * DAY_MS).toISOString().slice(0, 10);
+    // Fixed once, when the test starts: the minute may change while it runs.
+    const base = Date.UTC(1899, 0, 1) - (Math.floor(Date.now() / 60_000) % 130_000) * 5 * DAY_MS;
+    const day = (n: number) => new Date(base + n * DAY_MS).toISOString().slice(0, 10);
     await db.query(
       `INSERT INTO bank_statement_imports (id, file_sha256, period_from, period_to, opening_balance_paise, closing_balance_paise, lines_total, lines_new, uploaded_by, uploaded_at)
        VALUES ($1, $2, $4, $4, 0, 0, 1, 1, $3, now())`, [imp, randomUUID().replaceAll("-", "").padEnd(64, "0"), sponsor, day(0)]);
