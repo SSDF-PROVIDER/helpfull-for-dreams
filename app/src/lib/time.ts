@@ -18,6 +18,9 @@ export function pastDateProblem(label: string, value: string, now: Date): string
   return value > istDate(now) ? `${label}: cannot be in the future` : null;
 }
 
+/** The Indian date and time, as yyyy-mm-dd hh:mm (for messages; minutes are enough). */
+export const istDateTime = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ");
+
 /** The Indian calendar day a YYYY-MM-DD string names, as [start, end) instants; null when it is not a real date. */
 export function istDayRange(value: string): { from: Date; to: Date } | null {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;

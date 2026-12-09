@@ -53,6 +53,7 @@ export const SETTINGS = {
   queue_protect_days: { kind: "int", default: 14, min: 0, max: 60, unit: "days", description: "A claim waiting for funds this long is paid before anyone behind it (0 = strict order: nobody is ever passed over)" },
   waiting_for_funds_expiry_days: { kind: "int", default: 60, min: 1, max: 365, unit: "days", description: "A claim waiting for funds expires after" },
   unconfirmed_alert_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Alert when a payment is unconfirmed this long" },
+  unmatched_line_alert_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Remind sponsors of bank statement lines still unmatched after" },
   not_received_after_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "The student 'Not received' button appears after" },
   inactive_approver_pause_days: { kind: "int", default: 14, min: 1, max: 180, unit: "days", description: "An approver with no activity and an empty queue is paused after" },
   approver_term_months: { kind: "int", default: 12, min: 1, max: 60, unit: "months", description: "Approver term" },
