@@ -75,14 +75,14 @@ await notify(db, { personId: ver.personId, template: "account.activated" });
 await notify(db, { personId: ver.personId, template: "bill.reminder", vars: { claim: "SSDF-2026-000123" } });
 
 const fbMobile = `9${(Date.now() % 1e9).toString().padStart(9, "3")}`;
-const fb = await fallbackStart(db, { studentId: `24CS0999${tag.slice(-2)}`, name: "Asha Devi", passingYear: Y + 3, mobile: fbMobile, password: "correct horse battery staple", proofType: "id_card", file: PNG }, { ip: "10.1.1.2" }, new Date(), { delivery: fd });
+const fb = await fallbackStart(db, { studentId: `24CS0999${tag.slice(-2)}`, name: "Asha Devi", passingYear: Y + 3, mobile: fbMobile, email: "asha.devi@example.org", password: "correct horse battery staple", proofType: "id_card", file: PNG }, { ip: "10.1.1.2" }, new Date(), { delivery: fd });
 if (fb.status !== "otp_sent") throw new Error("fallback " + fb.status);
 const fbCode = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [fbMobile])).rows[0].body.slice(0, 6);
 await fallbackVerify(db, { applicationToken: fb.applicationToken, code: fbCode });
 // a second proof that arrived while the virus scanner was down: it waits in quarantine and shows as "being checked"
 const down = new FakeScanner(); down.down = true;
 const qMobile = `9${((Date.now() + 7) % 1e9).toString().padStart(9, "4")}`;
-const quarantined = await fallbackStart(db, { studentId: `24CS0888${tag.slice(-2)}`, name: "Quarantine Kumar", passingYear: Y + 3, mobile: qMobile, password: "correct horse battery staple", proofType: "marksheet", file: PNG }, { ip: "10.1.1.4" }, new Date(), { delivery: fd, scanner: down });
+const quarantined = await fallbackStart(db, { studentId: `24CS0888${tag.slice(-2)}`, name: "Quarantine Kumar", passingYear: Y + 3, mobile: qMobile, email: "quarantine.kumar@example.org", password: "correct horse battery staple", proofType: "marksheet", file: PNG }, { ip: "10.1.1.4" }, new Date(), { delivery: fd, scanner: down });
 if (quarantined.status !== "otp_sent") throw new Error("fallback " + quarantined.status);
 const qCode = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [qMobile])).rows[0].body.slice(0, 6);
 await fallbackVerify(db, { applicationToken: quarantined.applicationToken, code: qCode });

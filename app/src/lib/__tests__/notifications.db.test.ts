@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { issueOtp } from "../otp";
 import { createPerson } from "../personal-data";
 import { RETRY, dispatchQueued, latestConsent, listInbox, markRead, notify, notifyRole, recordConsent, unreadCount, NotificationError } from "../notifications";
 import { withTransaction } from "../tx";
@@ -159,6 +160,21 @@ describe.skipIf(!hasDb)("notifications (#28)", () => {
     expect(first).not.toBeNull();
     expect(again).toBeNull();
     expect((await listInbox(db, s.personId)).filter((i) => i.template === "account.activated")).toHaveLength(1);
+  });
+
+  it("production sends no SMS at all, only email and in-app (decisions register 8c)", async () => {
+    const s = await makeStudent(db);
+    vi.stubEnv("SMS_PROVIDER", "real");
+    try {
+      // A payment notice has SMS text, but no SMS is queued: only the email.
+      const id = await notify(db, { personId: s.personId, template: "payment.sent", vars: { amount: "100", claim: "SSDF-2026-000001", utr: "123456789012" } });
+      expect((await db.query("SELECT channel FROM notification_deliveries WHERE notification_id = $1", [id])).rows).toEqual([{ channel: "email" }]);
+      // A one-time code goes by email only, even when the person has a mobile.
+      const d = new Capture();
+      const r = await withTransaction(db, (c) => issueOtp(c, { delivery: d }, k, s.personId, "reset", s.mobile, s.email, new Date()));
+      expect(r.sent).toEqual(["email"]);
+      expect(d.messages.map((m) => m.channel)).toEqual(["email"]);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("notifies everyone who holds a role", async () => {

@@ -83,7 +83,7 @@ export function StudentSignup() {
     const f = new FormData(e.currentTarget);
     const r = await call<{ status?: string; signupToken?: string; channels?: string[] }>("/api/auth/student/signup/start", { body: {
       studentId: f.get("studentId"), name: f.get("name"), passingYear: Number(f.get("passingYear")), secondSecret: f.get("secondSecret"),
-      mobile: f.get("mobile"), ...(f.get("email") ? { email: f.get("email") } : {}), password: f.get("password") } });
+      mobile: f.get("mobile"), email: f.get("email"), password: f.get("password") } });
     setBusy(false);
     if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : "") });
     else if (r.data.status === "otp_sent" && r.data.signupToken) setSignupToken(r.data.signupToken);
@@ -110,8 +110,8 @@ export function StudentSignup() {
           <TextField label={t("Full name")} name="name" required autoComplete="name" />
           <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required hint={t("The year you finish, for example 2027.")} />
           <TextField label={t("Date of birth or admission number")} name="secondSecret" required autoComplete="off" hint={t("Whichever the college has on its list.")} />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" hint={t("We send a code to this number.")} />
-          <TextField label={t("Email (optional)")} name="email" type="email" autoComplete="email" hint={t("The code also goes here, in case the text message is late.")} />
+          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" />
+          <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
           <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Send me a code")}</Button>
         </form>
@@ -140,7 +140,7 @@ export function ForgotPassword() {
     const id = String(new FormData(e.currentTarget).get("studentId"));
     await call("/api/auth/student/forgot/start", { body: { studentId: id } });
     setBusy(false); setStudentId(id);
-    setNote({ kind: "info", text: t("If that ID has an account, we have sent a code to its mobile number and email.") });
+    setNote({ kind: "info", text: t("If that ID has an account, we have sent a code to its email.") });
   }
   async function reset(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setNote(null);
@@ -211,7 +211,7 @@ export function FallbackSignup() {
           <TextField label={t("Full name")} name="name" required autoComplete="name" />
           <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required />
           <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" />
-          <TextField label={t("Email (optional)")} name="email" type="email" autoComplete="email" />
+          <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
           <SelectField label={t("What are you sending?")} name="proofType" options={PROOFS()} required />
           <FileField label={t("Photo or file of your proof")} name="file" required />
@@ -219,7 +219,7 @@ export function FallbackSignup() {
         </form>
       ) : (
         <form onSubmit={verify} className="stack">
-          <Alert kind="success" title={t("We sent a code to your mobile number.")} />
+          <Alert kind="success" title={t("We sent a code to your email.")} />
           <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
           <Button type="submit" disabled={busy}>{busy ? t("Checking...") : t("Confirm")}</Button>
         </form>

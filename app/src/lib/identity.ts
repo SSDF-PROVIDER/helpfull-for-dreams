@@ -31,5 +31,19 @@ export function normalizeSecret(raw: string): string {
 export const normalizeEmail = (raw: string): string => raw.trim().toLowerCase();
 export const isEmail = (s: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
+/**
+ * The mobile and email a student signs up with. Both are required: messages and one-time codes reach a student by email
+ * and in the app only (decisions register: no SMS), so without an email they could not get a code or a payment notice.
+ */
+export function signupContact(raw: { mobile: string; email: string }): { mobile: string; email: string; problems: string[] } {
+  const mobile = normalizeMobile(raw.mobile);
+  const email = normalizeEmail(raw.email);
+  const problems: string[] = [];
+  if (!mobile) problems.push("mobile number is not a valid Indian mobile number");
+  if (!email) problems.push("email is required");
+  else if (!isEmail(email)) problems.push("email is not valid");
+  return { mobile: mobile ?? "", email, problems };
+}
+
 /** For reports: shows enough to recognise a row without exposing the whole id. */
 export const maskId = (id: string): string => (id.length <= 4 ? "***" : `${id.slice(0, 2)}***${id.slice(-2)}`);

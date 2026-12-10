@@ -6,12 +6,12 @@ import { appendAudit, logView } from "./audit";
 import { decryptBytes, encryptBytes, getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import { FileError, detectMime, fileProblem, sha256Hex } from "./file-check";
-import { isEmail, normalizeEmail, normalizeMobile } from "./identity";
+import { signupContact } from "./identity";
 import { StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
 import type { Ctx, Deps } from "./otp";
 import { getDelivery } from "./delivery";
 import { passwordProblems, hashPassword } from "./password";
-import { createPerson, dataKey, findPersonByLookup, getField, setField } from "./personal-data";
+import { createPerson, dataKey, findPersonByLookup, getField, getFields, setField } from "./personal-data";
 import { allowRate, ipSubject } from "./rate-limit";
 import { notify, notifyRole } from "./notifications";
 import { hashToken, newToken } from "./sessions";
@@ -41,23 +41,20 @@ export class FallbackError extends Error {
 }
 
 export interface FallbackInput {
-  studentId: string; name: string; passingYear: number; mobile: string; email?: string; password: string; proofType: string; file: Buffer;
+  studentId: string; name: string; passingYear: number; mobile: string; email: string; password: string; proofType: string; file: Buffer;
 }
 
-function validate(i: FallbackInput): { mobile: string; email: string | null; mime: string } {
-  const problems = passwordProblems(i.password);
-  const mobile = normalizeMobile(i.mobile);
-  const email = i.email ? normalizeEmail(i.email) : null;
+function validate(i: FallbackInput): { mobile: string; email: string; mime: string } {
+  const { mobile, email, problems: contact } = signupContact(i);
+  const problems = [...passwordProblems(i.password), ...contact];
   const mime = detectMime(i.file);
-  if (!mobile) problems.push("mobile number is not a valid Indian mobile number");
-  if (email && !isEmail(email)) problems.push("email is not valid");
   if (!(PROOF_TYPES as readonly string[]).includes(i.proofType)) problems.push("choose a proof type");
   if (!Number.isInteger(i.passingYear) || i.passingYear < 2000 || i.passingYear > 2200) problems.push("passing year is not valid");
   if (!i.name.trim()) problems.push("name is required");
   const bad = fileProblem(i.file);
   if (bad) problems.push(bad);
   if (problems.length > 0) throw new StudentAuthError("invalid_input", "Some details are not valid", problems);
-  return { mobile: mobile!, email, mime: mime! };
+  return { mobile, email, mime: mime! };
 }
 
 /** Scans the file BEFORE any database transaction is open. Infected: refused. Scanner down: kept in quarantine. */
@@ -73,11 +70,11 @@ async function scanProof(pool: Pool, deps: Deps, file: Buffer, ctx: Ctx, keys: K
 }
 
 async function storeSubmission(
-  db: Db, keys: Keys, personId: string, i: FallbackInput, v: { mobile: string; email: string | null; mime: string },
+  db: Db, keys: Keys, personId: string, i: FallbackInput, v: { mobile: string; email: string; mime: string },
 ) {
   await setField(db, personId, "applicant_name", i.name.trim(), {}, keys);
   await setField(db, personId, "signup_mobile", v.mobile, {}, keys);
-  if (v.email) await setField(db, personId, "signup_email", v.email, {}, keys);
+  await setField(db, personId, "signup_email", v.email, {}, keys);
   const dek = await dataKey(db, personId, keys);
   return { enc: encryptBytes(dek, personId, "fallback_image", i.file), sha: sha256Hex(i.file) };
 }
@@ -183,9 +180,11 @@ export async function fallbackResubmit(
     if (stillBlocked) return stillBlocked;
     if (!a) return { status: "unknown" };
 
-    const oldMobile = await getField(db, a.person_id, "signup_mobile", keys);
+    const old = await getFields(db, a.person_id, ["signup_mobile", "signup_email"], keys);
     const { enc, sha } = await storeSubmission(db, keys, a.person_id, { ...p, studentId: "-" }, v);
-    const sameMobile = a.mobile_verified && oldMobile === v.mobile; // only a number that was really confirmed with a code can skip the code
+    // Only contact details that were really confirmed with a code can skip the code. The code goes by email (decisions
+    // register 8c), so a new email needs a new code, and so does a new mobile.
+    const sameMobile = a.mobile_verified && old.signup_mobile === v.mobile && old.signup_email === v.email;
     await db.query(
       `UPDATE fallback_applications SET status = $2, attempt_no = attempt_no + 1, proof_type = $3, passing_year = $4, password_hash = $5,
          image_enc = $6, image_mime = $7, image_sha256 = $8, mobile_verified = $9, scan_status = $11, reject_reason = NULL, decided_by = NULL, decided_at = NULL,

@@ -144,8 +144,9 @@ describe.skipIf(!hasDb)("student sign-up and sign-in (#20)", () => {
     d.failEmail = true;
     const { input: i2 } = await onRollList();
     await expect(start(i2, d)).rejects.toMatchObject({ code: "delivery_failed" });
+    // Email is required (decisions register: no SMS, so it is the only way a code reaches the student).
     const noEmail = await onRollList();
-    await expect(start({ ...noEmail.input, email: undefined }, d)).rejects.toThrow();
+    await expect(start({ ...noEmail.input, email: "" }, new Capture())).rejects.toMatchObject({ code: "invalid_input", details: ["email is required"] });
   });
 
   it("limits code requests per student (5 an hour) and per address", async () => {
