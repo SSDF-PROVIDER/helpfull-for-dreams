@@ -1,3 +1,4 @@
+import { recordError } from "./monitoring";
 import type { Pool } from "pg";
 import { DAY_MS, MINUTE_MS, istWeekday, startOfIstDay } from "./time";
 
@@ -107,6 +108,8 @@ export async function runDueJobs(pool: Pool, jobs: readonly JobDef[], now = new 
         reports.push({ job: job.name, slot, status: "succeeded", attempts, result });
       } catch (e) {
         await pool.query("UPDATE job_runs SET status = 'failed', finished_at = $3, error = $4 WHERE job = $1 AND slot_at = $2", [job.name, slot, new Date(), clip(e)]);
+        // Counted for the error-rate alert too (monitoring.ts); a failure to count is not a second job failure.
+        await recordError(pool, { source: "job", location: job.name, error: e }).catch(() => undefined);
         reports.push({ job: job.name, slot, status: "failed", attempts, error: clip(e) });
       }
     }

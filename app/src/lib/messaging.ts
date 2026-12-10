@@ -125,7 +125,8 @@ const toTicket = (r: TicketRow): Ticket => ({
 
 /** A student asks for help on one of their own claims (or reports a payment not received). One open ticket of each kind per claim. */
 export async function openTicket(
-  pool: Pool, p: { studentPersonId: string; claimId: string; kind: TicketKind; body: unknown }, now = new Date(), keys: Keys = getKeys(),
+  pool: Pool, p: { studentPersonId: string; claimId: string; kind: TicketKind; body: unknown; /** For "not received" (#63): the payment it is about. */ paymentId?: string },
+  now = new Date(), keys: Keys = getKeys(),
 ): Promise<{ ticketId: string }> {
   const body = clean(p.body);
   return withTransaction(pool, async (db) => {
@@ -135,9 +136,10 @@ export async function openTicket(
     if (open) throw new MessageError("already_open", "You already have an open request on this claim. Add to it instead.", 409, { ticketId: open.id });
     const days = (await currentRuleSet(db)).values.ticket_response_days;
     const ticketId = (await db.query<{ id: string }>(
-      "INSERT INTO tickets (claim_id, student_person_id, kind, created_at, due_at) VALUES ($1,$2,$3,$4,$5) RETURNING id", [claim.id, claim.studentPersonId, p.kind, now, deadlineAfterDays(now, days)])).rows[0]!.id;
+      "INSERT INTO tickets (claim_id, student_person_id, kind, created_at, due_at, payment_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [claim.id, claim.studentPersonId, p.kind, now, deadlineAfterDays(now, days), p.paymentId ?? null])).rows[0]!.id;
     await store(db, { claim, ticketId, from, body }, now, keys);
-    await notifyRole(db, "sponsor", { template: "ticket.opened", vars: { claim: claim.ref, days }, dedupeKey: `ticket:${ticketId}` }, now);
+    await notifyRole(db, "sponsor", { template: p.kind === "not_received" ? "ticket.not_received" : "ticket.opened", vars: { claim: claim.ref, days }, dedupeKey: `ticket:${ticketId}` }, now);
     return { ticketId };
   });
 }

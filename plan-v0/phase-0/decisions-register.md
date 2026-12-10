@@ -55,6 +55,7 @@ These are **every** value the app can be set to, with the starting value it ship
 | `queue_protect_days` | A claim waiting for funds this long is paid before anyone behind it (0 = strict order: nobody is ever passed over) | 14 days | 0 to 60 days | | |
 | `waiting_for_funds_expiry_days` | A claim waiting for funds expires after | 60 days | 1 to 365 days | | |
 | `unconfirmed_alert_days` | Alert when a payment is unconfirmed this long | 3 days | 1 to 30 days | | |
+| `unmatched_line_alert_days` | Remind sponsors of bank statement lines still unmatched after | 3 days | 1 to 30 days | | |
 | `not_received_after_days` | The student 'Not received' button appears after | 3 days | 1 to 30 days | | |
 | `inactive_approver_pause_days` | An approver with no activity and an empty queue is paused after | 14 days | 1 to 180 days | | |
 | `approver_term_months` | Approver term | 12 months | 1 to 60 months | | |

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { t, tr } from "@/i18n";
 import type { Role } from "@/lib/permissions";
+import { canTrace } from "@/lib/trace-access";
 import { NavLinks } from "./client/nav-links";
 import type { NavItem } from "./client/nav-links";
 import { SignOut } from "./client/sign-out";
@@ -35,7 +36,7 @@ const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr(
 export const roleLabel = (roles: Role[]): string => roles.map((r) => t(ROLE_WORDS[r])).join(", ");
 
 /** The student's menu, the same on every student page. */
-export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }];
+export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") }];
 
 /** The menu for each role. Admins deliberately have no claims, money or reports (plan section 1). */
 export function staffNav(roles: Role[]): NavItem[] {
@@ -47,6 +48,7 @@ export function staffNav(roles: Role[]): NavItem[] {
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
     { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost phone") },
   );
+  if (canTrace(roles)) items.push({ href: "/staff/trace", label: t("Trace") });
   items.push({ href: "/staff/audit", label: roles.includes("owner") || roles.includes("sponsor") ? t("Audit log") : t("My actions") });
   return items;
 }

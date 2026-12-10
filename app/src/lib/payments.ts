@@ -11,7 +11,7 @@ import type { Db } from "./db-types";
 import { uploadDocument } from "./documents";
 import { DomainError } from "./domain-error";
 import { inPaymentOrder } from "./funds";
-import { move, sourceBalances } from "./ledger";
+import { move, reservedFor } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
@@ -69,7 +69,6 @@ export async function trancheFor(db: Db, c: Claim): Promise<1 | 2> {
   return r.rows.length > 0 ? 2 : 1;
 }
 
-export const reservedFor = async (db: Db, claimId: string) => (await sourceBalances(db, "claim", claimId)).reserved ?? 0;
 
 export interface ReadyItem {
   claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: 1 | 2;

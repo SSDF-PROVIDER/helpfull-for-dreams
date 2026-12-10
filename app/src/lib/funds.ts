@@ -5,10 +5,10 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
-import { poolSummary, reserve } from "./ledger";
+import { poolSummary, reservedFor, reserve } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { rupeesText } from "./money";
-import { notifyRole } from "./notifications";
+import { activeWithRole, notify, notifyRole } from "./notifications";
 import { currentRuleSet, ruleSetVersion } from "./settings";
 import { DAY_MS, istDate } from "./time";
 import { withTransaction } from "./tx";
@@ -67,6 +67,10 @@ export async function inPaymentOrder(db: Db, status: "waiting_for_funds" | "read
   )).rows;
 }
 
+/** Whether the claim was made in an Emergency category (its category version says). */
+const isEmergency = async (db: Db, c: Claim): Promise<boolean> =>
+  (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
+
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
   const due = await amountDueNow(db, c);
   const take = await deductionToTake(db, c.studentPersonId, due); // money the student owes the fund comes off this payment (#73)
@@ -74,6 +78,8 @@ async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): 
   if (!r.ok) return false;
   if (take > 0) await takeDeductions(db, c, take, due - take, now);
   await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: "money set aside" }, now, keys);
+  // An Emergency is paid at once: the sponsors are told now (by SMS too), not in the daily digest (plan section 10).
+  if (await isEmergency(db, c)) await notifyRole(db, "sponsor", { template: "emergency.ready_to_pay", vars: { claim: c.ref }, dedupeKey: `emergency.ready_to_pay:${c.id}:${now.getTime()}` }, now);
   return true;
 }
 
@@ -123,7 +129,7 @@ export async function fundApprovedClaim(db: Db, p: { claimId: string; actor: Act
   const c = await getClaim(db, p.claimId, { lock: true });
   // An approved claim, or a course whose completion proof was just verified (its part 2, #74).
   if (!c || (c.status !== "approved" && c.status !== "auto_approved" && c.status !== "proof_submitted")) throw new FundsError("not_approved", "Only an approved claim can be funded");
-  const emergency = (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
+  const emergency = await isEmergency(db, c);
   // The queue is served first with this claim in its place, so it never takes money ahead of an older claim.
   const r = await serve(db, now, keys, { claim: c, emergency, actor: p.actor });
   if (r.newcomerFunded) return "ready_to_pay";
@@ -178,6 +184,36 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
   return { availablePaise, thresholdPaise, twoWeeksOfPaymentsPaise: twoWeeks, low: availablePaise < thresholdPaise, waiting };
 }
 
+
+/**
+ * Daily, to every sponsor (plan section 10), one message: how many claims are ready to pay, how many wait for funds, and how many
+ * payments, donations and student returns wait for their confirmation (recorded by someone else: nobody confirms their own). Sent
+ * only to a sponsor it has something for, once a day.
+ */
+export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ sent: number }> {
+  // The amounts the sponsors' own screens show: what is set aside (ready to pay) and what each waiting claim needs now.
+  const ready = await inPaymentOrder(pool, "ready_to_pay");
+  let readyPaise = 0;
+  for (const r of ready) readyPaise += await reservedFor(pool, r.id);
+  const waiting = await fundsQueue(pool, now);
+  const waitingPaise = waiting.reduce((s, w) => s + w.amountPaise, 0);
+  // Everything unconfirmed, with who recorded it, counted once; each sponsor's share leaves out what they recorded themselves.
+  const unconfirmed = (await pool.query<{ by: string; n: string }>(
+    `SELECT by, count(*) AS n FROM (
+       SELECT paid_by AS by FROM payments WHERE status = 'unconfirmed'
+       UNION ALL SELECT recorded_by FROM donations WHERE status = 'unconfirmed'
+       UNION ALL SELECT recorded_by FROM student_returns WHERE status = 'unconfirmed') u GROUP BY by`)).rows;
+  const total = unconfirmed.reduce((s, r) => s + Number(r.n), 0);
+  const own = new Map(unconfirmed.map((r) => [r.by, Number(r.n)]));
+  const vars = { ready: String(ready.length), ready_total: rupeesText(readyPaise), waiting: String(waiting.length), waiting_total: rupeesText(waitingPaise) };
+  let sent = 0;
+  for (const id of await activeWithRole(pool, "sponsor")) {
+    const toConfirm = total - (own.get(id) ?? 0);
+    if (ready.length === 0 && waiting.length === 0 && toConfirm === 0) continue;
+    if (await notify(pool, { personId: id, template: "sponsor.daily_digest", vars: { ...vars, to_confirm: String(toConfirm) }, dedupeKey: `sponsor.daily_digest:${istDate(now)}` }, now)) sent++;
+  }
+  return { sent };
+}
 
 /** Daily: tells every sponsor when the pool is low (once a day at most). */
 export async function alertIfPoolLow(pool: Pool, now = new Date()): Promise<PoolCheck & { alerted: number }> {

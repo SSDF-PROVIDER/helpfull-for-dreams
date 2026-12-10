@@ -9,6 +9,8 @@ export function rupeesText(paise: number): string {
 
 /** "₹1,24,000" or "₹1,500.50", for screens. */
 export const formatRupees = (paise: number): string => `₹${rupeesText(paise)}`;
+/** "Rs 1,500": the amount as messages (email, SMS) write it, where the ₹ sign may not show. */
+export const rsText = (paise: number): string => `Rs ${rupeesText(paise)}`;
 
 /** How money reaches or leaves the trust bank account (donations, payments, returns). There is no cash. */
 export const TRANSFER_MODES = ["neft", "rtgs", "imps", "upi", "cheque"] as const;

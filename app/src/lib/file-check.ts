@@ -7,7 +7,7 @@ export type { UploadMime };
 export { UPLOAD, UPLOAD_MAX_MB };
 
 export class FileError extends DomainError {
-  declare code: "empty" | "too_large" | "bad_type" | "infected" | "unknown_document" | "not_allowed" | "not_scanned" | "corrupt";
+  declare code: "empty" | "too_large" | "bad_type" | "infected" | "unknown_document" | "not_allowed" | "not_scanned" | "corrupt" | "removed";
   constructor(code: FileError["code"], message: string, status = 400) { super(code, message, status); }
 }
 

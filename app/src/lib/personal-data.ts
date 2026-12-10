@@ -83,6 +83,19 @@ export async function getFields(
   return out;
 }
 
+/**
+ * A person's name for staff screens: their name, "Erased person" once their key is destroyed, or the start of their id when
+ * no name is on record. Other errors are thrown.
+ */
+export async function displayName(db: Db, personId: string, keys: Keys = getKeys()): Promise<string> {
+  try {
+    return (await getFields(db, personId, ["name"], keys)).name ?? `Person ${personId.slice(0, 8)}`;
+  } catch (e) {
+    if (e instanceof KeyDestroyedError) return "Erased person";
+    throw e;
+  }
+}
+
 /** Finds the person who has this value in a searchable field, or null. */
 export async function findPersonByLookup(
   db: Db,
@@ -109,6 +122,7 @@ export async function destroyPersonData(db: Db | Pool, personId: string): Promis
     await tx.query("DELETE FROM personal_data WHERE person_id = $1", [personId]);
     await tx.query("UPDATE person_keys SET wrapped_key = NULL, destroyed_at = now() WHERE person_id = $1", [personId]);
   };
-  if ("connect" in db) await withTransaction(db as Pool, run);
-  else await run(db);
+  // A transaction's client has release(); the pool does not (both have connect(), so that cannot tell them apart).
+  if ("release" in db) await run(db);
+  else await withTransaction(db as Pool, run);
 }

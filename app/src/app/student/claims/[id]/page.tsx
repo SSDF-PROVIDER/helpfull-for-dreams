@@ -13,6 +13,7 @@ import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
 import { appealState } from "@/lib/appeals";
+import { notReceivedState } from "@/lib/not-received";
 import { emergencyInfo, NO_PROOF_STATUSES } from "@/lib/emergency";
 import { EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
@@ -57,6 +58,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const [messages, helpOpen] = [await threadFor(db, { claimId: claim.id, viewer: { personId: p.personId, role: "student" } }), (await ticketsOfStudent(db, p.personId)).find((x) => x.claimId === claim.id && x.kind === "help" && x.status !== "closed")];
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
   const appeal = await appealState(db, claim, new Date());
+  const notReceived = await notReceivedState(db, claim, new Date()); // #63
   // A rejection can be appealed once, within the appeal time (#51).
   const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
@@ -96,6 +98,20 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
             ) : null}
             {actions.includes("cancel") ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
+            ) : null}
+            {actions.includes("not_received") && notReceived ? (
+              notReceived.openTicketId ? (
+                <p><LinkButton href={`/student/tickets/${notReceived.openTicketId}`} variant="secondary">{t("See your 'not received' report")}</LinkButton></p>
+              ) : notReceived.available ? (
+                <details>
+                  <summary>{t("Payment not received?")}</summary>
+                  <p className="muted">{t("Payment {ref} of {amount}, UTR {utr}, paid on {date}{account}. Check your bank account first; if it is not there, tell the fund and a sponsor will check it with the bank.", { ref: notReceived.payment.ref, amount: formatRupees(notReceived.payment.amountPaise), utr: notReceived.payment.utr, date: notReceived.payment.paidOn, account: notReceived.payment.accountLast4 ? ` ${t("to the account ending {last4}", { last4: notReceived.payment.accountLast4 })}` : "" })}</p>
+                  <ApiForm endpoint={`/api/student/claims/${claim.id}/not-received`} submitLabel={t("Report: not received")} success={t("Reported. A sponsor will check it with the bank.")} then="refresh"
+                    fields={[{ name: "note", label: t("Anything to add (optional)"), type: "textarea", maxLength: 1500 }]} />
+                </details>
+              ) : (
+                <p className="muted">{t("Bank transfers can take a few days. If the money has not reached you by {date}, you can report it here.", { date: fmtDate(notReceived.availableFrom) })}</p>
+              )
             ) : null}
             {actions.includes("help") ? (
               helpOpen ? (

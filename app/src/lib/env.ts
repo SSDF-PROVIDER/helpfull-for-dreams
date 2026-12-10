@@ -14,6 +14,12 @@ const schema = z.object({
   SCAN_PROVIDER: z.enum(["fake", "clamd"]).default("fake"),
   CLAMD_HOST: z.string().min(1).default("127.0.0.1"),
   CLAMD_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  // Monitoring (#80): the disk to watch and the alert levels for owners. The defaults suit the plan's single server.
+  MONITOR_DISK_PATH: z.string().min(1).default("/"),
+  MONITOR_DISK_FREE_PCT: z.coerce.number().int().min(1).max(90).default(15),
+  MONITOR_ERRORS_PER_HOUR: z.coerce.number().int().min(1).max(100_000).default(20),
+  MONITOR_JOB_FAILURES: z.coerce.number().int().min(1).max(20).default(3),
+  MONITOR_WORKER_STALE_MINUTES: z.coerce.number().int().min(2).max(1440).default(10),
   // Optional. SMTP_URL turns on real email; DLT_TEMPLATE_IDS maps template keys to registered DLT ids (JSON).
   SMTP_URL: z.string().url().optional(),
   EMAIL_FROM: z.string().max(200).optional(),

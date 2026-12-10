@@ -13,6 +13,7 @@ import { getDelivery } from "./delivery";
 import { passwordProblems, hashPassword } from "./password";
 import { createPerson, dataKey, findPersonByLookup, getField, setField } from "./personal-data";
 import { allowRate, ipSubject } from "./rate-limit";
+import { notify, notifyRole } from "./notifications";
 import { hashToken, newToken } from "./sessions";
 import { activateStudent } from "./student-auth";
 import { DAY_MS } from "./time";
@@ -118,16 +119,21 @@ export async function fallbackStart(
   });
 }
 
+/** Tells the admins an application reached their review queue (plan section 10): once per attempt. */
+const tellAdmins = (db: Db, applicationId: string, attempt: number, now: Date) =>
+  notifyRole(db, "admin", { template: "admin.signup_proof", dedupeKey: `admin.signup_proof:${applicationId}:${attempt}` }, now);
+
 /** Step 2: the right code puts the application in the admin queue. */
 export async function fallbackVerify(
   pool: Pool, p: { applicationToken: string; code: string }, ctx: Ctx = {}, now = new Date(), keys: Keys = getKeys(),
 ): Promise<{ ok: boolean }> {
   return withTransaction(pool, async (db) => {
-    const a = (await db.query<{ id: string; person_id: string }>(
-      "SELECT id, person_id FROM fallback_applications WHERE token_hash = $1 AND status = 'otp_pending' FOR UPDATE", [hashToken(p.applicationToken)],
+    const a = (await db.query<{ id: string; person_id: string; attempt_no: number }>(
+      "SELECT id, person_id, attempt_no FROM fallback_applications WHERE token_hash = $1 AND status = 'otp_pending' FOR UPDATE", [hashToken(p.applicationToken)],
     )).rows[0];
     if (!a || !(await checkOtp(db, keys, a.person_id, "signup", p.code, now))) return { ok: false };
     await db.query("UPDATE fallback_applications SET status = 'pending_review', mobile_verified = true, updated_at = $2 WHERE id = $1", [a.id, now]);
+    await tellAdmins(db, a.id, a.attempt_no, now);
     await appendAudit(db, { action: "fallback.submitted", entityType: "fallback_application", entityId: a.id, ...auditCtx(ctx) }, keys);
     return { ok: true };
   });
@@ -186,7 +192,8 @@ export async function fallbackResubmit(
          image_delete_after = NULL, updated_at = $10 WHERE id = $1`,
       [a.id, sameMobile ? "pending_review" : "otp_pending", p.proofType, p.passingYear, hash, enc, v.mime, sha, sameMobile, now, scan],
     );
-    if (!sameMobile) await issueOtp(db, deps, keys, a.person_id, "signup", v.mobile, v.email, now);
+    if (sameMobile) await tellAdmins(db, a.id, a.attempt_no + 1, now);
+    else await issueOtp(db, deps, keys, a.person_id, "signup", v.mobile, v.email, now);
     await appendAudit(db, { action: "fallback.resubmitted", entityType: "fallback_application", entityId: a.id, reason: `attempt ${a.attempt_no + 1}`, ...auditCtx(ctx) }, keys);
     return { status: sameMobile ? "pending_review" : "otp_sent" };
   });
@@ -255,6 +262,8 @@ export async function fallbackDecide(
       const roll = (await db.query<{ passing_year: number }>("SELECT passing_year FROM roll_list_entries WHERE person_id = $1", [a.person_id])).rows[0];
       if (!roll) await setField(db, a.person_id, "name", (await getField(db, a.person_id, "applicant_name", keys)) ?? "", {}, keys);
       await activateStudent(db, keys, { personId: a.person_id, passingYear: roll?.passing_year ?? a.passing_year, source: "fallback", passwordHash: a.password_hash, now });
+      // They waited for a person, so they are told (by email: activation made their contact details the real ones).
+      await notify(db, { personId: a.person_id, template: "account.activated", dedupeKey: `account.activated:${a.person_id}` }, now);
     }
     await db.query(
       "UPDATE fallback_applications SET status = $2, reject_reason = $3, decided_by = $4, decided_at = $5, image_delete_after = $6, updated_at = $5 WHERE id = $1",
