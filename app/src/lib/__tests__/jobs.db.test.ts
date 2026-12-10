@@ -108,19 +108,22 @@ describe.skipIf(!hasDb)("scheduled jobs (#27)", () => {
     expect(await applyDueContactChanges(db, hours(due, 1), { delivery: d }, k)).toBe(0);
   });
 
-  // The time limit (the last argument) is generous on purpose: the claim-assignment job tells every sponsor about each claim no approver can
-  // take, and the shared test database holds hundreds of sponsors and claims that other test files left behind (a few seconds alone, more
-  // when the files run side by side). This test checks that each job runs, not how fast; production has a handful of sponsors.
+  // This test runs against what every earlier test file left in the shared database, so its cost grows with them, not with the jobs:
+  // - the claim-assignment job tells every sponsor about each claim no approver can take, and hundreds of sponsors and claims are left
+  //   behind (a few seconds of work). The time limit (the last argument) is generous for that; production has a handful of sponsors.
+  // - the emails those files left queued (a notice to every sponsor runs to thousands) are set aside first, as the notifications test
+  //   does: sending them all is not what this test checks, and would take minutes.
+  // It checks that each job runs and reports no failures, not how fast.
   it("every built-in job runs without error, and housekeeping can run twice", async () => {
-    // Emails other files left queued (a notice to every sponsor in a shared database runs to thousands) are set aside, as
-    // the notifications test does: sending them all here is not what this test checks, and took past its time limit.
     await db.query("UPDATE notification_deliveries SET status = 'skipped', error = 'left by an earlier test file' WHERE status = 'queued'");
     const jobs = buildJobs({ delivery: new Capture() });
     expect(jobs.map((j) => j.name)).toEqual(expect.arrayContaining(["notifications-dispatch", "contact-changes-due", "recoveries-due", "proof-images-purge", "two-person-expire", "housekeeping"]));
     expect(new Set(jobs.map((j) => j.name)).size).toBe(jobs.length);
     const now = new Date();
     for (const j of jobs) {
-      await j.run({ pool: db, now, slot: now });
+      // A job that works through many items catches each item's error and counts it in `failed`, so finishing is not enough.
+      const report = await j.run({ pool: db, now, slot: now });
+      expect({ job: j.name, failed: report?.failed ?? 0 }).toEqual({ job: j.name, failed: 0 });
       if (j.name === "housekeeping") expect(await j.run({ pool: db, now, slot: now })).toMatchObject({ rateEvents: 0 });
     }
   }, 180_000);
