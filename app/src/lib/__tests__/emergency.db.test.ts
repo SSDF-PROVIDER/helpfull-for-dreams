@@ -194,7 +194,7 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       await rescanPending(db, { scanner: new FakeScanner() }, new Date(), k, 500); // now it is found infected
       expect(await emergencyInfo(db, c.id, c.at)).toMatchObject({ hasProof: false, windowOpen: true, awaitingProof: true });
       const after = await afterDue(c);
-      expect(await noteOverdueProofs(db, after, k)).toBeGreaterThanOrEqual(1);
+      expect((await noteOverdueProofs(db, after, k)).noted).toBeGreaterThanOrEqual(1);
       expect((await emergencyInfo(db, c.id, after))!).toMatchObject({ overdueNotedAt: after, hasProof: false, windowOpen: false });
     });
     it("a second proof, clean, after the first was blocked, counts", async () => {
@@ -221,11 +221,11 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       const c = await submitted();
       const before = await noteOverdueProofs(db, new Date(c.at.getTime() + 3600_000), k);
       expect((await emergencyInfo(db, c.id))!.overdueNotedAt).toBeNull(); // not yet
-      expect(before).toBeGreaterThanOrEqual(0);
+      expect(before.failed).toBe(0);
       const at = await afterDue(c);
-      expect(await noteOverdueProofs(db, at, k)).toBeGreaterThanOrEqual(1);
+      expect((await noteOverdueProofs(db, at, k)).noted).toBeGreaterThanOrEqual(1);
       expect((await emergencyInfo(db, c.id))!.overdueNotedAt).toEqual(at);
-      expect(await noteOverdueProofs(db, at, k)).toBe(0); // and only once
+      expect(await noteOverdueProofs(db, at, k)).toEqual({ noted: 0, failed: 0 }); // and only once
       expect((await db.query("SELECT 1 FROM claim_events WHERE claim_id = $1 AND kind = 'emergency_proof_overdue'", [c.id])).rows).toHaveLength(1);
       expect((await db.query("SELECT 1 FROM audit_events WHERE entity_id = $1 AND action = 'claim.emergency_proof_overdue'", [c.id])).rows).toHaveLength(1);
       expect((await listInbox(db, sponsor)).some((m) => m.title === "Emergency proof not received" && m.body.includes(c.claim.ref))).toBe(true);
@@ -254,7 +254,26 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
     it("runs as a scheduled job", async () => {
       const job = buildJobs().find((j) => j.name === "emergency-proof-overdue")!;
       expect(job).toBeTruthy();
-      expect(await job.run({ pool: db, now: new Date() } as Parameters<typeof job.run>[0])).toEqual({ noted: expect.any(Number) });
+      expect(await job.run({ pool: db, now: new Date() } as Parameters<typeof job.run>[0])).toEqual({ noted: expect.any(Number), failed: 0 });
+    });
+    it("a claim whose note fails is counted as failed, left unnoted, and noted on the next run", async () => {
+      const c = await submitted();
+      const at = await afterDue(c);
+      // A pool whose transactions refuse to note this one claim, as a database error would.
+      const failing = {
+        query: db.query.bind(db),
+        connect: async () => {
+          const client = await db.connect();
+          return new Proxy(client, { get: (target, prop, recv) => prop !== "query" ? Reflect.get(target, prop, recv) : (sql: unknown, params?: unknown[]) =>
+            typeof sql === "string" && sql.startsWith("UPDATE emergency_claims SET overdue_noted_at") && params?.[0] === c.id
+              ? Promise.reject(new Error("simulated database error")) : target.query(sql as string, params) });
+        },
+      } as unknown as typeof db;
+      expect((await noteOverdueProofs(failing, at, k)).failed).toBeGreaterThanOrEqual(1);
+      expect((await emergencyInfo(db, c.id))!.overdueNotedAt).toBeNull(); // rolled back: no note, no event
+      expect((await db.query("SELECT 1 FROM claim_events WHERE claim_id = $1 AND kind = 'emergency_proof_overdue'", [c.id])).rows).toHaveLength(0);
+      expect(await noteOverdueProofs(db, at, k)).toMatchObject({ failed: 0 });
+      expect((await emergencyInfo(db, c.id))!.overdueNotedAt).toEqual(at);
     });
   });
 
