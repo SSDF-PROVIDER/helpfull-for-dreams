@@ -1,13 +1,15 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { verifyChain } from "../audit";
 import { COOLING_OFF_MS, applyDueContactChanges, applyDueRecoveries, hasPendingContactChange, recoveryQueue, reportChange, requestContactChange, requestRecovery, reviewRecovery, verifyContactChange } from "../contact";
 import { createPerson, destroyPersonData, getField, setField } from "../personal-data";
 import { resolveSession } from "../sessions";
 import { forgotReset, forgotStart, studentLogin } from "../student-auth";
-import { hasDb, k, testPool } from "./helpers";
+import { hasDb, k, testPool, uid } from "./helpers";
 import { Capture, PASSWORD, freshMobile, hours, ip, makeAdmin, makeStudent, mins } from "./students-helper";
 
 const reportToken = (d: Capture, to: string) => d.to("sms", to).at(-1)!.body.match(/\/report\/([\w-]+)/)![1]!;
+
+const freshEmail = () => `${uid().toLowerCase()}@example.org`;
 
 describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {
   const db = testPool();
@@ -18,7 +20,21 @@ describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {
     return { r, d, now };
   }
 
-  it("changing a mobile number: code to the NEW number, alert to the OLD mobile and email, nothing changes for 48 hours", async () => {
+  it("in production (no SMS, decisions register 8c) a mobile change is confirmed with a code to the current email", async () => {
+    const s = await makeStudent(db);
+    vi.stubEnv("SMS_PROVIDER", "real");
+    try {
+      const fresh = freshMobile();
+      const { r, d, now } = await startChange(s, "mobile", fresh);
+      expect(r).toEqual({ status: "otp_sent" });
+      expect(d.messages.map((m) => [m.channel, m.to])).toEqual([["email", s.email]]);
+      expect((await verifyContactChange(db, { personId: s.personId, code: d.code("email", s.email) }, {}, mins(now, 1), { delivery: d, baseUrl: "https://ssdf.test" }, k)).ok).toBe(true);
+      expect(await applyDueContactChanges(db, hours(now, 49), { delivery: d }, k)).toBeGreaterThanOrEqual(1);
+      expect(await getField(db, s.personId, "mobile", k)).toBe(fresh);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("changing a mobile number: code to the NEW number and the current email, alert to the OLD mobile and email, nothing changes for 48 hours", async () => {
     const s = await makeStudent(db);
     const fresh = freshMobile();
     const { r, d, now } = await startChange(s, "mobile", fresh);
@@ -36,7 +52,8 @@ describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {
     expect(v.applyAfter.getTime() - now.getTime()).toBe(COOLING_OFF_MS);
     // the OLD mobile and the OLD email are both alerted, with a "report" link
     expect(d.to("sms", s.mobile)[0]!.body).toContain("https://ssdf.test/report/");
-    expect(d.to("email", s.email)).toHaveLength(1);
+    // the current email got the code too (with no SMS it is the only proof, decisions register 8c), then the alert
+    expect(d.to("email", s.email).map((m) => m.body.includes("/report/"))).toEqual([false, true]);
     expect(await hasPendingContactChange(db, s.personId)).toBe(true);
 
     // not before 48 hours
@@ -101,33 +118,34 @@ describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {
     expect((await db.query("SELECT count(*)::int AS n FROM personal_data WHERE person_id = $1", [s.personId])).rows[0].n).toBe(0);
   });
 
-  it("lost phone: an admin checks identity in person; 48 hour wait; old contacts alerted; then a new password is set with the new number", async () => {
+  it("lost email: an admin checks identity in person; 48 hour wait; old contacts alerted; then a new password is set with a code to the new email", async () => {
     const s = await makeStudent(db);
     const d = new Capture();
-    const fresh = freshMobile();
+    const fresh = freshEmail();
     const now = mins(s.now, 5);
-    await requestRecovery(db, { studentId: s.id, name: "sharma priya", newMobile: fresh }, { ip: ip() }, now, k);
+    await requestRecovery(db, { studentId: s.id, name: "sharma priya", newEmail: fresh }, { ip: ip() }, now, k);
     const queue = await recoveryQueue(db, k);
     const item = queue.find((q) => q.studentId === s.id)!;
     expect(item).toMatchObject({ name: "Priya Sharma" });
     expect(JSON.stringify(queue)).not.toContain(fresh); // admins never see contact details
-    expect(JSON.stringify(queue)).not.toContain(s.mobile);
+    expect(JSON.stringify(queue)).not.toContain(s.email);
 
     const admin = await makeAdmin(db);
     await expect(reviewRecovery(db, { id: item.id, adminId: admin, decision: "approve" }, {}, now, { delivery: d, baseUrl: "https://ssdf.test" }, k)).rejects.toMatchObject({ code: "identity_not_checked" });
     await reviewRecovery(db, { id: item.id, adminId: admin, decision: "approve", identityChecked: true }, {}, now, { delivery: d, baseUrl: "https://ssdf.test" }, k);
     expect(d.to("sms", s.mobile)).toHaveLength(1); // old mobile alerted at approval
     expect(d.to("email", s.email)).toHaveLength(1);
-    expect(await getField(db, s.personId, "mobile", k)).toBe(s.mobile);
+    expect(await getField(db, s.personId, "email", k)).toBe(s.email);
 
     expect(await applyDueRecoveries(db, hours(now, 47), { delivery: d }, k)).toBe(0);
     expect(await applyDueRecoveries(db, hours(now, 48.1), { delivery: d }, k)).toBeGreaterThanOrEqual(1);
-    expect(await getField(db, s.personId, "mobile", k)).toBe(fresh);
+    expect(await getField(db, s.personId, "email", k)).toBe(fresh);
+    expect(d.to("email", fresh).map((m) => m.subject)).toHaveLength(1); // "recovery complete" reaches the new email
     expect(await resolveSession(db, s.token, hours(now, 49))).toBeNull();
     expect((await studentLogin(db, { studentId: s.id, password: PASSWORD }, { ip: ip() }, hours(now, 49), k)).ok).toBe(false); // must reset first
 
     await forgotStart(db, { studentId: s.id }, { ip: ip() }, hours(now, 49), { delivery: d }, k);
-    expect(await forgotReset(db, { studentId: s.id, code: d.code("sms", fresh), newPassword: "a brand new passphrase" }, {}, hours(now, 49.1), k)).toBe(true);
+    expect(await forgotReset(db, { studentId: s.id, code: d.code("email", fresh), newPassword: "a brand new passphrase" }, {}, hours(now, 49.1), k)).toBe(true);
     expect((await studentLogin(db, { studentId: s.id, password: "a brand new passphrase" }, { ip: ip() }, hours(now, 49.2), k)).ok).toBe(true);
     expect(await verifyChain(db)).toMatchObject({ ok: true });
   });
@@ -135,33 +153,33 @@ describe.skipIf(!hasDb)("contact change and recovery (#22)", () => {
   it("recovery requests with a wrong name or unknown ID create nothing and say nothing", async () => {
     const s = await makeStudent(db);
     const before = (await recoveryQueue(db, k)).length;
-    await requestRecovery(db, { studentId: s.id, name: "Someone Else", newMobile: freshMobile() }, { ip: ip() }, new Date(), k);
-    await requestRecovery(db, { studentId: "NO-SUCH-ID", name: "Priya Sharma", newMobile: freshMobile() }, { ip: ip() }, new Date(), k);
+    await requestRecovery(db, { studentId: s.id, name: "Someone Else", newEmail: freshEmail() }, { ip: ip() }, new Date(), k);
+    await requestRecovery(db, { studentId: "NO-SUCH-ID", name: "Priya Sharma", newEmail: freshEmail() }, { ip: ip() }, new Date(), k);
     expect((await recoveryQueue(db, k)).length).toBe(before);
-    await expect(requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newMobile: "123" }, { ip: ip() }, new Date(), k)).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newEmail: "not-an-email" }, { ip: ip() }, new Date(), k)).rejects.toMatchObject({ code: "invalid_input" });
   });
 
   it("a rejected recovery needs a reason and changes nothing; a reported one is cancelled", async () => {
     const s = await makeStudent(db);
     const d = new Capture();
-    const fresh = freshMobile();
+    const fresh = freshEmail();
     const now = mins(s.now, 5);
-    await requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newMobile: fresh }, { ip: ip() }, now, k);
+    await requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newEmail: fresh }, { ip: ip() }, now, k);
     const item = (await recoveryQueue(db, k)).find((q) => q.studentId === s.id)!;
     const admin = await makeAdmin(db);
     await expect(reviewRecovery(db, { id: item.id, adminId: admin, decision: "reject" }, {}, now, { delivery: d }, k)).rejects.toMatchObject({ code: "reason_required" });
     await reviewRecovery(db, { id: item.id, adminId: admin, decision: "reject", reason: "Could not confirm identity" }, {}, now, { delivery: d }, k);
-    expect(await getField(db, s.personId, "mobile", k)).toBe(s.mobile);
-    expect(await getField(db, s.personId, "recovery_mobile", k)).toBeNull();
+    expect(await getField(db, s.personId, "email", k)).toBe(s.email);
+    expect(await getField(db, s.personId, "recovery_email", k)).toBeNull();
 
     // a second request, approved, then reported by the real owner
     const t = mins(now, 10);
-    await requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newMobile: freshMobile() }, { ip: ip() }, t, k);
+    await requestRecovery(db, { studentId: s.id, name: "Priya Sharma", newEmail: freshEmail() }, { ip: ip() }, t, k);
     const again = (await recoveryQueue(db, k)).find((q) => q.studentId === s.id)!;
     await reviewRecovery(db, { id: again.id, adminId: admin, decision: "approve", identityChecked: true }, {}, t, { delivery: d, baseUrl: "https://ssdf.test" }, k);
     expect(await reportChange(db, { token: reportToken(d, s.mobile) }, {}, mins(t, 5), k)).toEqual({ ok: true });
     expect(await applyDueRecoveries(db, hours(t, 49), { delivery: d }, k)).toBe(0);
-    expect(await getField(db, s.personId, "mobile", k)).toBe(s.mobile);
+    expect(await getField(db, s.personId, "email", k)).toBe(s.email);
   });
 
   it("a contact change is audited with encrypted values and no number or email appears in clear", async () => {

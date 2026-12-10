@@ -1,4 +1,4 @@
-// Seeds a database with realistic data (owners, an admin, students, a proof and a lost-phone request waiting) and writes
+// Seeds a database with realistic data (owners, an admin, students, a proof and a lost-access request waiting) and writes
 // ready-made sign-in sessions for the browser checks. For development and test databases only.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { getPool } from "../src/lib/db";
@@ -86,7 +86,7 @@ const quarantined = await fallbackStart(db, { studentId: `24CS0888${tag.slice(-2
 if (quarantined.status !== "otp_sent") throw new Error("fallback " + quarantined.status);
 const qCode = (await db.query("select body from fake_outbox where channel='sms' and recipient=$1 order by id desc limit 1", [qMobile])).rows[0].body.slice(0, 6);
 await fallbackVerify(db, { applicationToken: quarantined.applicationToken, code: qCode });
-await requestRecovery(db, { studentId: sid, name: "Priya Sharma", newMobile: `9000000${tag.slice(-3).replace(/\D/g, "2").padStart(3, "2")}` }, { ip: "10.1.1.3" });
+await requestRecovery(db, { studentId: sid, name: "Priya Sharma", newEmail: `recovery-${tag}@example.org` }, { ip: "10.1.1.3" });
 
 // requests waiting: a new sponsor (for owner B), a deactivation, a name change
 const kavithaEmail = `kavitha.${tag}@example.org`;

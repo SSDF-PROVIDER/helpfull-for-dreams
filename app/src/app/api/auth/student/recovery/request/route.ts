@@ -5,7 +5,7 @@ import { parseEnv } from "@/lib/env";
 import { json, requestCtx, sameOrigin } from "@/lib/http";
 import { StudentAuthError } from "@/lib/otp";
 
-const body = z.object({ studentId: z.string().min(1).max(40), name: z.string().min(1).max(120), newMobile: z.string().min(5).max(20) });
+const body = z.object({ studentId: z.string().min(1).max(40), name: z.string().min(1).max(120), newEmail: z.string().min(3).max(200) });
 
 // Public. Always answers the same, so it cannot be used to find out who is a student.
 export async function POST(req: Request) {
