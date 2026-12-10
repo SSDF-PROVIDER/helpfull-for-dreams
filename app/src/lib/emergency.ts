@@ -94,15 +94,17 @@ export async function attachEmergencyProof(
 /**
  * For the daily job: an emergency claim whose time to send proof has passed with nothing received is noted ONCE (a note on the claim's
  * history, the audit log, and a message to the sponsors). Claims that were cancelled, rejected or finished are left alone. Safe to run twice.
+ * A claim whose note fails is counted in `failed` (so the job's run shows it) and is tried again on the next run.
  */
-export async function noteOverdueProofs(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<number> {
+export interface OverdueProofReport { noted: number; failed: number }
+export async function noteOverdueProofs(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<OverdueProofReport> {
   const { rows } = await pool.query<{ claim_id: string }>(
     `SELECT e.claim_id FROM emergency_claims e JOIN claims c ON c.id = e.claim_id
       WHERE e.overdue_noted_at IS NULL AND e.proof_due_at <= $1 AND NOT (c.status = ANY($2)) AND NOT ${HAS_USABLE_PROOF.replace("$PK", "$3")}
       ORDER BY e.proof_due_at LIMIT 500`, [now, NO_PROOF_STATUSES, PROOF_KINDS]);
-  let noted = 0;
+  const report: OverdueProofReport = { noted: 0, failed: 0 };
   for (const r of rows) {
-    noted += await withTransaction(pool, async (db) => {
+    report.noted += await withTransaction(pool, async (db) => {
       const claim = await getClaim(db, r.claim_id, { lock: true });
       if (!claim || NO_PROOF_STATUSES.includes(claim.status)) return 0; // cancelled or decided since it was selected
       // Under the lock again: proof may have arrived, or another run may have noted it.
@@ -113,7 +115,11 @@ export async function noteOverdueProofs(pool: Pool, now = new Date(), keys: Keys
       await appendAudit(db, { actorRole: "system", action: "claim.emergency_proof_overdue", entityType: "claim", entityId: claim.id }, keys);
       await notifyRole(db, "sponsor", { template: "emergency.proof_overdue", vars: { claim: claim.ref }, dedupeKey: `emergency-proof-overdue:${claim.id}` }, now);
       return 1;
-    }).catch((e: unknown) => { console.error(`emergency proof check failed for ${r.claim_id}:`, e instanceof Error ? e.message : e); return 0; });
+    }).catch((e: unknown) => {
+      console.error(`emergency proof check failed for ${r.claim_id}:`, e instanceof Error ? e.message : e);
+      report.failed++;
+      return 0;
+    });
   }
-  return noted;
+  return report;
 }
