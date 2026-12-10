@@ -53,7 +53,7 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "privacy-erasures", schedule: dailyAt("03:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runErasures(pool, now)) }) },
     { name: "approver-daily-summary", schedule: dailyAt("08:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendDailySummaries(pool, now)) }) },
     // An emergency claim whose time to send proof ran out with nothing received: noted once, and the sponsors told.
-    { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ noted: await noteOverdueProofs(pool, now) }) },
+    { name: "emergency-proof-overdue", schedule: every(60), catchUp: "once", run: async ({ pool, now }) => ({ ...(await noteOverdueProofs(pool, now)) }) },
     // Claim clocks: drafts and information requests expire, unanswered part approvals are cancelled, claims waiting for funds expire.
     { name: "claim-timers", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runClaimTimers(pool, now)) }) },
     // Advance bills (#71): reminders on day 7 and 12, the clock paused while reminders fail, BILL OVERDUE after day 14.
