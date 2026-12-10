@@ -8,7 +8,8 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { ClaimType, Route, RoutingReason } from "./domain";
 import { fundApprovedClaim } from "./funds";
-import { notifyRole } from "./notifications";
+import { rsText } from "./money";
+import { notify, notifyRole } from "./notifications";
 import type { FraudHit } from "./fraud";
 import { tr } from "@/i18n";
 import { ruleSetVersion } from "./settings";
@@ -158,6 +159,11 @@ export async function routeClaim(db: Db, claimId: string, hits: FraudHit[], now 
   } else if (claim.status === "submitted") {
     await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: system }, now, keys);
   }
+  // The student is told it arrived (plan section 10): approved at once when automatic; a flagged claim says it needs a closer look,
+  // without saying why (the checks are not explained to the student); any other says a person will decide.
+  const template = decision.route === "auto" ? "claim.approved" : decision.reasons.includes("flagged") ? "claim.flagged" : "claim.submitted";
+  const vars: Record<string, string> = decision.route === "auto" ? { claim: claim.ref, amount: rsText(claim.amountRequestedPaise!) } : { claim: claim.ref };
+  await notify(db, { personId: claim.studentPersonId, template, vars, dedupeKey: `claim.received:${claim.id}` }, now);
   // A course claim is a sponsor's from the start: tell the sponsors it is waiting (an approver's claim that no approver can take is told by the assignment job).
   if (decision.route === "sponsor" && decision.reasons.includes("course")) await notifyRole(db, "sponsor", { template: "claim.course_waiting", vars: { claim: claim.ref }, dedupeKey: `course-waiting:${claim.id}:${now.getTime()}` }, now);
   // Given to an approver at once when one is free (round-robin, #48); if none is, the assignment job sends it to the sponsors.

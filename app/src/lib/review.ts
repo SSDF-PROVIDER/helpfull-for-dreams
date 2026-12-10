@@ -17,7 +17,7 @@ import type { ClaimFlag } from "./fraud";
 import { priorDeciders } from "./appeals";
 import { assignClaim, firstApprover } from "./assignment";
 import { fundApprovedClaim } from "./funds";
-import { rupeesText } from "./money";
+import { rsText } from "./money";
 import { notify, notifyRole } from "./notifications";
 import { getFields } from "./personal-data";
 import type { RequestCtx } from "./request-context";
@@ -211,7 +211,6 @@ const text = (s: string | undefined, what: string, min = 3, max = 1000): string 
   return t;
 };
 
-const rupees = (paise: number): string => `Rs ${rupeesText(paise)}`;
 
 export type Decided = { status: ClaimStatus; amountApprovedPaise: number | null; funded?: "ready_to_pay" | "waiting_for_funds" };
 
@@ -251,7 +250,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     const approveInFull = async (amount: number): Promise<Decided> => {
       await transition(db, { claimId: c.id, to: "approved", actor }, now, keys);
       const funded = await fundApprovedClaim(db, { claimId: c.id, actor }, now, keys);
-      await tell("claim.approved", { amount: rupees(amount) });
+      await tell("claim.approved", { amount: rsText(amount) });
       return { status: "approved", amountApprovedPaise: amount, funded };
     };
     const reject = async (): Promise<Decided> => {
@@ -279,7 +278,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
       if (amount >= requested) return approveInFull(amount);
       const why = (await db.query<{ reason: string | null }>("SELECT reason FROM claim_events WHERE claim_id = $1 AND kind = 'status' AND to_status = 'awaiting_second_approval' ORDER BY id DESC LIMIT 1", [c.id])).rows[0]?.reason ?? "";
       await transition(db, { claimId: c.id, to: "partly_approved", actor, reason: why || null }, now, keys);
-      await tell("claim.partly_approved", { amount: rupees(amount), asked: rupees(requested), reason: why });
+      await tell("claim.partly_approved", { amount: rsText(amount), asked: rsText(requested), reason: why });
       return { status: "partly_approved", amountApprovedPaise: amount };
     }
 
@@ -311,7 +310,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     if (d.kind === "approve_part") {
       // The student accepts (or cancels) within the reply time; the claim's timer handles no reply.
       await transition(db, { claimId: c.id, to: "partly_approved", actor, reason: note }, now, keys);
-      await tell("claim.partly_approved", { amount: rupees(amount), asked: rupees(requested), reason: note! });
+      await tell("claim.partly_approved", { amount: rsText(amount), asked: rsText(requested), reason: note! });
       return { status: "partly_approved", amountApprovedPaise: amount };
     }
     return approveInFull(amount);

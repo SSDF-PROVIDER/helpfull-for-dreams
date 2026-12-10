@@ -178,6 +178,9 @@ export async function sourceBalances(db: Db, sourceType: string, sourceId: strin
   return Object.fromEntries(rows.map((r) => [r.account, Number(r.total)]));
 }
 
+/** The money set aside for a claim and not yet paid: what its payment will be. */
+export const reservedFor = async (db: Db, claimId: string): Promise<number> => (await sourceBalances(db, "claim", claimId)).reserved ?? 0;
+
 export type LedgerCheck = { ok: true; transactions: number } | { ok: false; problems: string[] };
 
 /** Recomputes every balance from the entries and checks every transaction sums to zero. */

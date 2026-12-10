@@ -163,9 +163,9 @@ describe.skipIf(!hasDb)("notifications (#28)", () => {
 
   it("notifies everyone who holds a role", async () => {
     const sponsors = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor"), await makeStaff(db, "owner", "sponsor")];
-    const n = await notifyRole(db, "sponsor", { template: "sponsor.waiting_confirmation", vars: { count: 3 } });
+    const n = await notifyRole(db, "sponsor", { template: "pool.low", vars: { available: "1,000", threshold: "50,000", waiting: "2" } });
     expect(n).toBeGreaterThanOrEqual(3);
-    for (const p of sponsors) expect((await listInbox(db, p)).map((i) => i.template)).toEqual(["sponsor.waiting_confirmation"]);
+    for (const p of sponsors) expect((await listInbox(db, p)).map((i) => i.template)).toEqual(["pool.low"]);
   });
 
   it("the in-app inbox: unread count, mark read, and only the recipient can mark it", async () => {

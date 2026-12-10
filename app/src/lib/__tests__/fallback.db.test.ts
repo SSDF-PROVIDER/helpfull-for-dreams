@@ -69,8 +69,10 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
   });
 
   it("approve makes the account ACTIVE at once; the student signs in with the password they chose", async () => {
+    const admin = await makeAdmin(db); // an admin before the proof arrives is told it is waiting (#79)
     const { i, item, now } = await submitted();
-    const admin = await makeAdmin(db);
+    const told = async (personId: string, template: string) => (await db.query("SELECT 1 FROM notifications WHERE person_id = $1 AND template = $2", [personId, template])).rows.length;
+    expect(await told(admin, "admin.signup_proof")).toBe(1);
     await fallbackDecide(db, { applicationId: item.id, adminId: admin, decision: "approve" }, {}, now, k);
     const login = await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, mins(now, 1), k);
     expect(login.ok).toBe(true);
@@ -79,6 +81,7 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
     expect((await db.query("SELECT status, source, passing_year FROM students WHERE person_id = $1", [login.personId])).rows[0]).toEqual({ status: "active", source: "fallback", passing_year: 2029 });
     expect(await getField(db, login.personId, "name", k)).toBe("New Admission");
     expect(await resolveSession(db, login.token, mins(now, 1))).toMatchObject({ roles: ["student"] });
+    expect(await told(login.personId, "account.activated")).toBe(1); // they waited for a person, so they are told
   });
 
   it("reject needs a reason; the student sees it, fixes the proof and resends without a new code when the mobile is unchanged", async () => {
