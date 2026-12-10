@@ -5,7 +5,7 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
-import { poolSummary, reserve } from "./ledger";
+import { poolSummary, reservedFor, reserve } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { rupeesText } from "./money";
 import { activeWithRole, notify, notifyRole } from "./notifications";
@@ -191,11 +191,12 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
  * only to a sponsor it has something for, once a day.
  */
 export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ sent: number }> {
-  const q = await pool.query<{ status: string; n: string; total: string | null }>(
-    `SELECT c.status, count(*) AS n, sum(COALESCE(c.amount_approved_paise, c.amount_requested_paise)) AS total
-       FROM claims c WHERE c.status IN ('ready_to_pay', 'waiting_for_funds') GROUP BY c.status`);
-  const by = (s: string) => q.rows.find((r) => r.status === s);
-  const [ready, waiting] = [by("ready_to_pay"), by("waiting_for_funds")];
+  // The amounts the sponsors' own screens show: what is set aside (ready to pay) and what each waiting claim needs now.
+  const ready = await inPaymentOrder(pool, "ready_to_pay");
+  let readyPaise = 0;
+  for (const r of ready) readyPaise += await reservedFor(pool, r.id);
+  const waiting = await fundsQueue(pool, now);
+  const waitingPaise = waiting.reduce((s, w) => s + w.amountPaise, 0);
   // Everything unconfirmed, with who recorded it, counted once; each sponsor's share leaves out what they recorded themselves.
   const unconfirmed = (await pool.query<{ by: string; n: string }>(
     `SELECT by, count(*) AS n FROM (
@@ -204,11 +205,11 @@ export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{
        UNION ALL SELECT recorded_by FROM student_returns WHERE status = 'unconfirmed') u GROUP BY by`)).rows;
   const total = unconfirmed.reduce((s, r) => s + Number(r.n), 0);
   const own = new Map(unconfirmed.map((r) => [r.by, Number(r.n)]));
-  const vars = { ready: ready?.n ?? "0", ready_total: rupeesText(Number(ready?.total ?? 0)), waiting: waiting?.n ?? "0", waiting_total: rupeesText(Number(waiting?.total ?? 0)) };
+  const vars = { ready: String(ready.length), ready_total: rupeesText(readyPaise), waiting: String(waiting.length), waiting_total: rupeesText(waitingPaise) };
   let sent = 0;
   for (const id of await activeWithRole(pool, "sponsor")) {
     const toConfirm = total - (own.get(id) ?? 0);
-    if (!ready && !waiting && toConfirm === 0) continue;
+    if (ready.length === 0 && waiting.length === 0 && toConfirm === 0) continue;
     if (await notify(pool, { personId: id, template: "sponsor.daily_digest", vars: { ...vars, to_confirm: String(toConfirm) }, dedupeKey: `sponsor.daily_digest:${istDate(now)}` }, now)) sent++;
   }
   return { sent };
