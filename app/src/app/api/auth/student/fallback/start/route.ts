@@ -5,7 +5,7 @@ import { json, requestCtx, sameOrigin } from "@/lib/http";
 import { StudentAuthError } from "@/lib/otp";
 import { readFallbackForm } from "@/lib/fallback-form";
 
-// Public by necessity: it is for students who do not match the roll list. Protected by the mobile code,
+// Public by necessity: it is for students who do not match the roll list. Protected by the code sent by email,
 // the admin review, rate limits and file checks. Multipart form: fields plus a "file".
 export async function POST(req: Request) {
   if (!sameOrigin(req, parseEnv().PUBLIC_BASE_URL)) return json({ error: "forbidden" }, 403);

@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
-import { getDelivery } from "./delivery";
+import { getDelivery, smsInUse } from "./delivery";
 import type { Delivery } from "./delivery";
 import { SMS_CATEGORIES, TEMPLATES, dltTemplateId, renderEmail, renderSms, requiredVars } from "./notification-templates";
 import type { Template, TemplateKey } from "./notification-templates";
@@ -40,10 +40,10 @@ export async function notify(db: Db, p: { personId: string; template: TemplateKe
   );
   const id = r.rows[0]?.id;
   if (!id) return null;
-  // SMS only for the allowed categories and only when the template has an SMS text.
+  // SMS only where it is in use at all (not in production, decisions register 8c), for the allowed categories, and only when the template has an SMS text.
   const channels: ("email" | "sms")[] = [];
   if (tpl.email) channels.push("email");
-  if (tpl.sms && SMS_CATEGORIES.includes(tpl.category)) channels.push("sms");
+  if (tpl.sms && SMS_CATEGORIES.includes(tpl.category) && smsInUse()) channels.push("sms");
   for (const ch of channels) {
     await db.query(
       "INSERT INTO notification_deliveries (notification_id, channel, channel_order, scheduled_for, dlt_template_id) VALUES ($1,$2,$3,$4,$5)",

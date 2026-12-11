@@ -6,7 +6,7 @@ import { StudentAuthError, signupStart } from "@/lib/student-auth";
 
 const body = z.object({
   studentId: z.string().min(1).max(40), name: z.string().min(1).max(120), passingYear: z.number().int(),
-  secondSecret: z.string().min(1).max(40), mobile: z.string().min(5).max(20), email: z.string().max(200).optional(), password: z.string().max(200),
+  secondSecret: z.string().min(1).max(40), mobile: z.string().min(5).max(20), email: z.string().max(200).default(""), password: z.string().max(200),
 });
 
 // Public by necessity: the roll-list match, OTP and rate limits are the protection.

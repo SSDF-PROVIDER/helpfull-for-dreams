@@ -26,7 +26,7 @@ export default async function StaffHome() {
         <Stat value={waiting} label={t("requests waiting for you")} href="/staff/approvals" />
         {sum ? <>
           <Stat value={sum.fallbackWaiting} label={t("sign-up proofs to check")} href="/staff/admin/fallback" />
-          <Stat value={sum.recoveryWaiting} label={t("lost-phone requests")} href="/staff/admin/recovery" />
+          <Stat value={sum.recoveryWaiting} label={t("lost-access requests")} href="/staff/admin/recovery" />
           <Stat value={grad} label={t("students due to graduate")} href="/staff/admin/graduation" />
         </> : null}
         {rules ? <Stat value={rules.version} label={t("version of the rules in force")} /> : null}

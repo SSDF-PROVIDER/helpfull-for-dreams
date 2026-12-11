@@ -16,6 +16,7 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 | 8 | Sign-up identity check | **Agreed:** roll list + a second secret (date of birth or admission number) + fallback upload (ID card, marksheet, fee receipt or bonafide) reviewed by admin for exceptions. Ask the college which secret it can supply, and for mobile numbers. | College | Changed: the college will not provide a roll list (see 8a) |
 | 8a | How students get on a list, since the college will not provide a roll list or an agreement | The team builds its own list (a CSV with the same columns, imported by an admin), or every student uses the fallback sign-up (see README, "Without a college roll list") | Founders | Open: pick the way |
 | 8b | Under-18 students | **Agreed:** rare; handled on paper by a sponsor outside the app. Lawyer to confirm. | Lawyer | Agreed |
+| 8c | How messages and codes reach people | **Agreed (2026-12-10):** in the app and by email only. No SMS and no WhatsApp (both need a registered entity and cost money; email is free at SSDF's size). So email is required at sign-up. | Founders | **Agreed** |
 
 ## Rule values to confirm (plan section 18, item 9)
 

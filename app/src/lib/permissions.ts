@@ -36,7 +36,7 @@ export const MATRIX = {
   // Contact details (mobile, email) and bank details can be changed only by the student, with a code and a
   // 48 hour cooling-off (plan section 6, risk #19). No staff role may edit them, so there is no such action.
   "student.edit_name": { row: "Edit student name after sign-up", grants: { sponsor: { twoPerson: true }, admin: { twoPerson: true } } },
-  "account.recovery_review": { row: "Review lost-phone recovery requests (identity check)", grants: { admin: {} } },
+  "account.recovery_review": { row: "Review lost-access recovery requests (identity check)", grants: { admin: {} } },
   "rolllist.import_and_review_proofs": { row: "Import roll list; review fallback sign-up proofs", grants: { admin: {} } },
   "student.view_proof_image": { row: "See ID card / proof image", grants: { student: { scope: "own" }, admin: { scope: "limited", note: "during fallback review only" } } },
   "rules.manage": { row: "Categories, amounts, caps, auto-approve rule, grace days", grants: { sponsor: { twoPerson: true } } },

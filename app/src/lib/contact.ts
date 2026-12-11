@@ -15,11 +15,13 @@ import { HOUR_MS } from "./time";
 import { withTransaction } from "./tx";
 
 /**
- * Contact changes and lost-phone recovery (issue #22). Both take 48 hours to apply, tell the OLD
+ * Contact changes and lost-access recovery (issue #22). Both take 48 hours to apply, tell the OLD
  * mobile and email at the start ("Not you? Report"), and can be cancelled by a report. The database
  * itself refuses any other change to a person's verified mobile or email (migration 0008).
  */
 export const COOLING_OFF_MS = 48 * HOUR_MS;
+/** Where an account recovery keeps the new email until it is applied. */
+const RECOVERY_FIELD = "recovery_email";
 
 const defaultDeps = (): Deps => ({ delivery: getDelivery(), baseUrl: parseEnv().PUBLIC_BASE_URL });
 const reportLink = (d: Deps, token: string) => `${d.baseUrl ?? parseEnv().PUBLIC_BASE_URL}/report/${token}`;
@@ -40,7 +42,11 @@ export async function hasPendingContactChange(db: Db, personId: string): Promise
 
 export type ChangeStart = { status: "otp_sent" } | { status: "open_request" } | { status: "same_value" } | { status: "rate_limited" };
 
-/** Student asks to change their mobile or email. A code goes to the NEW contact to prove it is theirs. */
+/**
+ * Student asks to change their mobile or email. A code proves it: a new email gets the code itself (it proves the address is
+ * theirs); a new mobile cannot be proven without SMS (decisions register 8c), so its code goes to the student's current email,
+ * which proves the account's owner asked. Where SMS is in use (development) the new mobile gets it too.
+ */
 export async function requestContactChange(
   pool: Pool, p: { personId: string; field: "mobile" | "email"; newValue: string }, ctx: Ctx = {}, now = new Date(), deps: Deps = defaultDeps(), keys: Keys = getKeys(),
 ): Promise<ChangeStart> {
@@ -57,7 +63,8 @@ export async function requestContactChange(
       "INSERT INTO contact_change_requests (person_id, field, status, report_token_hash, created_at) VALUES ($1,$2,'otp_pending',$3,$4) RETURNING id",
       [p.personId, p.field, hashToken(newToken()), now],
     );
-    await issueOtp(db, deps, keys, p.personId, "contact", p.field === "mobile" ? value : null, p.field === "email" ? value : null, now);
+    const codeEmail = p.field === "email" ? value : await getField(db, p.personId, "email", keys);
+    await issueOtp(db, deps, keys, p.personId, "contact", p.field === "mobile" ? value : null, codeEmail, now);
     await appendAudit(db, { actorPersonId: p.personId, actorRole: "student", action: "contact.change_requested", entityType: "contact_change", entityId: req.rows[0]!.id, reason: p.field, ...auditCtx(ctx) }, keys);
     return { status: "otp_sent" };
   });
@@ -127,7 +134,7 @@ export async function reportChange(pool: Pool, p: { token: string }, ctx: Ctx = 
     }
     if (a && (a.status === "pending_admin" || a.status === "cooling_off")) {
       await db.query("UPDATE account_recoveries SET status = 'cancelled', cancelled_at = $2 WHERE id = $1", [a.id, now]);
-      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = 'recovery_mobile'", [a.person_id]);
+      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = $2", [a.person_id, RECOVERY_FIELD]);
     }
     await db.query("UPDATE student_credentials SET must_reset = true WHERE person_id = $1", [hit.person_id]);
     await revokeAllSessions(db, hit.person_id, now);
@@ -136,18 +143,19 @@ export async function reportChange(pool: Pool, p: { token: string }, ctx: Ctx = 
   });
 }
 
-// ---------- Lost phone: recovery through an admin identity check ----------
+// ---------- Lost access: recovery through an admin identity check ----------
 
 /**
- * A student who cannot receive codes asks for recovery with their ID, name and the new mobile number.
+ * A student who cannot receive codes (lost access to their email) asks for recovery with their ID, name and a new email:
+ * codes go by email only (decisions register 8c), so the new email is what lets them reset their password.
  * Always answers the same, so it cannot be used to find out who is a student. Nothing happens until
  * an admin has checked the student's identity in person.
  */
 export async function requestRecovery(
-  pool: Pool, p: { studentId: string; name: string; newMobile: string }, ctx: Ctx = {}, now = new Date(), keys: Keys = getKeys(),
+  pool: Pool, p: { studentId: string; name: string; newEmail: string }, ctx: Ctx = {}, now = new Date(), keys: Keys = getKeys(),
 ): Promise<void> {
-  const mobile = normalizeMobile(p.newMobile);
-  if (!mobile) throw new StudentAuthError("invalid_input", "That mobile number is not valid", ["mobile"]);
+  const email = normalizeEmail(p.newEmail);
+  if (!isEmail(email)) throw new StudentAuthError("invalid_input", "That email is not valid", ["email"]);
   if (!(await allowRate(pool, "recoveryPerIp", ipSubject(ctx), now))) return;
   const personId = await findPersonByLookup(pool, "student_id", p.studentId, keys);
   if (!personId) return;
@@ -157,7 +165,7 @@ export async function requestRecovery(
   if (nameKey(name) !== nameKey(p.name)) return;
   await withTransaction(pool, async (db) => {
     if ((await db.query("SELECT 1 FROM account_recoveries WHERE person_id = $1 AND status IN ('pending_admin','cooling_off')", [personId])).rows.length > 0) return;
-    await setField(db, personId, "recovery_mobile", mobile, {}, keys);
+    await setField(db, personId, RECOVERY_FIELD, email, {}, keys);
     const r = await db.query<{ id: string }>("INSERT INTO account_recoveries (person_id, status, created_at) VALUES ($1,'pending_admin',$2) RETURNING id", [personId, now]);
     await appendAudit(db, { action: "recovery.requested", entityType: "account_recovery", entityId: r.rows[0]!.id, ...auditCtx(ctx) }, keys);
   });
@@ -193,17 +201,17 @@ export async function reviewRecovery(
     if (r.status !== "pending_admin") throw new RecoveryError("not_pending", "This request is not waiting for review");
     if (p.decision === "reject") {
       await db.query("UPDATE account_recoveries SET status = 'rejected', reviewed_by = $2, reviewed_at = $3, reject_reason = $4 WHERE id = $1", [p.id, p.adminId, now, p.reason!.trim().slice(0, 500)]);
-      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = 'recovery_mobile'", [r.person_id]);
+      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = $2", [r.person_id, RECOVERY_FIELD]);
     } else {
       const token = newToken();
       await db.query("UPDATE account_recoveries SET status = 'cooling_off', reviewed_by = $2, reviewed_at = $3, apply_after = $4, report_token_hash = $5 WHERE id = $1", [p.id, p.adminId, now, new Date(now.getTime() + COOLING_OFF_MS), hashToken(token)]);
-      await alertOld(db, deps, keys, r.person_id, "mobile number (account recovery)", token);
+      await alertOld(db, deps, keys, r.person_id, "email (account recovery)", token);
     }
     await appendAudit(db, { actorPersonId: p.adminId, actorRole: "admin", action: `recovery.${p.decision}`, entityType: "account_recovery", entityId: p.id, reason: p.reason ?? (p.decision === "approve" ? "identity checked in person" : null), ...auditCtx(ctx) }, keys);
   });
 }
 
-/** Applies approved recoveries after 48 hours: new mobile in place, everyone signed out, new password required. */
+/** Applies approved recoveries after 48 hours: new email in place, everyone signed out, new password required. */
 export async function applyDueRecoveries(pool: Pool, now = new Date(), deps: Deps = defaultDeps(), keys: Keys = getKeys()): Promise<number> {
   const due = await pool.query<{ id: string }>("SELECT id FROM account_recoveries WHERE status = 'cooling_off' AND apply_after <= $1", [now]);
   let applied = 0;
@@ -211,18 +219,17 @@ export async function applyDueRecoveries(pool: Pool, now = new Date(), deps: Dep
     await withTransaction(pool, async (db) => {
       const r = (await db.query<{ person_id: string }>("SELECT person_id FROM account_recoveries WHERE id = $1 AND status = 'cooling_off' AND apply_after <= $2 FOR UPDATE", [id, now])).rows[0];
       if (!r) return;
-      const next = await getField(db, r.person_id, "recovery_mobile", keys);
+      const next = await getField(db, r.person_id, RECOVERY_FIELD, keys);
       if (!next) return;
-      const before = await getField(db, r.person_id, "mobile", keys);
       const old = await getFields(db, r.person_id, ["mobile", "email"], keys);
       await allowContactWrite(db);
-      await setField(db, r.person_id, "mobile", next, { lookup: true }, keys);
-      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = 'recovery_mobile'", [r.person_id]);
+      await setField(db, r.person_id, "email", next, { lookup: true }, keys);
+      await db.query("DELETE FROM personal_data WHERE person_id = $1 AND field = $2", [r.person_id, RECOVERY_FIELD]);
       await db.query("UPDATE student_credentials SET must_reset = true WHERE person_id = $1", [r.person_id]);
       await db.query("UPDATE account_recoveries SET status = 'applied', applied_at = $2 WHERE id = $1", [id, now]);
       await revokeAllSessions(db, r.person_id, now);
-      await appendAudit(db, { actorPersonId: null, action: "recovery.applied", entityType: "account_recovery", entityId: id, subjectPersonId: r.person_id, changes: { mobile: { before, after: next } }, reason: "48 hour cooling-off finished" }, keys);
-      await notify(deps, { mobile: next, email: old.email }, "recovery.complete");
+      await appendAudit(db, { actorPersonId: null, action: "recovery.applied", entityType: "account_recovery", entityId: id, subjectPersonId: r.person_id, changes: { email: { before: old.email, after: next } }, reason: "48 hour cooling-off finished" }, keys);
+      await notify(deps, { mobile: old.mobile, email: next }, "recovery.complete");
       applied++;
     });
   }

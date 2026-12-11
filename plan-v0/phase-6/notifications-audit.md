@@ -31,6 +31,11 @@ Templates are short, plain English, and say what to do next. The SMS ones are li
 which a test keeps identical to the code (`npm run dlt-templates -- --md`). Registering them on TRAI DLT needs a registered
 entity (Phase 0: none for now, #4 and #8), so SMS stays off and one-time codes go by email.
 
+**Decided 2026-12-10 (decisions register 8c): in the app and by email only, no SMS and no WhatsApp.** Production queues and
+tries no SMS at all (`smsInUse` in `delivery.ts`); every message already has its email and in-app text. Email is required at
+sign-up, so a code always reaches the student. The SMS texts stay in the code, still tested with the fake provider, in case
+the decision is ever reopened.
+
 ## 3. Languages
 
 Decisions register, item 3: English first; Tamil after the pilot. The app's text is written for translation already (`t()`,
@@ -53,7 +58,4 @@ and prices change.
   - Against: business verification needs an entity, the same blocker as DLT; every template needs Meta's approval; opt-in must be
     collected and kept (the consent records, `recordConsent`, can hold it); a second provider to run and pay; students without
     WhatsApp still need SMS or email.
-- **Recommendation:** not now. Keep in-app and email (working today). When the entity is registered, compare WhatsApp utility and
-  authentication messages with DLT SMS on current prices, and add WhatsApp as a channel behind SMS in the same framework
-  (`notify` queues per channel; a `whatsapp` channel would use the SMS-allowed templates). Revisit after the pilot with the
-  students' own preference.
+- **Decision (8c):** no. In the app and by email only; revisit only if the founders reopen 8c.
