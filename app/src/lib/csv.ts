@@ -12,3 +12,5 @@ export function csvCell(v: string | number | null | undefined): string {
 /** One CSV document: a header row and the rows, with Windows line endings (what spreadsheets and bank portals expect). */
 export const toCsv = (header: readonly string[], rows: readonly (readonly (string | number | null | undefined)[])[]): string =>
   [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+
+export const CSV_TYPE = "text/csv; charset=utf-8";

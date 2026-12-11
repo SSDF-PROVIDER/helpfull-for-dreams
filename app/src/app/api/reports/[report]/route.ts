@@ -1,7 +1,9 @@
 import { withPermission } from "@/lib/authz";
+import { CSV_TYPE } from "@/lib/csv";
 import { getPool } from "@/lib/db";
-import { json, requestCtx } from "@/lib/http";
-import { auditExport, loadReport, reportFile, reportRole } from "@/lib/reports";
+import { attachment, json, requestCtx } from "@/lib/http";
+import { reportRole } from "@/lib/report-access";
+import { auditExport, loadReport, reportFile } from "@/lib/reports";
 import { domainErrorResponse } from "@/lib/route-errors";
 
 // A report as JSON, or as a CSV file with ?format=csv (the download is written in the audit log).
@@ -15,7 +17,7 @@ export const GET = withPermission("audit.view", async (req, { principal }, route
     if (url.searchParams.get("format") !== "csv") return json(loaded);
     await auditExport(getPool(), { personId: principal.personId, role: reportRole(principal.roles), report, period: loaded.period }, requestCtx(req));
     const f = reportFile(loaded);
-    return new Response(f.body, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${f.filename}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+    return attachment(f.body, CSV_TYPE, f.filename);
   } catch (e) {
     return domainErrorResponse(e);
   }

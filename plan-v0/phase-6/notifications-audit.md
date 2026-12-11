@@ -19,8 +19,8 @@ The audit found these events with no message, and they are now sent:
 | Sponsor | Ready to pay (daily digest); waiting for funds; payments waiting for your confirmation | `sponsor.daily_digest` at 08:15, one message with all three counts (donations and returns were already told one by one; the unused `sponsor.waiting_confirmation` is folded into it) |
 | Admin | Sign-up proofs to review | `admin.signup_proof` |
 
-Not messages, on purpose: roll-list import mismatches are shown on the import screen to the admin who imports; the weekly
-approver report and the monthly impact report come with the reports (#77).
+Not messages, on purpose: roll-list import mismatches are shown on the import screen to the admin who imports. The weekly
+approver report and the monthly impact report are sent since the reports (#77).
 
 Open: a rejected sign-up proof is not told by message (the applicant's contact details are still the temporary sign-up copies);
 they see the reason on the status page with their application link.

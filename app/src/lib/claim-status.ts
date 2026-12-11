@@ -17,6 +17,9 @@ export const CLAIM_STATUSES = [
 ] as const;
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
 
+/** A person's decision that approves: in full, in part, or as the first of two approvals. */
+export const APPROVING_STATUSES: readonly ClaimStatus[] = ["approved", "partly_approved", "awaiting_second_approval"];
+
 /** Every allowed move: from → the statuses it may go to. */
 export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> = {
   draft: ["submitted", "cancelled", "expired"],

@@ -3,7 +3,8 @@ import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { bankVersion } from "./bank";
 import { getClaim } from "./claims";
-import { csvCell } from "./csv";
+import { CSV_TYPE, toCsv } from "./csv";
+import { rupeesDecimal } from "./money";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
@@ -45,16 +46,15 @@ export const BATCH_MATCH_DAYS = 10;
 export interface BatchLine { reference: string; holderName: string; accountNumber: string; ifsc: string; amountPaise: number; mode: BatchMode; narration: string }
 interface BatchFormat { description: string; fileExtension: string; contentType: string; render: (lines: BatchLine[]) => string }
 
-
 export const BATCH_FORMATS: Record<string, BatchFormat> = {
   generic_csv: {
     description: "Generic CSV (until the trust's bank is chosen and its bulk-upload sample is added)",
     fileExtension: "csv",
-    contentType: "text/csv; charset=utf-8",
-    render: (lines) => [
-      "Payment Type,Beneficiary Name,Beneficiary Account Number,IFSC,Amount,Customer Reference,Narration",
-      ...lines.map((l) => [l.mode.toUpperCase(), l.holderName, l.accountNumber, l.ifsc, (l.amountPaise / 100).toFixed(2), l.reference, l.narration].map(csvCell).join(",")),
-    ].join("\r\n") + "\r\n",
+    contentType: CSV_TYPE,
+    render: (lines) => toCsv(
+      ["Payment Type", "Beneficiary Name", "Beneficiary Account Number", "IFSC", "Amount", "Customer Reference", "Narration"],
+      lines.map((l) => [l.mode.toUpperCase(), l.holderName, l.accountNumber, l.ifsc, rupeesDecimal(l.amountPaise), l.reference, l.narration]),
+    ),
   },
 };
 export const DEFAULT_BATCH_FORMAT = "generic_csv";

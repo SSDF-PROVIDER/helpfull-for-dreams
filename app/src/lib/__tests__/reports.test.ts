@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { csvCell, toCsv } from "../csv";
 import { latestSlot, monthlyOn, slotsAfter } from "../jobs";
 import { reportAccess, reportRole } from "../report-access";
-import { MAX_PERIOD_DAYS, lastDays, matchFifo, monthPeriod, periodOf, previousIstMonth } from "../reports";
-import type { Source, Use } from "../reports";
+import { MAX_PERIOD_DAYS, lastDays, matchFifo, monthLabel, monthPeriod, paymentUses, periodOf, previousIstMonth } from "../reports";
+import type { ClaimMove, Source, Use } from "../reports";
 import { z } from "./helpers";
 
 const src = (key: string, at: string, amountPaise: number, donor: string | null = key): Source => ({ key, donorPersonId: donor, label: key, at: z(at), amountPaise });
-const use = (key: string, at: string, amountPaise: number): Use => ({ key, at: z(at), amountPaise, claim: { studentPersonId: `s-${key}`, categoryName: "Books" } });
+const use = (key: string, at: string, amountPaise: number): Use => ({ key, at: z(at), amountPaise, claim: { id: key, studentPersonId: `s-${key}`, categoryName: "Books" } });
 
 describe("first-in, first-out matching (#77)", () => {
   it("the oldest money in pays for the oldest money out, splitting across donations", () => {
@@ -40,6 +40,19 @@ describe("first-in, first-out matching (#77)", () => {
   });
 });
 
+describe("payments of a claim", () => {
+  const mv = (key: string, at: string, amountPaise: number): ClaimMove => ({ key, claimId: "c1", studentPersonId: "s1", categoryName: "Course", at: z(at), amountPaise });
+  it("each part counts on the day it was paid (the second part of a course, months later)", () => {
+    const { uses } = paymentUses([mv("p2", "2026-06-01T00:00:00Z", 400), mv("p1", "2026-02-01T00:00:00Z", 600)]);
+    expect(uses.map((u) => [u.key, u.at, u.amountPaise])).toEqual([["p1", z("2026-02-01T00:00:00Z"), 600], ["p2", z("2026-06-01T00:00:00Z"), 400]]);
+  });
+  it("money sent back comes off the latest payment first; more than was paid is reported", () => {
+    const paid = [mv("p1", "2026-02-01T00:00:00Z", 600), mv("p2", "2026-06-01T00:00:00Z", 400)];
+    expect(paymentUses([...paid, mv("r", "2026-07-01T00:00:00Z", -500)])).toMatchObject({ unplacedPaise: 0, uses: [{ key: "p1", amountPaise: 500 }] });
+    expect(paymentUses([...paid, mv("r", "2026-07-01T00:00:00Z", -1001)])).toEqual({ unplacedPaise: 1, uses: [] });
+  });
+});
+
 describe("report periods", () => {
   it("dates are India days, both ends included", () => {
     expect(periodOf("2026-11-01", "2026-11-30")).toEqual({ from: z("2026-10-31T18:30:00Z"), to: z("2026-11-30T18:30:00Z"), fromDate: "2026-11-01", toDate: "2026-11-30" });
@@ -55,6 +68,7 @@ describe("report periods", () => {
   });
   it("the last seven days end yesterday (India time); last month crosses the year", () => {
     expect(lastDays(z("2026-12-08T20:00:00Z"), 7)).toMatchObject({ fromDate: "2026-12-02", toDate: "2026-12-08" }); // 9 Dec, 01:30 in India
+    expect(monthLabel("2026-11")).toBe("November 2026");
     expect(previousIstMonth(z("2027-01-01T00:00:00Z"))).toBe("2026-12");
     expect(previousIstMonth(z("2026-12-31T19:00:00Z"))).toBe("2026-12"); // already 1 January in India
   });

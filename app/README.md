@@ -311,6 +311,13 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Errors** are recorded by `onRequestError` in `instrumentation.ts` and by the job runner: the route pattern or job name, the error's type and a fingerprint of its message, never the message itself (it may hold personal data). Kept `ERROR_EVENTS_KEEP_DAYS` (30) days (housekeeping).
 - **Outside the app (set up at deploy):** an uptime monitor (UptimeRobot, free) on `/api/health` (app and database) and `/api/health/worker` (503 once no job has started for `MONITOR_WORKER_STALE_MINUTES`, 10: the worker sends every alert, so it cannot report its own stop). Its monthly report shows the 99% target. Sentry can be added later for stack traces; the error-rate alert does not depend on it. Backup failures are alerted with the backups (#81).
 
+## Reports (Phase 6, issue #77)
+- `src/lib/reports.ts`, page `/staff/reports`, CSV from `/api/reports/{impact,approvers,claims}?format=csv` (each download is in the audit log).
+- **Who** (permission matrix, `audit.view`): sponsors and owners see every report, an approver only their own row of the approver report, admins none.
+- **Impact:** each donor's money is matched to what the fund paid out first-in, first-out; each payment counts on the day it was paid. No student is named. The report checks itself against the ledger and lists any difference.
+- **Approvers:** an override is an approval of a claim the fraud checks flagged. **Claims:** by category, academic year or passing year (department: #144).
+- Sponsors are sent the approver report on Mondays and last month's impact on the 1st, 8 AM India time.
+
 ## Trace views and search (Phase 6, issue #78)
 - `src/lib/trace.ts`, `src/lib/trace-access.ts`; pages `/staff/trace` (search) and `/staff/trace/claims/[id]` (a claim's whole history), "Trace" in the menu.
 - **Who** (from the permission matrix, not a role list): the full audit log (`audit.view`: sponsors and owners) opens it. A student's name needs `student.view_identity`, and a search by mobile, email or student ID needs `student.view_contact_and_full_bank`: sponsors have both; an owner traces the money and decisions with the student shown as "Student".

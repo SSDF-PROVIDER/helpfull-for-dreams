@@ -61,7 +61,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "sponsor", event: "Payments paused", templates: ["payments.state_changed"], sms: false },
   { to: "sponsor", event: "Unaccounted money (day 45)", templates: ["recovery.unaccounted"], sms: false },
   { to: "sponsor", event: "Weekly approver report", templates: ["report.weekly_approvers"], sms: false },
-  { to: "sponsor", event: "Monthly impact report", templates: ["report.monthly_impact"], sms: false },
+  { to: "sponsor", event: "Monthly impact report", templates: ["report.monthly_impact", "report.monthly_impact_mismatch"], sms: false },
   // ---- admin
   { to: "admin", event: "Roll-list import mismatches", templates: [], sms: false, instead: "shown on the import screen to the admin who imports" },
   { to: "admin", event: "Sign-up proofs to review", templates: ["admin.signup_proof"], sms: false },

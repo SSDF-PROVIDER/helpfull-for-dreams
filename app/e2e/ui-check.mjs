@@ -38,6 +38,7 @@ const PAGES = [
   ["admin-fallback", "/staff/admin/fallback", "admin"], ["admin-recovery", "/staff/admin/recovery", "admin"], ["admin-audit", "/staff/audit", "admin"],
   ["approver-agreement", "/staff/approver/agreement", "approver"],
   ["sponsor-tickets", "/staff/sponsor/tickets", "sponsor"],
+  ["sponsor-reports", "/staff/reports", "sponsor"], ["sponsor-reports-approvers", "/staff/reports?report=approvers", "sponsor"], ["sponsor-reports-claims", "/staff/reports?report=claims", "sponsor"],
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
   ["student-tickets", "/student/tickets", "student"],
   ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"], ["student-claims", "/student/claims", "student"],

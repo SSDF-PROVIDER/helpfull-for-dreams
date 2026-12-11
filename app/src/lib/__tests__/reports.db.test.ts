@@ -1,16 +1,21 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmDonation, recordDonation } from "../donations";
 import { flagStudent } from "../fraud";
+import { buildJobs } from "../job-registry";
+import { latestSlot } from "../jobs";
 import { rupees } from "../money";
 import { confirmPayment, recordPayment } from "../payments";
 import { requestRefund } from "../refunds";
-import { approverReport, claimsReport, impactCsv, impactReport, loadReport, monthPeriod, periodOf, sendMonthlyImpactReport, sendWeeklyApproverReport, istMonth } from "../reports";
+import { approverReport, claimsReport, impactCsv, impactReport, loadReport, monthPeriod, periodOf, readImpact, sendMonthlyImpactReport, sendWeeklyApproverReport } from "../reports";
 import { REJECT_REASONS, decideClaim } from "../review";
 import type { RejectReason } from "../review";
 import type { Decision } from "../review";
-import { istDate } from "../time";
+import { move } from "../ledger";
+import { markReturned } from "../payment-returns";
+import { DAY_MS, istDate, istMonth, istWeekday } from "../time";
+import { withTransaction } from "../tx";
 import { makeApprover } from "./approvers-helper";
-import { categoryWith, student, submittedClaim } from "./claim-flow-helper";
+import { ADVANCE_PATH, categoryWith, student, submittedClaim, walk } from "./claim-flow-helper";
 import { hasDb, k, testPool } from "./helpers";
 import { readyClaim, resumeIfPaused, scanner, utr } from "./payments-helper";
 import { makeStaff } from "./students-helper";
@@ -70,9 +75,34 @@ describe.skipIf(!hasDb)("reports (#77)", () => {
       expect(r.totals.toStudentsPaise - before.totals.toStudentsPaise).toBe(due);
       expect(r.totals.period.claims - before.totals.period.claims).toBe(1);
       expect(r.ledger).toMatchObject({ ties: true, problems: [] });
+      // The bank sends it back: no longer money out to students.
+      await withTransaction(db, (c) => markReturned(c, { paymentId: p.paymentId, returnedOn: today(), reason: "account closed", returnedBy: sponsor }, {}, new Date(), k));
+      const back = await impact();
+      expect(back.totals).toMatchObject({ toStudentsPaise: before.totals.toStudentsPaise, claims: before.totals.claims });
+      expect(back.ledger).toMatchObject({ ties: true, problems: [] });
       const csv = impactCsv(r);
       expect(csv.split("\r\n")[0]).toContain("Students helped");
       expect(JSON.stringify(r)).not.toContain(claim.student); // no student is named or identified
+    });
+
+    it("bank charges are shown apart; other money out is not passed off as one, and the report says so", async () => {
+      await donate(100);
+      const before = await impact();
+      await withTransaction(db, (c) => move(c, { kind: "bank.charge", createdBy: null, from: "trust_bank", to: "bank_charges", amountPaise: rupees(5) }));
+      const charged = await impact();
+      expect(charged.totals.bankChargesPaise - before.totals.bankChargesPaise).toBe(rupees(5));
+      expect(charged.ledger.ties).toBe(true);
+      const client = await db.connect(); // never committed: it would leave the shared database not tying
+      try {
+        await client.query("BEGIN");
+        await move(client, { kind: "test.unexplained", createdBy: null, from: "trust_bank", to: "write_off_expense", amountPaise: rupees(7) });
+        const r = await readImpact(client, thisMonth(), k);
+        expect(r.ledger.ties).toBe(false);
+        expect(r.ledger.problems.map((p) => p.text).join(" ")).toMatch(/bank charges/);
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
     });
 
     it("a past month reads as it stood at its end: later money is not in it", async () => {
@@ -149,16 +179,34 @@ describe.skipIf(!hasDb)("reports (#77)", () => {
     });
   });
 
+  it("a claim whose money all came back is over, not still open", async () => {
+    const cat = await categoryWith(db), s = await student(db);
+    const c = await submittedClaim(db, s, cat, "advance", 400);
+    await walk(db, c.id, s, ...ADVANCE_PATH.returned!);
+    expect((await claimsReport(db, periodOf(today(), today()), "category")).find((r) => r.key === cat)).toMatchObject({ submitted: 1, closedUnpaid: 1, open: 0 });
+  });
+
   describe("sent to the sponsors", () => {
+    it("a late weekly run still covers the week before it was due", async () => {
+      const sponsor = await makeStaff(db, "sponsor");
+      const job = buildJobs().find((j) => j.name === "approver-report-weekly")!;
+      const late = new Date();
+      const slot = latestSlot(job.schedule, new Date(late.getTime() - 30 * DAY_MS));
+      expect(istWeekday(slot)).toBe(1);
+      await job.run({ pool: db, now: late, slot });
+      const vars = (await db.query<{ vars: { from: string; to: string } }>("SELECT vars FROM notifications WHERE person_id = $1 AND template = 'report.weekly_approvers'", [sponsor])).rows[0]!.vars;
+      expect(vars).toMatchObject({ from: istDate(new Date(slot.getTime() - 7 * DAY_MS)), to: istDate(new Date(slot.getTime() - DAY_MS)) });
+    });
+
     it("the weekly approver report and the monthly impact report reach every sponsor once", async () => {
       const sponsor = await makeStaff(db, "sponsor");
       const count = async (template: string) => (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM notifications WHERE person_id = $1 AND template = $2", [sponsor, template])).rows[0]!.n;
-      expect((await sendWeeklyApproverReport(db, new Date(), k)).sent).toBeGreaterThanOrEqual(1);
-      await sendWeeklyApproverReport(db, new Date(), k);
+      expect((await sendWeeklyApproverReport(db, new Date(), new Date(), k)).sent).toBeGreaterThanOrEqual(1);
+      await sendWeeklyApproverReport(db, new Date(), new Date(), k);
       expect(await count("report.weekly_approvers")).toBe(1);
-      const m = await sendMonthlyImpactReport(db, new Date(), k);
+      const m = await sendMonthlyImpactReport(db, new Date(), new Date(), k);
       expect(m).toMatchObject({ ties: true });
-      await sendMonthlyImpactReport(db, new Date(), k);
+      await sendMonthlyImpactReport(db, new Date(), new Date(), k);
       expect(await count("report.monthly_impact")).toBe(1);
     });
   });

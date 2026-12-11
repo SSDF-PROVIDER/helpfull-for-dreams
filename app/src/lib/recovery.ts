@@ -1,3 +1,4 @@
+import { APPROVING_STATUSES } from "./claim-status";
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { getClaim, transition } from "./claims";
@@ -113,7 +114,7 @@ async function approversOf(db: Db, claimId: string): Promise<string[]> {
   const { rows } = await db.query<{ actor_person_id: string }>(
     `SELECT DISTINCT actor_person_id FROM claim_events
       WHERE claim_id = $1 AND kind = 'status' AND actor_role IN ('approver', 'sponsor') AND actor_person_id IS NOT NULL
-        AND to_status IN ('approved', 'partly_approved', 'awaiting_second_approval')`, [claimId],
+        AND to_status = ANY($2)`, [claimId, APPROVING_STATUSES],
   );
   return rows.map((r) => r.actor_person_id);
 }

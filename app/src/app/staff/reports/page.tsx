@@ -5,7 +5,8 @@ import { notFound } from "next/navigation";
 import { getPool } from "@/lib/db";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
-import { CLAIM_GROUPINGS, GROUPING_LABELS, ReportError, loadReport, reportAccess } from "@/lib/reports";
+import { reportAccess } from "@/lib/report-access";
+import { CLAIM_GROUPINGS, GROUPING_LABELS, ReportError, loadReport } from "@/lib/reports";
 import type { ApproverRow, ClaimGroupRow, DonorImpact, Loaded, ReportName, ReportQuery } from "@/lib/reports";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +23,8 @@ function Impact({ l }: { l: Extract<Loaded, { report: "impact" }> }) {
   return (
     <div className="stack">
       {r.ledger.ties
-        ? <Alert kind="success" title={t("Ties to the ledger")}>{t("Every donation, every payment to students and the money in the bank agree with the ledger.")}</Alert>
-        : <Alert kind="error" title={t("Does not tie to the ledger")}><ul>{r.ledger.problems.map((p) => <li key={p}>{p}</li>)}</ul></Alert>}
+        ? <Alert kind="success" title={t("Ties to the ledger")}>{t("Every donation, payment to students and bank charge agrees with the ledger, and so does what is left. The bank itself is checked when a statement is imported.")}</Alert>
+        : <Alert kind="error" title={t("Does not tie to the ledger")}><ul>{r.ledger.problems.map((p) => { const text = t(p.text, p.vars); return <li key={text}>{text}</li>; })}</ul></Alert>}
       <div className="grid">
         <Stat value={rs(r.totals.period.givenPaise)} label={t("Received in the period")} />
         <Stat value={rs(r.totals.period.toStudentsPaise)} label={t("Paid to students in the period")} />
@@ -74,7 +75,7 @@ function Claims({ l }: { l: Extract<Loaded, { report: "claims" }> }) {
         { header: t("Requested"), cell: (r) => rs(r.requestedPaise) },
         { header: t("Paid"), cell: (r) => `${r.paid} · ${rs(r.paidPaise)}` },
         { header: t("Rejected"), cell: (r) => String(r.rejected) },
-        { header: t("Cancelled or expired"), cell: (r) => String(r.closedUnpaid) },
+        { header: t("Cancelled, expired or returned"), cell: (r) => String(r.closedUnpaid) },
         { header: t("Still open"), cell: (r) => String(r.open) },
       ]} />
     </div>
