@@ -65,7 +65,7 @@ Status key used in this plan:
 | See student mobile, email, full bank number | own | ✖ (last 4 digits) | ✔ | ✖ | |
 | Edit student records (ID, passing year, status) | | | | ✔ | |
 | Edit student name after sign-up (contact and bank details can be changed only by the student, with a code and a 48 h wait) | | | 2nd approval | with 2nd approval | |
-| Review lost-phone recovery requests (identity check; the new number comes from the student) | | | | ✔ | |
+| Review lost-access recovery requests (identity check; the new email comes from the student) | | | | ✔ | |
 | Import roll list; review fallback sign-up proofs | | | | ✔ | |
 | See ID card / proof image | own | | | during fallback review | |
 | Categories, amounts, caps, auto-approve rule, grace days | | | ✔ (2 persons) | | |
@@ -759,7 +759,7 @@ Sections 2–8 describe the system logic. This section describes what each perso
  ├─ Students ─► search ─► edit ID/passing year/status ─► reason ─► step-up
  │              (name changes need a 2nd admin or sponsor)
  ├─ Graduation review ─► list due to graduate ─► [Graduate] [Keep active + reason]
- ├─ Account recovery ─► identity check for lost phone ─► 48 h cooling-off starts
+ ├─ Account recovery ─► identity check for lost email access ─► 48 h cooling-off starts
  ├─ Import roll list (CSV) ─► preview ─► matched / mismatched report ─► confirm
  ├─ Fallback sign-ups ─► compare image vs entered details ─► [Approve] [Reject + reason]
  └─ My actions log
@@ -909,7 +909,7 @@ Notifications are built as part of every phase, not left to the end.
 |---|---|
 | Passing year | Passing year taken from the roll list; graduation at the June boundary; graduation review list; duplicate student ID rejected |
 | Sign-up | Roll-list match + second secret → ACTIVE at once; mismatch → fallback upload → admin approve / reject (3 resubmissions max); OTP number must match the roll list (if given); no admin step for matched students |
-| Account recovery | Forgot password; lost phone → admin check → 48 h cooling-off → old contacts alerted |
+| Account recovery | Forgot password; lost email access → admin check → 48 h cooling-off → old contacts alerted |
 | Real-time block | Clock to day 13 / 14 / 15 → allowed / blocked / blocked; upload → unblocked instantly; mismatch → re-blocked immediately; Emergency always allowed; second advance blocked until first bill verified |
 | Claim types | Reimbursement skips the bill clock; every payment goes to the student's verified account; no institution payment path exists |
 | Courses | Never auto-approved; sponsor approves, 2nd sponsor over ₹10k; part 1 = 60% only; part 2 blocked until proof verified; proof overdue blocks new claims; second part-1 payment rejected, part 2 allowed once; rejected proof can be resubmitted; course reimbursement paid once |
