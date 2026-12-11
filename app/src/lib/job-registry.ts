@@ -1,3 +1,4 @@
+import { checkBackups } from "./backups";
 import { closeFinishedBankChanges } from "./bank";
 import { runBillClocks } from "./bills";
 import { runClaimTimers } from "./claims";
@@ -12,6 +13,7 @@ import { rescanPending } from "./documents";
 import { noteOverdueProofs } from "./emergency";
 import { summarizeRescans } from "./virus-scan";
 import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
+import { parseEnv } from "./env";
 import { dailyAt, every } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
@@ -71,6 +73,8 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "returned-payments-retry", schedule: every(10), catchUp: "once", run: async ({ pool, now }) => ({ ...(await retryReturnedPayments(pool, now)) }) },
     // Monitoring (#80): error rate, failing jobs and disk for owners; unmatched statement lines for sponsors.
     { name: "monitoring", schedule: every(15), catchUp: "once", run: async ({ pool, now }) => ({ ...(await runMonitoring(pool, now)) }) },
+    // Backups (#81): the owners hear of a late full backup, changes stuck on the server, or a missed restore test.
+    { name: "backup-check", schedule: every(15), catchUp: "once", run: async ({ pool, now }) => ({ ...(await checkBackups(pool, now, { expected: parseEnv().APP_ENV === "production" })) }) },
     { name: "unmatched-lines-alert", schedule: dailyAt("09:40"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnmatchedLines(pool, now)) }) },
     // The sponsors' morning digest: claims ready to pay and waiting for funds, and what waits for their confirmation (plan section 10).
     { name: "sponsor-daily-digest", schedule: dailyAt("08:15"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendSponsorDigest(pool, now)) }) },
