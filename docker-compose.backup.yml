@@ -1,0 +1,9 @@
+# Turns on backups (issue #81): docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d
+# See ops/backup/README.md.
+services:
+  db:
+    build: ./ops/backup
+    image: ssdf-db
+    env_file: [./ops/backup/backup.env]
+    # archive_timeout: a change reaches the backups within 5 minutes even when little is happening (RPO 15 minutes).
+    command: ["postgres", "-c", "archive_mode=on", "-c", "archive_command=pgbackrest archive-push %p", "-c", "archive_timeout=300"]
