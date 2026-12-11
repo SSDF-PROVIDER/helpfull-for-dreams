@@ -1,6 +1,6 @@
 import { recordError } from "./monitoring";
 import type { Pool } from "pg";
-import { DAY_MS, MINUTE_MS, istWeekday, startOfIstDay } from "./time";
+import { DAY_MS, IST_OFFSET_MS, MINUTE_MS, istWeekday, startOfIstDay } from "./time";
 
 /**
  * Scheduled jobs (issue #27). A job is a function that does "everything that is due as of now", so
@@ -13,11 +13,19 @@ import { DAY_MS, MINUTE_MS, istWeekday, startOfIstDay } from "./time";
 export type Schedule =
   | { kind: "every"; minutes: number }
   | { kind: "daily"; at: string } // "HH:MM" India time
-  | { kind: "weekly"; day: number; at: string }; // day 0 = Sunday
+  | { kind: "weekly"; day: number; at: string } // day 0 = Sunday
+  | { kind: "monthly"; day: number; at: string }; // day of the month, 1 to 28 (every month has it)
 
 export const every = (minutes: number): Schedule => ({ kind: "every", minutes });
 export const dailyAt = (at: string): Schedule => ({ kind: "daily", at });
 export const weeklyOn = (day: number, at: string): Schedule => ({ kind: "weekly", day, at });
+/** The last day of the month a monthly job may run on: every month has a 28th. */
+export const MONTHLY_LAST_DAY = 28;
+export function monthlyOn(day: number, at: string): Schedule {
+  if (!Number.isInteger(day) || day < 1 || day > MONTHLY_LAST_DAY) throw new Error(`Bad day of the month ${day}, use 1 to ${MONTHLY_LAST_DAY}`);
+  hm(at);
+  return { kind: "monthly", day, at };
+}
 
 const hm = (at: string): number => {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(at);
@@ -34,6 +42,12 @@ export function latestSlot(s: Schedule, now: Date): Date {
   if (s.kind === "daily") {
     const slot = new Date(startOfIstDay(now).getTime() + hm(s.at));
     return slot > now ? new Date(slot.getTime() - DAY_MS) : slot;
+  }
+  if (s.kind === "monthly") {
+    const ist = new Date(now.getTime() + IST_OFFSET_MS);
+    const at = (y: number, m: number) => new Date(Date.UTC(y, m, s.day) - IST_OFFSET_MS + hm(s.at));
+    const slot = at(ist.getUTCFullYear(), ist.getUTCMonth());
+    return slot > now ? at(ist.getUTCFullYear(), ist.getUTCMonth() - 1) : slot;
   }
   let slot = new Date(startOfIstDay(now).getTime() + hm(s.at));
   if (slot > now) slot = new Date(slot.getTime() - DAY_MS);

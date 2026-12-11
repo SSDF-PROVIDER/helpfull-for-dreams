@@ -6,8 +6,8 @@ import type { TemplateKey } from "./notification-templates";
  * Emergencies). `notification-events.test.ts` checks that each template exists, is sent somewhere in the code, and has SMS text
  * exactly where the plan asks for SMS; the db tests of each feature show it being sent.
  *
- * Two events are not sent as messages, and say why: the roll-list import mismatches are shown to the admin on the import screen
- * as they import; the weekly approver report and the monthly impact report come with the reports (#77).
+ * One event is not sent as a message, and says why: the roll-list import mismatches are shown to the admin on the import screen
+ * as they import.
  */
 export type Recipient = "student" | "approver" | "sponsor" | "admin";
 export interface NotificationEvent {
@@ -60,8 +60,8 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "sponsor", event: "Reconciliation mismatch (payments pause)", templates: ["payments.state_changed"], sms: false },
   { to: "sponsor", event: "Payments paused", templates: ["payments.state_changed"], sms: false },
   { to: "sponsor", event: "Unaccounted money (day 45)", templates: ["recovery.unaccounted"], sms: false },
-  { to: "sponsor", event: "Weekly approver report", templates: [], sms: false, instead: "with the reports (#77)" },
-  { to: "sponsor", event: "Monthly impact report", templates: [], sms: false, instead: "with the reports (#77)" },
+  { to: "sponsor", event: "Weekly approver report", templates: ["report.weekly_approvers"], sms: false },
+  { to: "sponsor", event: "Monthly impact report", templates: ["report.monthly_impact"], sms: false },
   // ---- admin
   { to: "admin", event: "Roll-list import mismatches", templates: [], sms: false, instead: "shown on the import screen to the admin who imports" },
   { to: "admin", event: "Sign-up proofs to review", templates: ["admin.signup_proof"], sms: false },

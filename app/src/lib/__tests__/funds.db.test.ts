@@ -4,7 +4,7 @@ import { cancelClaim, createDraft, getClaim, moveClaim, runClaimTimers } from ".
 import type { Actor } from "../claims";
 import { confirmDonation, recordDonation } from "../donations";
 import { alertIfPoolLow, checkPool, fundApprovedClaim, fundsQueue, processFundsQueue } from "../funds";
-import { move, poolSummary, sourceBalances, verifyLedger } from "../ledger";
+import { move, poolSummary, reverse, sourceBalances, verifyLedger } from "../ledger";
 import { rupees } from "../money";
 import { approveRuleChange, currentRuleSet, proposeRuleChange } from "../settings";
 import { DAY_MS } from "../time";
@@ -212,10 +212,15 @@ describe.skipIf(!hasDb)("reservation and waiting-for-funds queue (#61)", () => {
     // Two weeks of payments raise the level: pay out heavily, then even a pool above the set level is low.
     await addMoney(level * 10);
     expect((await checkPool(db, new Date())).low).toBe(false);
-    await withTransaction(db, (c) => move(c, { kind: "test.payment", createdBy: null, from: "trust_bank", to: "payments_unconfirmed", amountPaise: level * 9 }));
-    const after = await checkPool(db, new Date()); // about 2 x level left; two weeks of payments >= 4.5 x level
-    expect(after.twoWeeksOfPaymentsPaise).toBeGreaterThanOrEqual(level * 4.5);
-    expect(after.availablePaise).toBeGreaterThan(level);
-    expect(after.low).toBe(true);
+    const paid = await withTransaction(db, (c) => move(c, { kind: "test.payment", createdBy: null, from: "trust_bank", to: "payments_unconfirmed", amountPaise: level * 9 }));
+    try {
+      const after = await checkPool(db, new Date()); // about 2 x level left; two weeks of payments >= 4.5 x level
+      expect(after.twoWeeksOfPaymentsPaise).toBeGreaterThanOrEqual(level * 4.5);
+      expect(after.availablePaise).toBeGreaterThan(level);
+      expect(after.low).toBe(true);
+    } finally {
+      // This payment belongs to no claim: undone, so the shared database's payments all do (the impact report checks they tie, #77).
+      await withTransaction(db, (c) => reverse(c, { transactionId: paid, kind: "test.payment_undone", createdBy: null }));
+    }
   });
 });
