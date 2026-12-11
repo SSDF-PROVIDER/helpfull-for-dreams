@@ -8,15 +8,15 @@ import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Lost phone" };
+export const metadata = { title: "Lost access" };
 
 export default async function Recovery() {
   const p = await requireStaff({ roles: ["admin"] });
   const items = await recoveryQueue(getPool());
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
-      <PageHeader title={t("Lost phone")} subtitle={t("Students who cannot receive codes. Check who they are in person first.")} />
-      <Alert kind="info" title={t("You never see or type a phone number.")}><p>{t("The student gave the new number. After you approve, there is a 48 hour wait and the old number and email are told, so a thief cannot take over the account.")}</p></Alert>
+      <PageHeader title={t("Lost access")} subtitle={t("Students who cannot receive codes. Check who they are in person first.")} />
+      <Alert kind="info" title={t("You never see or type an email address.")}><p>{t("The student gave a new email. After you approve, there is a 48 hour wait and the old email and number are told, so a thief cannot take over the account.")}</p></Alert>
       <div className="stack" style={{ marginTop: "1rem" }}>
         {items.length === 0 ? <EmptyState title={t("No requests are waiting.")} /> : items.map((i) => (
           <Card key={i.id} as="article" title={`${i.name ?? "?"} (${i.studentId ?? "?"})`}>

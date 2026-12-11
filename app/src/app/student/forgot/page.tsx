@@ -8,7 +8,7 @@ export const metadata = { title: "Forgot password" };
 export default function Forgot() {
   return (
     <PublicFrame>
-      <PageHeader title={t("Forgot my password")} subtitle={t("We will send a code to your mobile number and email.")} />
+      <PageHeader title={t("Forgot my password")} subtitle={t("We will send a code to your email.")} />
       <ForgotPassword />
     </PublicFrame>
   );

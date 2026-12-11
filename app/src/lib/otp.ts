@@ -4,7 +4,7 @@ import type { Scanner } from "./virus-scan";
 import type { OtpPurpose } from "./domain";
 import { MINUTE_MS } from "./time";
 import type { Keys } from "./crypto";
-import { DeliveryNotConfigured } from "./delivery";
+import { DeliveryNotConfigured, smsInUse } from "./delivery";
 import { DomainError } from "./domain-error";
 import { auditCtx } from "./request-context";
 import type { RequestCtx } from "./request-context";
@@ -30,7 +30,7 @@ const otpHash = (keys: Keys, purpose: string, personId: string, code: string) =>
   createHmac("sha256", keys.index).update(`otp:${purpose}:${personId}:${code}`).digest("hex");
 const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Issues a code and sends it by SMS, and by email when there is one. SMS down falls back to email. */
+/** Issues a code and sends it by email (and by SMS where SMS is in use, which is not production: decisions register 8c). */
 export async function issueOtp(
   db: Db, deps: Deps, keys: Keys, personId: string, purpose: OtpPurpose, mobile: string | null, email: string | null, now: Date,
 ): Promise<{ sent: ("sms" | "email")[] }> {
@@ -43,7 +43,7 @@ export async function issueOtp(
   );
   const sent: ("sms" | "email")[] = [];
   // Each channel is tried; a failed one is skipped so the other can still deliver the code.
-  if (mobile) {
+  if (mobile && smsInUse()) {
     try { await deps.delivery.send({ channel: "sms", to: mobile, body: renderSms(template, { code }) }); sent.push("sms"); }
     catch { /* falls back to email below */ }
   }
@@ -72,7 +72,7 @@ export async function checkOtp(db: Db, keys: Keys, personId: string, purpose: Ot
 
 /** Sends a templated notice by SMS and email right away; a failed notice never blocks the caller. */
 export async function notify(deps: Deps, to: { mobile?: string | null; email?: string | null }, template: TemplateKey, vars: Record<string, string | number> = {}): Promise<void> {
-  if (to.mobile) {
+  if (to.mobile && smsInUse()) {
     try { await deps.delivery.send({ channel: "sms", to: to.mobile, body: renderSms(template, vars) }); }
     catch (e) { if (!(e instanceof DeliveryNotConfigured)) { /* a failed notice is not fatal */ } }
   }

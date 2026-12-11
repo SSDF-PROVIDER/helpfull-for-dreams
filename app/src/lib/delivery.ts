@@ -6,8 +6,7 @@ import { renderSms } from "./notification-templates";
 
 /**
  * Sends messages. Development and staging use the fake provider (messages are recorded in fake_outbox).
- * Email is real when SMTP_URL is set. A real SMS provider needs the TRAI DLT registration (Phase 0 #8)
- * and a vendor, so until then production cannot send SMS and falls back to email.
+ * Email is real when SMTP_URL is set. SMS is not used in production (decisions register 8c: in the app and by email only).
  */
 export interface Message { channel: "sms" | "email"; to: string; body: string; subject?: string; dltTemplateId?: string | null }
 export interface Delivery { send(m: Message): Promise<void> }
@@ -42,6 +41,13 @@ export class RoutedDelivery implements Delivery {
 export class RealDelivery implements Delivery {
   async send(): Promise<void> { throw new DeliveryNotConfigured(); }
 }
+
+/**
+ * Whether SMS is sent at all. Decisions register 8c: messages and codes reach people in the app and by email only, so with
+ * the real provider (production) no SMS is queued or tried. The fake provider (development, staging, tests) still records the
+ * SMS texts in fake_outbox, so they stay tested in case the decision is ever reopened.
+ */
+export const smsInUse = (env: Record<string, string | undefined> = process.env): boolean => env.SMS_PROVIDER === "fake";
 
 export function getDelivery(): Delivery {
   const env = parseEnv();

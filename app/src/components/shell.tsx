@@ -46,7 +46,7 @@ export function staffNav(roles: Role[]): NavItem[] {
   if (roles.includes("sponsor")) items.push({ href: "/staff/sponsor/claims", label: t("Claims to decide") }, { href: "/staff/sponsor/categories", label: t("Categories") }, { href: "/staff/sponsor/tickets", label: t("Help requests") }, { href: "/staff/sponsor/post-checks", label: t("Post-checks") });
   if (roles.includes("admin")) items.push(
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
-    { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost phone") },
+    { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost access") },
   );
   if (canTrace(roles)) items.push({ href: "/staff/trace", label: t("Trace") });
   items.push({ href: "/staff/audit", label: roles.includes("owner") || roles.includes("sponsor") ? t("Audit log") : t("My actions") });

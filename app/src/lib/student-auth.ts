@@ -8,7 +8,7 @@ import { DeliveryNotConfigured, getDelivery } from "./delivery";
 import { OTP, StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
 import type { Ctx, Deps } from "./otp";
 import { statusFor } from "./lifecycle";
-import { isEmail, nameKey, normalizeEmail, normalizeMobile, normalizeSecret } from "./identity";
+import { nameKey, normalizeSecret, signupContact } from "./identity";
 import { dummyHash, hashPassword, passwordProblems, verifyPassword } from "./password";
 import { findPersonByLookup, getField, getFields, setField } from "./personal-data";
 import { allowRate, ipSubject } from "./rate-limit";
@@ -47,7 +47,7 @@ export type StartResult =
   | { status: "rate_limited" };
 
 export interface SignupInput {
-  studentId: string; name: string; passingYear: number; secondSecret: string; mobile: string; email?: string; password: string;
+  studentId: string; name: string; passingYear: number; secondSecret: string; mobile: string; email: string; password: string;
 }
 
 /**
@@ -58,11 +58,8 @@ export interface SignupInput {
 export async function signupStart(
   pool: Pool, i: SignupInput, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<StartResult> {
-  const problems = passwordProblems(i.password);
-  const mobile = normalizeMobile(i.mobile);
-  const email = i.email ? normalizeEmail(i.email) : null;
-  if (!mobile) problems.push("mobile number is not a valid Indian mobile number");
-  if (email && !isEmail(email)) problems.push("email is not valid");
+  const { mobile, email, problems: contact } = signupContact(i);
+  const problems = [...passwordProblems(i.password), ...contact];
   if (problems.length > 0) throw new StudentAuthError("invalid_input", "Some details are not valid", problems);
 
   if (!(await allowRate(pool, "signupStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
@@ -90,7 +87,7 @@ export async function signupStart(
   const hash = await hashPassword(i.password);
   return withTransaction(pool, async (db): Promise<StartResult> => {
     await setField(db, personId, "signup_mobile", mobile!, {}, keys);
-    if (email) await setField(db, personId, "signup_email", email, {}, keys);
+    await setField(db, personId, "signup_email", email, {}, keys);
     const { sent } = await issueOtp(db, deps, keys, personId, "signup", mobile, email, now);
     const token = newToken();
     await db.query("UPDATE student_signups SET status = 'done' WHERE person_id = $1 AND status = 'otp_pending'", [personId]);

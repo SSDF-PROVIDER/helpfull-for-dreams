@@ -32,7 +32,7 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
   afterAll(() => db.end());
 
   const input = (over: Partial<FallbackInput> = {}): FallbackInput => ({
-    studentId: uid(), name: "New Admission", passingYear: 2029, mobile: freshMobile(), email: undefined, password: PASSWORD, proofType: "id_card", file: JPEG(), ...over,
+    studentId: uid(), name: "New Admission", passingYear: 2029, mobile: freshMobile(), email: `${uid().toLowerCase()}@example.org`, password: PASSWORD, proofType: "id_card", file: JPEG(), ...over,
   });
   async function submitted(over: Partial<FallbackInput> = {}, scanner: FakeScanner = new FakeScanner()) {
     const d = new Capture();
@@ -45,6 +45,11 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
     const item = (await fallbackQueue(db, k)).find((q) => q.entered.studentId === i.studentId)!;
     return { i, d, now, token: r.applicationToken, item };
   }
+
+  it("an email is required: codes and messages reach the student by email (no SMS)", async () => {
+    await expect(fallbackStart(db, input({ email: "" }), { ip: ip() }, new Date(), { delivery: new Capture() }, k))
+      .rejects.toMatchObject({ code: "invalid_input", details: ["email is required"] });
+  });
 
   it("a student not on the list uploads a proof, confirms their mobile, and appears in the admin queue", async () => {
     const { i, item } = await submitted();
@@ -105,6 +110,15 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
     expect(r).toEqual({ status: "otp_sent" });
     expect((await fallbackQueue(db, k)).some((q) => q.entered.studentId === i.studentId)).toBe(false);
     expect((await fallbackVerify(db, { applicationToken: token, code: d.code("sms") }, {}, mins(now, 6), k)).ok).toBe(true);
+  });
+
+  it("a resubmission with a new email needs a new code, as the code goes by email", async () => {
+    const { i, item, token, now } = await submitted();
+    await fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "reject", reason: "Blurred" }, {}, now, k);
+    const email = `${uid().toLowerCase()}@example.org`;
+    const d = new Capture();
+    expect(await fallbackResubmit(db, { ...i, email, applicationToken: token }, {}, mins(now, 5), { delivery: d }, k)).toEqual({ status: "otp_sent" });
+    expect((await fallbackVerify(db, { applicationToken: token, code: d.code("email", email) }, {}, mins(now, 6), k)).ok).toBe(true);
   });
 
   it("the fourth resubmission is refused with 'contact the fund'", async () => {
