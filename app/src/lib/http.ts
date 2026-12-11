@@ -33,3 +33,7 @@ export function sameOrigin(req: Request, baseUrl: string): boolean {
   const origin = req.headers.get("origin");
   return origin === null || new URL(origin).host === new URL(baseUrl).host;
 }
+
+/** A file to download: never cached, never sniffed as another type. */
+export const attachment = (body: BodyInit, contentType: string, filename: string): Response =>
+  new Response(body, { headers: { "Content-Type": contentType, "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });

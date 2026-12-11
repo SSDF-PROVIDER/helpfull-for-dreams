@@ -1,3 +1,4 @@
+import { APPROVING_STATUSES } from "./claim-status";
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { getKeys } from "./crypto";
@@ -365,8 +366,8 @@ export async function approvedToday(db: Db, personId: string, now: Date): Promis
   return Number((await db.query<{ total: string }>(
     `SELECT COALESCE(sum(COALESCE(c.amount_approved_paise, c.amount_requested_paise)), 0) AS total FROM claims c
       WHERE c.id IN (SELECT e.claim_id FROM claim_events e WHERE e.actor_person_id = $1 AND e.actor_role = 'approver' AND e.kind = 'status'
-                       AND e.to_status IN ('approved', 'partly_approved', 'awaiting_second_approval') AND e.occurred_at >= $2 AND e.occurred_at < $3)`,
-    [personId, from, to],
+                       AND e.to_status = ANY($4) AND e.occurred_at >= $2 AND e.occurred_at < $3)`,
+    [personId, from, to, APPROVING_STATUSES],
   )).rows[0]!.total);
 }
 

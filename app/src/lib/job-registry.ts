@@ -12,7 +12,7 @@ import { rescanPending } from "./documents";
 import { noteOverdueProofs } from "./emergency";
 import { summarizeRescans } from "./virus-scan";
 import { purgeExpiredProofs, rescanPendingProofs } from "./fallback";
-import { dailyAt, every } from "./jobs";
+import { dailyAt, every, monthlyOn, weeklyOn } from "./jobs";
 import type { JobDef } from "./jobs";
 import { sendLifecycleNotices, sweepLifecycle } from "./lifecycle";
 import { dispatchQueued } from "./notifications";
@@ -24,6 +24,7 @@ import { runErasures } from "./privacy";
 import { runRetention } from "./retention";
 import { runRecoveryClocks } from "./recovery";
 import { runRecurringClaims } from "./recurring";
+import { sendMonthlyImpactReport, sendWeeklyApproverReport } from "./reports";
 import { DAY_MS } from "./time";
 import { expireStaleActions } from "./two-person";
 
@@ -74,6 +75,9 @@ export function buildJobs(deps: { delivery?: Delivery } = {}): JobDef[] {
     { name: "unmatched-lines-alert", schedule: dailyAt("09:40"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertUnmatchedLines(pool, now)) }) },
     // The sponsors' morning digest: claims ready to pay and waiting for funds, and what waits for their confirmation (plan section 10).
     { name: "sponsor-daily-digest", schedule: dailyAt("08:15"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await sendSponsorDigest(pool, now)) }) },
+    // Reports (#77): the weekly approver report on Monday morning, last month's impact report on the 1st.
+    { name: "approver-report-weekly", schedule: weeklyOn(1, "08:00"), catchUp: "once", run: async ({ pool, now, slot }) => ({ ...(await sendWeeklyApproverReport(pool, now, slot)) }) },
+    { name: "impact-report-monthly", schedule: monthlyOn(1, "08:00"), catchUp: "once", run: async ({ pool, now, slot }) => ({ ...(await sendMonthlyImpactReport(pool, now, slot)) }) },
     { name: "low-pool-alert", schedule: dailyAt("09:00"), catchUp: "once", run: async ({ pool, now }) => ({ ...(await alertIfPoolLow(pool, now)) }) },
     // Files accepted while the virus scanner was down are scanned again; nobody can open them until that passes.
     { name: "documents-rescan", schedule: every(5), catchUp: "once", run: async ({ pool, now }) => {
