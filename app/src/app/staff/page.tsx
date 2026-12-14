@@ -1,6 +1,7 @@
 import { t } from "@/i18n";
 import { Card, PageHeader, Stat } from "@/components/ui";
-import { AppShell, roleLabel, staffNav } from "@/components/shell";
+import { redirect } from "next/navigation";
+import { AppShell, roleLabel, staffNav, staffStart } from "@/components/shell";
 import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
 import { adminSummary } from "@/lib/students-admin";
@@ -13,6 +14,9 @@ export const metadata = { title: "Home" };
 
 export default async function StaffHome() {
   const p = await requireStaff();
+  // A sponsor (and the owner, who is always a sponsor) starts on Money; an approver on their claims.
+  const start = staffStart(p.roles);
+  if (start !== "/staff") redirect(start);
   const db = getPool();
   const waiting = (await listPendingApprovals(db, p.personId)).length;
   const isAdmin = p.roles.includes("admin"), isOwner = p.roles.includes("owner");
