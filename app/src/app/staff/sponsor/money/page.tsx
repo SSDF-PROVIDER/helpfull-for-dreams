@@ -25,7 +25,7 @@ export default async function MoneyOverview() {
   const db = getPool();
   const [pool, ledger, check, queue, pause, today, ready, payments, donations, unaccounted, returned, checks, waiting, statement] = await Promise.all([
     poolSummary(db), verifyLedger(db), checkPool(db), fundsQueue(db), currentPause(db), dailyLimit(db), readyToPay(db, p.personId),
-    listPayments(db, p.personId, { status: "unconfirmed" }), listDonations(db, p.personId, { status: "unconfirmed" }), listUnaccounted(db),
+    listPayments(db, p.personId, { status: "unconfirmed", limit: 500 }), listDonations(db, p.personId, { status: "unconfirmed", limit: 500 }), listUnaccounted(db),
     listReturned(db), bankChecks(db), listPendingApprovals(db, p.personId), statementOverview(db),
   ]);
   const payable = ready.filter((r) => r.hold === null).length;

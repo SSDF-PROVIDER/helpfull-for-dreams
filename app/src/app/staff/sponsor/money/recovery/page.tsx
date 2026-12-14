@@ -21,8 +21,8 @@ const RET_TONE: Record<string, "warn" | "ok" | "neutral"> = { unconfirmed: "warn
 export default async function Recovery() {
   const p = await requireStaff({ roles: ["sponsor"] });
   const db = getPool();
-  const [spentLess, unaccounted, returns] = await Promise.all([spentLessToDecide(db), listUnaccounted(db), listStudentReturns(db, p.personId, { limit: 200 })]);
-  const toConfirm = returns.filter((r) => r.canConfirm);
+  const [spentLess, unaccounted, returns, unconfirmed] = await Promise.all([spentLessToDecide(db), listUnaccounted(db), listStudentReturns(db, p.personId, { limit: 200 }), listStudentReturns(db, p.personId, { status: "unconfirmed", limit: 500 })]);
+  const toConfirm = unconfirmed.filter((r) => r.canConfirm);
   return (
     <MoneyFrame p={p} current="/staff/sponsor/money/recovery" title={t("Money to recover")} subtitle={t("Decide how unused or unaccounted money comes back, and confirm the returns students send.")}>
       <Card title={t("Returns for you to confirm ({n})", { n: toConfirm.length })}>

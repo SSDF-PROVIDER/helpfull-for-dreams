@@ -58,7 +58,7 @@ export function staffNav(roles: Role[]): NavItem[] {
   const add = (group: string, ...xs: Omit<NavItem, "group">[]) => items.push(...xs.map((x) => ({ ...x, group })));
   if (sponsor) add(t("Money"), { href: "/staff/sponsor/money", label: t("Money") });
   if (approver) add(t("Claims"), { href: "/staff/approver", label: t("My claims") });
-  if (!sponsor && !approver) add(t("Start"), { href: "/staff", label: t("Home") });
+  if (admin || (!sponsor && !approver)) add(t("Start"), { href: "/staff", label: t("Home") });
   add(t("Claims"), { href: "/staff/approvals", label: t("Waiting for you") });
   if (sponsor) {
     add(t("Claims"), { href: "/staff/sponsor/claims", label: t("Claims to decide") }, { href: "/staff/sponsor/post-checks", label: t("Post-checks") }, { href: "/staff/sponsor/tickets", label: t("Help requests") });
@@ -74,8 +74,12 @@ export function staffNav(roles: Role[]): NavItem[] {
   return items;
 }
 
-/** Where a staff member starts: Money for a sponsor (and the owner), their claims for an approver, the home page for the rest. */
+/**
+ * Where a staff member starts: Money for a sponsor (and the owner), their claims for an approver, the home page for the rest.
+ * An admin always starts at home: their counts (sign-up proofs, lost access, graduation) are only there.
+ */
 export function staffStart(roles: Role[]): string {
+  if (roles.includes("admin")) return "/staff";
   if (roles.includes("sponsor")) return "/staff/sponsor/money";
   if (roles.includes("approver")) return "/staff/approver";
   return "/staff";

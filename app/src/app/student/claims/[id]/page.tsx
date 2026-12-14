@@ -28,6 +28,7 @@ import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
 import { lastDayBefore } from "@/lib/time";
 import { modeOptions, todayIst } from "@/components/money";
+import { returnAsked } from "@/lib/bill-checks";
 
 
 export const dynamic = "force-dynamic";
@@ -61,7 +62,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const appeal = await appealState(db, claim, new Date());
   const notReceived = await notReceivedState(db, claim, new Date()); // #63
   // A rejection can be appealed once, within the appeal time (#51).
-  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
+  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (

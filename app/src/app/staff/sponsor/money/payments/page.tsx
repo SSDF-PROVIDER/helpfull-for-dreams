@@ -19,8 +19,8 @@ const NEW_BANK = { none: "Waiting for the student's new bank details", being_che
 export default async function Payments() {
   const p = await requireStaff({ roles: ["sponsor"] });
   const db = getPool();
-  const [payments, returned] = await Promise.all([listPayments(db, p.personId, { limit: 200 }), listReturned(db)]);
-  const toConfirm = payments.filter((x) => x.canConfirm);
+  const [payments, unconfirmed, returned] = await Promise.all([listPayments(db, p.personId, { limit: 200 }), listPayments(db, p.personId, { status: "unconfirmed", limit: 500 }), listReturned(db)]);
+  const toConfirm = unconfirmed.filter((x) => x.canConfirm); // all unconfirmed, not only those among the newest
   return (
     <MoneyFrame p={p} current="/staff/sponsor/money/payments" title={t("Payments")} subtitle={t("Confirm the payments another sponsor made, once you see the money left the trust account.")}>
       <Card title={t("For you to confirm ({n})", { n: toConfirm.length })}>

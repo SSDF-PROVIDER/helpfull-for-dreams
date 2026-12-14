@@ -38,7 +38,6 @@ export function BatchMaker({ claims, modes, formats }: { claims: BatchCandidate[
     router.refresh();
   }
 
-  if (claims.length === 0) return <p className="muted">{t("No claim can go in a batch right now.")}</p>;
   return (
     <form onSubmit={make} className="stack">
       {state.kind === "error" ? <Alert kind="error" title={state.text} /> : null}
@@ -48,6 +47,7 @@ export function BatchMaker({ claims, modes, formats }: { claims: BatchCandidate[
           <DownloadButton href={`/api/money/batches/${state.batchId}/file`} label={t("Download {ref}", { ref: state.ref ?? "" })} variant="primary" />
         </Alert>
       ) : null}
+      {claims.length === 0 ? <p className="muted">{t("No claim can go in a batch right now.")}</p> : <>
       <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="sr-only">{t("Claims to put in the batch")}</legend>
         {claims.map((c) => (
@@ -62,6 +62,7 @@ export function BatchMaker({ claims, modes, formats }: { claims: BatchCandidate[
       {formats.length > 1 ? <SelectField label={t("File layout")} name="format" options={formats.map((f) => ({ value: f.id, label: f.description }))} /> : null}
       <TextField label={t("Paid from (trust account)")} name="fromAccount" required minLength={2} maxLength={60} hint={t("For example the bank and the last 4 digits of the trust account.")} />
       <div><Button type="submit" disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : t("Make the batch file")}</Button></div>
+      </>}
     </form>
   );
 }

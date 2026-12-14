@@ -50,7 +50,11 @@ export default async function Profile() {
             {contactPending ? <Alert kind="info" title={t("A change is in progress. It applies 48 hours after you confirmed the code, and we told your old email so you can stop it if it was not you.")} /> : null}
             <details className="more">
               <summary>{t("Change my email or mobile")}</summary>
-              <ApiForm endpoint="/api/account/contact/change" submitLabel={t("Send me a code")} success={t("A code was sent to the new address. Enter it below.")} fields={[
+              <ApiForm endpoint="/api/account/contact/change" submitLabel={t("Send me a code")} success={t("A code was sent to the new address. Enter it below.")} notDone={{
+                rate_limited: t("Too many codes were asked for. Please try again later."),
+                open_request: t("A change is already in progress. Enter the code you were sent, or wait until it applies."),
+                same_value: t("That is already your email or mobile."),
+              }} fields={[
                 { name: "field", label: t("What to change"), type: "select", required: true, options: [{ value: "email", label: t("Email") }, { value: "mobile", label: t("Mobile") }] },
                 { name: "newValue", label: t("New email or mobile"), required: true, maxLength: 200, autoComplete: "off" },
               ]} />

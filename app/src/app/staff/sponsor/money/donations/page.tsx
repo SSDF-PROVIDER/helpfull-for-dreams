@@ -19,10 +19,23 @@ const TONE: Record<string, "warn" | "ok" | "neutral" | "danger"> = { unconfirmed
 export default async function Donations() {
   const p = await requireStaff({ roles: ["sponsor"] });
   const db = getPool();
-  const [donations, refunds] = await Promise.all([listDonations(db, p.personId, { limit: 200 }), listRefunds(db)]);
+  const [donations, unconfirmed, refunds] = await Promise.all([listDonations(db, p.personId, { limit: 200 }), listDonations(db, p.personId, { status: "unconfirmed", limit: 500 }), listRefunds(db)]);
+  const toConfirm = unconfirmed.filter((d) => d.canConfirm);
   const toPay = refunds.filter((r) => r.status === "approved");
   return (
     <MoneyFrame p={p} current="/staff/sponsor/money/donations" title={t("Donations")} subtitle={t("Money that reached the trust bank account. It joins the pool only when a different person confirms it, or the bank statement shows it.")}>
+      {toConfirm.length > 0 ? (
+        <Card title={t("For you to confirm ({n})", { n: toConfirm.length })}>
+          <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
+            {toConfirm.map((d) => (
+              <li key={d.id} className="row">
+                <span><strong>{d.ref}</strong> · {d.donorName ?? t("(erased)")} · {formatRupees(d.amountPaise)} · <span className="mono">{d.bankReference}</span> · {d.receivedOn}</span>
+                <ActionButton endpoint={`/api/money/donations/${d.id}/confirm`} label={t("Confirm {ref}", { ref: d.ref })} successText={t("Confirmed. It is in the pool.")} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
       <div className="cols-2">
         <Card title={t("Record a donation")}>
           <ApiForm endpoint="/api/money/donations" submitLabel={t("Record donation")} success={t("Recorded. A different sponsor confirms it.")} nest={{ donor: ["name", "pan", "email", "address"] }} fields={[

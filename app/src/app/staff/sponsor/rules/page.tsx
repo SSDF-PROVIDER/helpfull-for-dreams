@@ -23,8 +23,8 @@ const show = (k: SettingKey, v: number | string) => (isPaise(k) ? formatRupees(N
 function valueField(k: SettingKey, now: number | string): FieldDef {
   const d = def(k);
   if (d.kind === "enum") return { name: k, label: t("New value"), type: "select", required: true, defaultValue: String(now), options: d.options.map((o) => ({ value: o, label: t(o) })) };
-  if (isPaise(k)) return { name: k, label: t("New value (₹)"), type: "number", rupees: true, required: true, defaultValue: String(Number(now) / 100), hint: t("Between {min} and {max}.", { min: formatRupees(d.min), max: formatRupees(d.max) }) };
-  return { name: k, label: t("New value ({unit})", { unit: t(d.unit) }), type: "number", required: true, defaultValue: String(now), hint: t("Between {min} and {max}.", { min: d.min, max: d.max }) };
+  if (isPaise(k)) return { name: k, label: t("New value (₹)"), type: "number", rupees: true, required: true, min: String(d.min / 100), defaultValue: String(Number(now) / 100), hint: t("Between {min} and {max}.", { min: formatRupees(d.min), max: formatRupees(d.max) }) };
+  return { name: k, label: t("New value ({unit})", { unit: t(d.unit) }), type: "number", required: true, min: String(d.min), defaultValue: String(now), hint: t("Between {min} and {max}.", { min: d.min, max: d.max }) };
 }
 
 /** The fund's rules (amounts, limits, time limits). A sponsor proposes a change; a different sponsor approves it, and a new version applies from then. */

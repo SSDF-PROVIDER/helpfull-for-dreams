@@ -65,13 +65,13 @@ export default async function ReadyToPay() {
           ))}
         </div>
       )}
-      {payable.length > 0 ? (
+      {claims.length > 0 ? ( // kept while anything is listed, so a new batch's Download stays after the page refreshes
         <Card title={t("Pay several at once: bank batch")}>
           <p className="muted">{t("Make one file for your bank's bulk upload. Each claim in it stays reserved until you record its payment or cancel its line.")}</p>
           <BatchMaker modes={BATCH_MODES} formats={Object.entries(BATCH_FORMATS).map(([id, f]) => ({ id, description: f.description }))}
             claims={payable.map((c) => ({ claimId: c.claimId, ref: c.ref, amountPaise: c.amountPaise, emergency: c.emergency, last4: c.payee!.last4 }))} />
         </Card>
-      ) : null}
+      ) : <p><a href="/staff/sponsor/money/batches">{t("See the bank batches already made")}</a></p>}
     </MoneyFrame>
   );
 }

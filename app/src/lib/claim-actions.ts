@@ -13,7 +13,8 @@ export type ClaimAction = (typeof CLAIM_ACTIONS)[number];
 /** The actions that work today. */
 export const BUILT_ACTIONS: ReadonlySet<ClaimAction> = new Set<ClaimAction>(["cancel", "appeal", "not_received", "upload_bill", "upload_proof", "return_money", "repeat_monthly", "help"]);
 
-export function actionsFor(c: { status: ClaimStatus; claimType: ClaimType; supportPeriod: SupportPeriod }): ClaimAction[] {
+/** `returnAsked`: a sponsor asked the student to return the unused part of a verified, spent-less bill (bill-checks.ts). */
+export function actionsFor(c: { status: ClaimStatus; claimType: ClaimType; supportPeriod: SupportPeriod; returnAsked?: boolean }): ClaimAction[] {
   const s = c.status, out: ClaimAction[] = [];
   if (s === "info_requested") out.push("edit_resubmit");
   if (s === "partly_approved") out.push("accept_partial");
@@ -22,7 +23,7 @@ export function actionsFor(c: { status: ClaimStatus; claimType: ClaimType; suppo
   if (c.claimType === "advance" && (s === "paid" || s === "bill_overdue")) out.push("upload_bill");
   if (s === "awaiting_completion_proof" || s === "proof_overdue") out.push("upload_proof");
   if (s === "paid_unconfirmed" || s === "paid") out.push("not_received");
-  if (s === "bill_overdue" || s === "proof_overdue" || (c.claimType === "advance" && s === "bill_submitted")) out.push("return_money");
+  if (s === "bill_overdue" || s === "proof_overdue" || (c.claimType === "advance" && s === "bill_submitted") || (s === "bill_verified" && c.returnAsked)) out.push("return_money");
   if (c.supportPeriod === "monthly" && (s === "paid" || s === "settled")) out.push("repeat_monthly");
   out.push("help"); // any status
   return out;

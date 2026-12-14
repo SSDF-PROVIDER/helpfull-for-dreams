@@ -115,6 +115,12 @@ async function unusedLeft(db: Db, claimId: string, check: { paid_paise: string; 
   return Math.max(0, Number(check.paid_paise) - Number(check.bill_paise) - returnedPaise);
 }
 
+/** True when the latest bill check found less spent than paid and a sponsor asked the student to return the rest. */
+export async function returnAsked(db: Db, claimId: string): Promise<boolean> {
+  const check = await latestCheck(db, claimId);
+  return check?.outcome === "spent_less" && check.recovery === "return";
+}
+
 /** Spent-less claims whose unused money has no recovery decided yet, for the sponsors' "money to recover" screen. */
 export async function spentLessToDecide(db: Db): Promise<{ claimId: string; ref: string; paidPaise: number; billPaise: number; unusedPaise: number; checkedAt: Date }[]> {
   const rows = (await db.query<{ claim_id: string; ref: string; paid_paise: string; bill_paise: string | null; checked_at: Date; outcome: BillOutcome; recovery: string | null }>(

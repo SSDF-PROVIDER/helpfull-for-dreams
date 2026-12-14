@@ -46,6 +46,8 @@ describe("pages check who is signed in", () => {
     expect(staffStart(["owner", "sponsor"])).toBe("/staff/sponsor/money");
     expect(staffStart(["approver"])).toBe("/staff/approver");
     expect(staffStart(["admin"])).toBe("/staff");
+    expect(staffStart(["admin", "approver"])).toBe("/staff"); // their admin counts are only on the home page
+    expect(staffNav(["admin", "sponsor"]).some((i) => i.href === "/staff")).toBe(true);
     expect(staffNav(["approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
     expect(roleLabel(["owner", "sponsor"])).toBe("Owner");
     expect(roleLabel(["sponsor", "approver"])).toBe("Sponsor, Approver");

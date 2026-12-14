@@ -38,5 +38,10 @@ describe("actions by status (plan 13.1): each appears only in its own status", (
     for (const s of CLAIM_STATUSES) for (const a of of(s)) expect(CLAIM_ACTIONS).toContain(a);
     for (const s of ["settled", "cancelled", "expired", "returned", "written_off", "adjusted"] as const) expect(of(s, "advance", "monthly").filter((a) => a !== "help" && a !== "repeat_monthly"), s).toEqual([]);
   });
+  it("a verified bill that was less than paid offers 'return money' only once a sponsor asked for the rest back", () => {
+    const c = { status: "bill_verified" as const, claimType: "advance" as const, supportPeriod: "one_time" as never };
+    expect(actionsFor(c)).not.toContain("return_money");
+    expect(actionsFor({ ...c, returnAsked: true })).toContain("return_money");
+  });
   it("only the actions that work today are offered as buttons", () => expect([...BUILT_ACTIONS]).toEqual(["cancel", "appeal", "not_received", "upload_bill", "upload_proof", "return_money", "repeat_monthly", "help"]));
 });

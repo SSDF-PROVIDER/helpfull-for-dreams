@@ -21,6 +21,8 @@ export interface FieldDef {
   bool?: boolean;
   /** The person types rupees; the server gets paise (a whole number). */
   rupees?: boolean;
+  /** For number fields: the smallest value the browser accepts (a rupees field defaults to 0.01). */
+  min?: string;
   /** For file fields: the types accepted, for example ".csv,text/csv". */
   accept?: string;
 }
@@ -29,13 +31,15 @@ export interface FieldDef {
  * A form that sends JSON to an endpoint. Shows what went wrong in plain words, moves focus to the message,
  * asks for a fresh authenticator code when the server needs one, and then refreshes the page or goes on.
  */
-export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest, refreshOnError }: {
+export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest, refreshOnError, notDone }: {
   endpoint: string; fields: FieldDef[]; submitLabel: string; method?: string; success?: string; then?: "refresh" | "redirect" | "none";
   redirectTo?: string; reset?: boolean; confirm?: string; variant?: "primary" | "danger" | "secondary";
   /** Moves the named fields into a nested object, for example {changes: ["passingYear", "status"]} sends {changes: {...}, ...rest}. */
   nest?: Record<string, string[]>;
   /** Error codes that mean the page itself is out of date (for example the wording changed): show the message, then reload what the page shows. */
   refreshOnError?: string[];
+  /** A 2xx answer whose `status` means nothing was done (for example "rate_limited"): show this text as a problem instead of `success`. */
+  notDone?: Record<string, string>;
 }) {
   const router = useRouter();
   const call = useApi();
@@ -81,6 +85,12 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
       if (r.data.error && refreshOnError?.includes(r.data.error)) router.refresh();
       return;
     }
+    const status = (r.data as { status?: unknown }).status;
+    if (notDone && typeof status === "string" && notDone[status]) {
+      setState({ kind: "error", text: notDone[status] });
+      setTimeout(() => msg.current?.focus(), 0);
+      return;
+    }
     setState({ kind: "done", text: success });
     if (success) toast(success);
     if (reset) form.reset();
@@ -101,7 +111,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
         if (f.type === "textarea") return <TextAreaField key={f.name} label={f.label} name={f.name} hint={f.hint} required={f.required} maxLength={f.maxLength} defaultValue={f.defaultValue} />;
         if (f.type === "file") return <FileField key={f.name} label={f.label} name={f.name} hint={f.hint} required={f.required} camera={false} accept={f.accept} />;
         if (f.type === "checkbox") return <CheckboxField key={f.name} label={f.label} name={f.name} hint={f.hint} defaultChecked={f.defaultValue === "on"} />;
-        return <TextField key={f.name} label={f.label} name={f.name} type={f.type ?? "text"} step={f.step ?? (f.rupees ? "0.01" : undefined)} min={f.rupees ? "0.01" : undefined} hint={f.hint} required={f.required} autoComplete={f.autoComplete} inputMode={f.inputMode} pattern={f.pattern} maxLength={f.maxLength} minLength={f.minLength} defaultValue={f.defaultValue} />;
+        return <TextField key={f.name} label={f.label} name={f.name} type={f.type ?? "text"} step={f.step ?? (f.rupees ? "0.01" : undefined)} min={f.min ?? (f.rupees ? "0.01" : undefined)} hint={f.hint} required={f.required} autoComplete={f.autoComplete} inputMode={f.inputMode} pattern={f.pattern} maxLength={f.maxLength} minLength={f.minLength} defaultValue={f.defaultValue} />;
       })}
       <div><Button type="submit" variant={variant} disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : submitLabel}</Button></div>
     </form>

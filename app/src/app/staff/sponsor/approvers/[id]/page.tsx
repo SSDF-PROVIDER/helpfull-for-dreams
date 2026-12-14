@@ -5,6 +5,8 @@ import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
 import { ApiForm } from "@/components/client/api-form";
 import { listApprovers, listConflicts } from "@/lib/approvers";
+import { getClaim } from "@/lib/claims";
+import { displayName } from "@/lib/personal-data";
 import { getPool } from "@/lib/db";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
@@ -24,7 +26,14 @@ export default async function ApproverDetail({ params, searchParams }: { params:
   if (!a) notFound();
   const conflicts = await listConflicts(db, id);
   const q = ((await searchParams).student ?? "").trim();
-  const found = q.length >= QUERY_MIN ? (await traceSearch(db, p, q)).filter((h) => h.kind === "person" && h.personId !== id) : [];
+  // A student is found by their student ID, email or mobile, or through one of their claims' reference.
+  const found: { personId: string; name: string; why: string }[] = [];
+  for (const h of q.length >= QUERY_MIN ? await traceSearch(db, p, q) : []) {
+    const hit = h.kind === "person" ? { personId: h.personId, name: h.name, why: h.why }
+      : h.kind === "claim" ? await getClaim(db, h.claimId).then(async (c) => (c ? { personId: c.studentPersonId, name: await displayName(db, c.studentPersonId), why: t("student of {ref}", { ref: h.ref }) } : null))
+      : null;
+    if (hit && hit.personId !== id && !found.some((f) => f.personId === hit.personId)) found.push(hit);
+  }
   const base = `/api/sponsor/approvers/${id}`;
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
@@ -69,17 +78,17 @@ export default async function ApproverDetail({ params, searchParams }: { params:
             </ul>
           ) : null}
           <form method="get" className="stack">
-            <TextField label={t("Find a student (name, ID or claim reference)")} name="student" defaultValue={q} minLength={QUERY_MIN} />
+            <TextField label={t("Find a student (student ID, email, mobile or claim reference)")} name="student" defaultValue={q} minLength={QUERY_MIN} />
             <div><Button type="submit" variant="secondary">{t("Search")}</Button></div>
           </form>
           {q && found.length === 0 ? <p className="muted">{t("No student found.")}</p> : null}
           <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
-            {found.map((h) => h.kind === "person" ? (
+            {found.map((h) => (
               <li key={h.personId} className="row">
                 <span><strong>{h.name}</strong> <Badge>{h.why}</Badge></span>
                 <ActionButton endpoint={`${base}/conflicts`} body={{ studentPersonId: h.personId }} label={t("Add conflict")} variant="secondary" askReason reasonLabel={t("What the conflict is")} successText={t("Added. Any open claims of theirs went to another approver.")} />
               </li>
-            ) : null)}
+            ))}
           </ul>
         </Card>
       </div>
