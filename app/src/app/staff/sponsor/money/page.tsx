@@ -1,0 +1,91 @@
+import { t } from "@/i18n";
+import { Alert, Badge, Card, DataTable, Stat, fmtDate } from "@/components/ui";
+import { ApiForm } from "@/components/client/api-form";
+import { ClaimLink, MoneyFrame } from "@/components/money";
+import { getPool } from "@/lib/db";
+import { listDonations } from "@/lib/donations";
+import { fundsQueue, checkPool } from "@/lib/funds";
+import { poolSummary, verifyLedger } from "@/lib/ledger";
+import { formatRupees } from "@/lib/money";
+import { requireStaff } from "@/lib/page-auth";
+import { listReturned } from "@/lib/payment-returns";
+import { currentPause, dailyLimit } from "@/lib/payment-safety";
+import { listPayments, readyToPay } from "@/lib/payments";
+import { listUnaccounted } from "@/lib/recovery";
+import { listPendingApprovals } from "@/lib/staff-admin";
+import { statementOverview } from "@/lib/statements";
+import { bankChecks } from "@/lib/bank";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Money" };
+
+/** Where a sponsor (and the owner) starts: the pool, what is waiting, and the safety switches. */
+export default async function MoneyOverview() {
+  const p = await requireStaff({ roles: ["sponsor"] });
+  const db = getPool();
+  const [pool, ledger, check, queue, pause, today, ready, payments, donations, unaccounted, returned, checks, waiting, statement] = await Promise.all([
+    poolSummary(db), verifyLedger(db), checkPool(db), fundsQueue(db), currentPause(db), dailyLimit(db), readyToPay(db, p.personId),
+    listPayments(db, p.personId, { status: "unconfirmed" }), listDonations(db, p.personId, { status: "unconfirmed" }), listUnaccounted(db),
+    listReturned(db), bankChecks(db), listPendingApprovals(db, p.personId), statementOverview(db),
+  ]);
+  const payable = ready.filter((r) => r.hold === null).length;
+  return (
+    <MoneyFrame p={p} current="/staff/sponsor/money" title={t("Money")} subtitle={t("The pool, what is waiting to be paid, and anything that needs you today.")}>
+      {pause ? (
+        <Alert kind="error" title={t("All payments are paused")}>
+          <p>{t("Paused on {when}. Reason: {reason}", { when: fmtDate(pause.pausedAt), reason: pause.reason })}</p>
+          <p>{t("Resuming needs two sponsors: you ask here, and a different sponsor approves it under Waiting for you.")}</p>
+        </Alert>
+      ) : null}
+      {!ledger.ok ? <Alert kind="error" title={t("The ledger does not add up")}><ul>{ledger.problems.map((x) => <li key={x}>{x}</li>)}</ul></Alert> : null}
+      {check.low ? <Alert kind="warning" title={t("The pool is low")}><p>{t("{available} is free, below the {threshold} alert level. Claims wait in order until money is added.", { available: formatRupees(check.availablePaise), threshold: formatRupees(check.thresholdPaise) })}</p></Alert> : null}
+      {statement.reconciliation && !statement.reconciliation.ok ? <Alert kind="warning" title={t("The bank statement does not match the ledger")}><p>{t("Difference: {amount}. See Bank statements.", { amount: formatRupees(statement.reconciliation.differencePaise) })}</p></Alert> : null}
+
+      <div className="grid">
+        <Stat value={formatRupees(pool.availablePaise)} label={t("in the pool, free to pay claims")} />
+        <Stat value={formatRupees(pool.reservedPaise)} label={t("set aside for approved claims")} />
+        <Stat value={payable} label={t("claims ready to pay now")} href="/staff/sponsor/money/pay" />
+        <Stat value={queue.length} label={t("claims waiting for funds")} />
+        <Stat value={waiting.length} label={t("requests waiting for you")} href="/staff/approvals" />
+        <Stat value={payments.filter((x) => x.canConfirm).length} label={t("payments for you to confirm")} href="/staff/sponsor/money/payments" />
+        <Stat value={donations.filter((x) => x.canConfirm).length} label={t("donations for you to confirm")} href="/staff/sponsor/money/donations" />
+        <Stat value={checks.length} label={t("bank details to check")} href="/staff/sponsor/money/bank-checks" />
+        <Stat value={returned.length} label={t("payments the bank sent back")} href="/staff/sponsor/money/payments" />
+        <Stat value={unaccounted.length} label={t("claims with money not accounted for")} href="/staff/sponsor/money/recovery" />
+        <Stat value={`${formatRupees(today.usedPaise)} / ${formatRupees(today.limitPaise)}`} label={t("paid today, against the daily limit")} />
+        <Stat value={statement.latest ? t("{n} days old", { n: statement.latest.daysOld }) : t("none yet")} label={t("latest bank statement")} href="/staff/sponsor/money/statements" />
+      </div>
+
+      <div className="cols-2">
+        <Card title={t("Not in the pool yet")}>
+          <ul>
+            <li>{t("Donations recorded, not confirmed")}: <strong>{formatRupees(pool.donationsUnconfirmedPaise)}</strong></li>
+            <li>{t("Payments made, not confirmed")}: <strong>{formatRupees(pool.paymentsUnconfirmedPaise)}</strong></li>
+            <li>{t("The trust bank account should hold")}: <strong>{formatRupees(pool.expectedBankPaise)}</strong></li>
+          </ul>
+        </Card>
+        <Card title={pause ? t("Resume payments") : t("Emergency stop")}>
+          {pause ? (
+            <ApiForm endpoint="/api/money/pause/resume" submitLabel={t("Ask to resume payments")} success={t("Asked. A different sponsor approves it under Waiting for you.")} fields={[
+              { name: "reason", label: t("Why it is safe to resume"), type: "textarea", required: true, maxLength: 500 },
+            ]} />
+          ) : (
+            <>
+              <p className="muted">{t("Any one sponsor can stop every payment at once, for example if something looks wrong. Resuming needs two sponsors.")}</p>
+              <ApiForm endpoint="/api/money/pause" submitLabel={t("Pause all payments")} variant="danger" confirm={t("Stop every payment now?")} success={t("All payments are paused.")} fields={[
+                { name: "reason", label: t("Why"), type: "textarea", required: true, maxLength: 500 },
+              ]} />
+            </>
+          )}
+        </Card>
+      </div>
+
+      <DataTable caption={t("Waiting for funds, in the order they will be paid")} rowKey={(r) => r.claimId} rows={queue} empty={t("No claim is waiting for funds.")} columns={[
+        { header: t("Order"), cell: (r) => r.position },
+        { header: t("Claim"), cell: (r) => <><ClaimLink id={r.claimId} refText={r.ref} /> {r.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null}</> },
+        { header: t("Amount"), cell: (r) => formatRupees(r.amountPaise) },
+        { header: t("Waiting since"), cell: (r) => fmtDate(r.waitingSince) },
+      ]} />
+    </MoneyFrame>
+  );
+}

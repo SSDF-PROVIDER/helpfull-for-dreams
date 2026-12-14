@@ -115,6 +115,19 @@ async function unusedLeft(db: Db, claimId: string, check: { paid_paise: string; 
   return Math.max(0, Number(check.paid_paise) - Number(check.bill_paise) - returnedPaise);
 }
 
+/** Spent-less claims whose unused money has no recovery decided yet, for the sponsors' "money to recover" screen. */
+export async function spentLessToDecide(db: Db): Promise<{ claimId: string; ref: string; paidPaise: number; billPaise: number; unusedPaise: number; checkedAt: Date }[]> {
+  const rows = (await db.query<{ claim_id: string; ref: string; paid_paise: string; bill_paise: string | null; checked_at: Date; outcome: BillOutcome; recovery: string | null }>(
+    `SELECT DISTINCT ON (b.claim_id) b.claim_id, c.ref, b.paid_paise, b.bill_paise, b.checked_at, b.outcome, b.recovery
+       FROM bill_checks b JOIN claims c ON c.id = b.claim_id
+      WHERE c.status = 'bill_verified'
+      ORDER BY b.claim_id, b.checked_at DESC, b.id DESC`,
+  )).rows.filter((r) => r.outcome === "spent_less" && r.recovery === null); // the latest check of each claim decides
+  const out = [];
+  for (const r of rows) out.push({ claimId: r.claim_id, ref: r.ref, paidPaise: Number(r.paid_paise), billPaise: Number(r.bill_paise), unusedPaise: await unusedLeft(db, r.claim_id, r), checkedAt: r.checked_at });
+  return out.sort((a, b) => a.checkedAt.getTime() - b.checkedAt.getTime());
+}
+
 /**
  * A sponsor decides how a spent-less claim's unused amount comes back: the student returns it, or it is deducted from
  * what they are paid next (the claim is then ADJUSTED and the student owes it as a deduction).
