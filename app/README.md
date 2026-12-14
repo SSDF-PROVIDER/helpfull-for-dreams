@@ -86,8 +86,31 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Translation:** write `t("English text", {name})`; mark fixed message tables with `tr("...")`. `npm run i18n:extract` lists every string for a translator; register a catalogue with `register("ta", {...})`. English only for now.
 - **Installable app (PWA):** `manifest.ts` (name, colours, 192/512/maskable icons), `public/sw.js` (caches only the app's own static files and an offline page, never the API or any account page), registered in production only. The Docker image copies `public/`.
 - **Screens:** public: home, student sign-in, sign-up (and the proof upload with camera for students not on the list, with a status page), forgot password, staff sign-in, invite set-up with a QR code, the "Not you?" report page. Staff (menu depends on role): Waiting for you (approve or reject what needs a second person; a new sponsor's invite link is shown once), Audit log (owners and sponsors see all with an "is it intact?" check; admins see only their own actions), **Owner:** Team (add or deactivate sponsors and admins, each needing a second owner) and Global settings (academic year start, two owners), **Admin:** Students (find by ID, change ID/year/status with a reason; name changes need a second person; contact and bank details are never shown or editable), Graduation list, Roll list upload with preview, Sign-up proofs, Lost access. Admins have no claims, money or reports. Student home shows status, claim window and messages.
+- **Phone, tablet and desktop:** one menu (`staffNav` / `studentNav` in `src/components/shell.tsx`) shown three ways. A phone gets a bottom tab bar with the first four entries plus "More", which opens the rest as a sheet. A tablet gets a row of tabs. A desktop (64rem and wider) gets a sidebar grouped by section.
+- **Where each person starts:** a sponsor starts on Money (`/staff/sponsor/money`). So does the owner, who is always a sponsor too: `bootstrap-owner` adds the role, and the header shows just "Owner". An approver starts on their claims and an admin on the staff home (`staffStart`). A student starts on the student home.
+- **Sponsor money** (`src/app/staff/sponsor/money/*`, sections in `src/components/money.tsx`):
+  - Overview: the pool, the safety switch, counts that need you, and the funds queue.
+  - Ready to pay: payee details, "I am paying this", recording a payment, a bank batch.
+  - Payments: confirm, correct a UTR, sent back by the bank.
+  - Bank batches.
+  - Donations: record, confirm, receipt, refund or reversal, refunds to pay.
+  - Bank statements: upload, reconciliation, unmatched lines.
+  - Money to recover: spent-less decisions, day-45 unaccounted with deduct or write-off, student returns.
+  - Bank details to check: passbook photo, match, review or reject.
+- **Sponsor management:**
+  - Approvers (`/staff/sponsor/approvers`): add, limits, pause, deactivate, conflicts found by search.
+  - Fund rules (`/staff/sponsor/rules`): propose a change, and approve or reject other sponsors' proposals.
+  - Claims to decide also lists the course completion proofs to review.
+- **Claim review** (approver or sponsor): the bill check (amount, or mismatch), the one extension, follow-up of overdue money, and staff notes.
+- **Student:**
+  - Profile: identity, contact change with a code, bank details with a passbook photo and a code.
+  - Messages.
+  - Money I return and repeats: confirm a month with its receipt, or stop.
+  - On a claim: send the bill or course proof, repeat monthly, record money paid back.
+  - On the sign-in page: "I cannot get into my email any more".
+- **Forms:** `ApiForm` fields can take rupees and send paise (`rupees`), send a boolean (`bool`), and upload a file (`type: "file"`, sent as multipart). `DownloadButton` fetches files and asks for a fresh code when the server needs one.
 - **Every page checks who is signed in** (`requireStaff` / `requireStudent`; a test fails if one forgets) and sensitive actions ask for a fresh authenticator code in a dialog.
-- **Real-browser checks:** `e2e/` (see its README) opens every page at phone and desktop size with axe (including colour contrast) and tries the key flows and the offline behaviour.
+- **Real-browser checks:** `e2e/` (see its README) opens every page at phone, tablet and desktop size with axe (including colour contrast) and tries the key flows and the offline behaviour.
 
 ## Claims (Phase 2)
 - **Status machine (`src/lib/claim-status.ts`, `src/lib/claims.ts`, issue #40):** the whole plan v0 status map (including the money, bill and course-proof statuses later phases use) is data in `TRANSITIONS`; the database holds the same list (`claim_transitions`, a test compares them) and refuses any other status change. Every change goes through `transition(db, {claimId, to, actor})` inside the caller's transaction: it locks the claim, refuses moves not on the map or not the actor's (students submit, answer, accept, appeal, cancel, upload; staff decide; the system routes and runs clocks), writes the write-once timeline (`claim_events`) and the audit row, and starts or stops the status's clock. Submitting stamps the rule version and the academic year.
