@@ -27,6 +27,8 @@ import { formatRupees } from "@/lib/money";
 import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
 import { lastDayBefore } from "@/lib/time";
+import { modeOptions, todayIst } from "@/components/money";
+import { returnAsked } from "@/lib/bill-checks";
 
 
 export const dynamic = "force-dynamic";
@@ -60,7 +62,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const appeal = await appealState(db, claim, new Date());
   const notReceived = await notReceivedState(db, claim, new Date()); // #63
   // A rejection can be appealed once, within the appeal time (#51).
-  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
+  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (
@@ -112,6 +114,42 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
               ) : (
                 <p className="muted">{t("Bank transfers can take a few days. If the money has not reached you by {date}, you can report it here.", { date: fmtDate(notReceived.availableFrom) })}</p>
               )
+            ) : null}
+            {actions.includes("upload_bill") ? (
+              <div className="stack">
+                <p>{t("Send the bill for what you bought with this money. Until it is checked, it counts as an open bill.")}</p>
+                <ApiForm endpoint={`/api/student/claims/${claim.id}/bill`} submitLabel={t("Send the bill")} success={t("Bill sent. It is checked next.")} fields={[
+                  { name: "file", label: t("Photo or PDF of the bill"), type: "file", required: true },
+                ]} />
+              </div>
+            ) : null}
+            {actions.includes("upload_proof") ? (
+              <div className="stack">
+                <p>{t("Send your completion certificate, result or letter. Once a sponsor checks it, the rest of the course fee is paid.")}</p>
+                <ApiForm endpoint={`/api/student/claims/${claim.id}/proof`} submitLabel={t("Send the completion proof")} success={t("Proof sent. A sponsor checks it next.")} fields={[
+                  { name: "file", label: t("Photo or PDF of the proof"), type: "file", required: true },
+                ]} />
+              </div>
+            ) : null}
+            {actions.includes("repeat_monthly") ? (
+              <div className="stack">
+                <p>{t("Need the same support every month? Turn on monthly repeat: each month you confirm it with that month's receipt.")}</p>
+                <ActionButton endpoint={`/api/student/claims/${claim.id}/repeat`} label={t("Repeat monthly")} variant="secondary" successText={t("Monthly repeat is on. See it on Money I return and repeats.")} />
+              </div>
+            ) : null}
+            {actions.includes("return_money") ? (
+              <details>
+                <summary>{t("I paid money back to the fund")}</summary>
+                <p className="muted">{t("Pay into the trust's bank account, then enter the transfer here. A sponsor, or the bank statement, confirms it.")}</p>
+                <ApiForm endpoint="/api/student/returns" submitLabel={t("Record my return")} success={t("Recorded. It is confirmed once the fund sees it in the bank.")} fields={[
+                  { name: "claimId", label: "", type: "hidden", value: claim.id },
+                  { name: "amountPaise", label: t("Amount paid back (₹)"), type: "number", rupees: true, required: true },
+                  { name: "mode", label: t("How you paid"), type: "select", required: true, options: modeOptions() },
+                  { name: "utr", label: t("UTR / transaction reference"), required: true, maxLength: 40 },
+                  { name: "paidOn", label: t("Paid on"), type: "date", required: true, defaultValue: todayIst() },
+                  { name: "reason", label: t("Why (for example: did not use all of it)"), required: true, maxLength: 500 },
+                ]} />
+              </details>
             ) : null}
             {actions.includes("help") ? (
               helpOpen ? (

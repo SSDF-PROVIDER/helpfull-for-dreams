@@ -135,7 +135,8 @@ export function GraduationReview({ items }: { items: ReviewRow[] }) {
 }
 
 // ---- a sign-up proof: shown only while it waits for review; asks for a fresh code when needed ----
-export function ProofImage({ id }: { id: string }) {
+/** Shows a proof picture or PDF on request: a fallback sign-up proof by default, or any proof `url` (for example a passbook photo). */
+export function ProofImage({ id, url }: { id?: string; url?: string }) {
   const askStepUp = useStepUp();
   const [src, setSrc] = useState<{ url: string; pdf: boolean } | null>(null);
   const [err, setErr] = useState("");
@@ -145,7 +146,7 @@ export function ProofImage({ id }: { id: string }) {
   async function load() {
     setBusy(true); setErr("");
     // fetch directly so we can read the picture; when a fresh authenticator code is needed, ask for it and try again
-    const get = () => fetch(`/api/admin/fallback/${id}/image`);
+    const get = () => fetch(url ?? `/api/admin/fallback/${id}/image`);
     let res = await get();
     if (res.status === 403 && (await res.clone().json().catch(() => ({}))).error === "step_up_required" && (await askStepUp())) res = await get();
     setBusy(false);

@@ -16,6 +16,8 @@ const env = parseEnv();
 assertEnvironment(env);
 const pool = getPool();
 const roles = rolesArg.split(",") as Role[];
+// The owner is always a sponsor too: one person, one menu that starts on Money.
+if (roles.includes("owner") && !roles.includes("sponsor")) roles.push("sponsor");
 const owners = await pool.query("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1");
 if (owners.rows.length > 0 && !process.argv.includes("--force")) {
   console.error("An owner already exists. Owners invite other staff from the app. Use --force only to add another.");

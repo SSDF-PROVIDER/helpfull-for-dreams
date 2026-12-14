@@ -41,6 +41,12 @@ const PAGES = [
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
   ["student-tickets", "/student/tickets", "student"],
   ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"], ["student-claims", "/student/claims", "student"],
+  // the sponsor's money area, approvers and rules; the student's profile, messages and returns
+  ["sponsor-money", "/staff/sponsor/money", "sponsor"], ["sponsor-pay", "/staff/sponsor/money/pay", "sponsor"], ["sponsor-payments", "/staff/sponsor/money/payments", "sponsor"],
+  ["sponsor-batches", "/staff/sponsor/money/batches", "sponsor"], ["sponsor-donations", "/staff/sponsor/money/donations", "sponsor"], ["sponsor-statements", "/staff/sponsor/money/statements", "sponsor"],
+  ["sponsor-recovery", "/staff/sponsor/money/recovery", "sponsor"], ["sponsor-bank-checks", "/staff/sponsor/money/bank-checks", "sponsor"],
+  ["sponsor-approvers", "/staff/sponsor/approvers", "sponsor"], ["sponsor-rules", "/staff/sponsor/rules", "sponsor"], ["sponsor-claims", "/staff/sponsor/claims", "sponsor"],
+  ["student-profile", "/student/profile", "student"], ["student-notifications", "/student/notifications", "student"], ["student-returns", "/student/returns", "student"],
 ];
 
 // ---------- interaction tests ----------
@@ -553,7 +559,7 @@ await flow("the app is installable and works offline", async () => {
 });
 
 const report = [];
-for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["desktop", { width: 1280, height: 800 }]]) {
+for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["tablet", { width: 800, height: 1000 }], ["desktop", { width: 1280, height: 800 }]]) {
   for (const [name, path, who] of PAGES) {
     const ctx = await ctxFor(who, viewport);
     const page = await ctx.newPage();
