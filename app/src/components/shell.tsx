@@ -43,7 +43,7 @@ export const roleLabel = (roles: Role[]): string => roles.filter((r) => !(r === 
 /** The student's menu, the same on every student page. The first four are the phone's bottom tabs. */
 export const studentNav = (): NavItem[] => [
   { href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") },
-  { href: "/student/notifications", label: t("Messages") }, { href: "/student/profile", label: t("Profile") },
+  { href: "/student/notifications", label: t("Notifications") }, { href: "/student/profile", label: t("Profile") },
   { href: "/student/returns", label: t("Money I return") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") },
 ];
 

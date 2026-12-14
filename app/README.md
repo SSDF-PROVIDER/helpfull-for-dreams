@@ -104,7 +104,7 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Claim review** (approver or sponsor): the bill check (amount, or mismatch), the one extension, follow-up of overdue money, and staff notes.
 - **Student:**
   - Profile: identity, contact change with a code, bank details with a passbook photo and a code.
-  - Messages.
+  - Notifications.
   - Money I return and repeats: confirm a month with its receipt, or stop.
   - On a claim: send the bill or course proof, repeat monthly, record money paid back.
   - On the sign-in page: "I cannot get into my email any more".

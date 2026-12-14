@@ -7,7 +7,7 @@ import { listInbox, unreadCount } from "@/lib/notifications";
 import { requireStudent } from "@/lib/page-auth";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Messages" };
+export const metadata = { title: "Notifications" };
 
 /** Everything the fund told the student in the app (the same messages also go by email), newest first. */
 export default async function Notifications() {
@@ -16,8 +16,8 @@ export default async function Notifications() {
   const [items, unread] = await Promise.all([listInbox(db, p.personId, { limit: 100 }), unreadCount(db, p.personId)]);
   return (
     <AppShell home="/student" nav={studentNav()} roleLabel={t("Student")}>
-      <PageHeader title={t("Messages")} subtitle={unread > 0 ? t("{n} not read yet.", { n: unread }) : t("All read.")} />
-      {items.length === 0 ? <EmptyState title={t("No messages yet.")} /> : (
+      <PageHeader title={t("Notifications")} subtitle={unread > 0 ? t("{n} not read yet.", { n: unread }) : t("All read.")} />
+      {items.length === 0 ? <EmptyState title={t("No notifications yet.")} /> : (
         <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
           {items.map((n) => (
             <li key={n.id}>

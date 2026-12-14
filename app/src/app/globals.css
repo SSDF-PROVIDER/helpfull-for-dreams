@@ -164,3 +164,7 @@ dialog.dialog::backdrop { background: rgb(19 38 46 / 55%); }
 .stat-warn { border-color: var(--warn); }
 .cols-2 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); align-items: start; }
 details.more > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; font-weight: 600; color: var(--primary); }
+/* links that stand alone in a table cell or a card heading are tap targets too: give them the full 48px row on touch screens */
+@media (max-width: 47.99rem) {
+  .table td > a, .table td > strong > a, .card > h2 > a { display: inline-flex; align-items: center; min-height: var(--tap); }
+}
