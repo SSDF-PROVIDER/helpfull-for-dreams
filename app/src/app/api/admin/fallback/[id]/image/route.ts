@@ -4,7 +4,7 @@ import { FallbackError, fallbackImage } from "@/lib/fallback";
 import { domainErrorResponse } from "@/lib/route-errors";
 import { json, requestCtx } from "@/lib/http";
 
-// The image can be opened only while the application waits for review. Every view is audited.
+// Open while the application waits for review, or while the card of a student who joined is kept. Every view is audited.
 export const GET = withPermission("rolllist.import_and_review_proofs", async (req, { principal }, routeCtx: { params: Promise<{ id: string }> }) => {
   const { id } = await routeCtx.params;
   try {

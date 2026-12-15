@@ -70,34 +70,34 @@ export function AcceptInvite({ token }: { token: string }) {
   );
 }
 
-// ---- student: sign up with the roll list, then confirm the code ----
+// ---- student: sign up with an ID card, then confirm the code ----
 /** The browser refuses a number that is not an Indian mobile (the server checks again with the same rule). */
 const mobileRule = () => ({ pattern: MOBILE_PATTERN, title: t("10 digits starting with 6, 7, 8 or 9, for example 9876543210"), hint: t("10 digits starting with 6, 7, 8 or 9, for example 9876543210.") });
 
+/** Details and a photo of the ID card, then the code sent by email. The right code opens the account: nobody approves it first. */
 export function StudentSignup() {
   const router = useRouter();
   const call = useApi();
-  const [signupToken, setSignupToken] = useState("");
-  const [note, setNote] = useState<{ kind: "error" | "warning"; text: string; fallback?: boolean } | null>(null);
+  const [sent, setSent] = useState<{ token: string; email: string } | null>(null);
+  const [note, setNote] = useState<{ kind: "error" | "warning" | "success"; text: string; link?: { href: string; label: string } } | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useFocusOnChange(note);
 
   async function start(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setNote(null);
     const f = new FormData(e.currentTarget);
-    const r = await call<{ status?: string; signupToken?: string; channels?: string[] }>("/api/auth/student/signup/start", { body: {
-      studentId: f.get("studentId"), name: f.get("name"), passingYear: Number(f.get("passingYear")), secondSecret: f.get("secondSecret"),
-      mobile: f.get("mobile"), email: f.get("email"), password: f.get("password") } });
+    f.set("proofType", "id_card");
+    const r = await call<{ status?: string; applicationToken?: string }>("/api/auth/student/fallback/start", { form: f });
     setBusy(false);
     if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : "") });
-    else if (r.data.status === "otp_sent" && r.data.signupToken) setSignupToken(r.data.signupToken);
-    else if (r.data.status === "already_registered") setNote({ kind: "warning", text: t("You already have an account. Please sign in, or use 'Forgot password'.") });
-    else if (r.data.status === "rate_limited") setNote({ kind: "error", text: errorText("rate_limited") });
-    else setNote({ kind: "warning", text: t("We could not match your details with the college list. Check them and try again. If you are new and not on the list yet, you can send your ID card or marksheet instead."), fallback: true });
+    else if (r.data.status === "otp_sent" && r.data.applicationToken) setSent({ token: r.data.applicationToken, email: String(f.get("email")) });
+    else if (r.data.status === "not_available") setNote({ kind: "warning", text: t("That student ID already has an account. Please sign in, or use 'Forgot password'."), link: { href: "/student/login", label: t("Sign in") } });
+    else if (r.data.status === "already_submitted") setNote({ kind: "warning", text: t("An admin is already checking an application for that student ID."), link: { href: "/student/signup/fallback", label: t("Check my application") } });
+    else setNote({ kind: "error", text: errorText("rate_limited") });
   }
   async function verify(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setNote(null);
-    const r = await call("/api/auth/student/signup/verify", { body: { signupToken, code: new FormData(e.currentTarget).get("code") } });
+    const r = await call<{ status?: string }>("/api/auth/student/fallback/verify", { body: { applicationToken: sent!.token, code: new FormData(e.currentTarget).get("code") } });
     setBusy(false);
     if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) });
     else { router.push("/student"); router.refresh(); }
@@ -106,26 +106,27 @@ export function StudentSignup() {
   return (
     <div className="stack">
       <div ref={ref} tabIndex={-1}>
-        {note ? <Alert kind={note.kind} title={note.text}>{note.fallback ? <p><Link href="/student/signup/fallback">{t("Send my ID card or marksheet")}</Link></p> : null}</Alert> : null}
+        {note ? <Alert kind={note.kind} title={note.text}>{note.link ? <p><Link href={note.link.href}>{note.link.label}</Link></p> : null}</Alert> : null}
       </div>
-      {!signupToken ? (
-        <form method="post" onSubmit={start} className="stack">
-          <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} />
-          <TextField label={t("Full name")} name="name" required autoComplete="name" />
-          <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required hint={t("The year you finish, for example 2027.")} />
-          <TextField label={t("Date of birth or admission number")} name="secondSecret" required autoComplete="off" hint={t("Whichever the college has on its list.")} />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
-          <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
-          <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
-          <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Send me a code")}</Button>
-        </form>
-      ) : (
+      {/* Hidden, not removed, while the code is asked for: going back keeps what was typed and the chosen photo. */}
+      <form method="post" onSubmit={start} className="stack" hidden={sent !== null}>
+        <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} hint={t("As printed on your ID card.")} />
+        <TextField label={t("Full name")} name="name" required autoComplete="name" maxLength={120} hint={t("As printed on your ID card.")} />
+        <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required hint={t("The year you finish, for example 2027.")} />
+        <FileField label={t("Photo of your college ID card")} name="file" required camera={false} />
+        <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
+        <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
+        <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
+        <Button type="submit" disabled={busy}>{busy ? t("Sending...") : t("Send me a code")}</Button>
+      </form>
+      {sent ? (
         <form method="post" onSubmit={verify} className="stack">
-          <Alert kind="success" title={t("We sent you a code.")} />
+          <Alert kind="success" title={t("We sent a code to {email}.", { email: sent.email })} />
           <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
           <Button type="submit" disabled={busy}>{busy ? t("Checking...") : t("Create my account")}</Button>
+          <Button variant="ghost" onClick={() => { setSent(null); setNote(null); }}>{t("Change my details or send a new code")}</Button>
         </form>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -174,64 +175,11 @@ export function ForgotPassword() {
   );
 }
 
-// ---- student: sign up with a proof (camera or file) when not on the roll list ----
+// ---- student: an earlier application that an admin decides ----
 const PROOFS = () => [
   { value: "id_card", label: t("College ID card") }, { value: "marksheet", label: t("Marksheet") },
   { value: "fee_receipt", label: t("Fee receipt") }, { value: "bonafide", label: t("Bonafide certificate") },
 ];
-export function FallbackSignup() {
-  const [token, setToken] = useState("");
-  const [done, setDone] = useState(false);
-  const [note, setNote] = useState<{ kind: "error" | "success"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const ref = useFocusOnChange(note);
-  useEffect(() => { const saved = localStorage.getItem("ssdf-application"); if (saved) setToken(saved); }, []);
-
-  async function send(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setBusy(true); setNote(null);
-    const res = await fetch("/api/auth/student/fallback/start", { method: "POST", body: new FormData(e.currentTarget) });
-    const data = (await res.json().catch(() => ({}))) as { status?: string; applicationToken?: string; error?: string; details?: string[] };
-    setBusy(false);
-    if (!res.ok) setNote({ kind: "error", text: errorText(data.error) + (data.details?.length ? " " + data.details.join(", ") + "." : "") });
-    else if (data.status === "otp_sent" && data.applicationToken) { setToken(data.applicationToken); localStorage.setItem("ssdf-application", data.applicationToken); }
-    else if (data.status === "not_available") setNote({ kind: "error", text: t("That student ID already has an account. Please sign in.") });
-    else if (data.status === "already_submitted") setNote({ kind: "error", text: t("You already sent an application. Please check its progress.") });
-    else setNote({ kind: "error", text: errorText("rate_limited") });
-  }
-  async function verify(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setBusy(true); setNote(null);
-    const res = await fetch("/api/auth/student/fallback/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ applicationToken: token, code: new FormData(e.currentTarget).get("code") }) });
-    setBusy(false);
-    if (res.ok) setDone(true); else setNote({ kind: "error", text: errorText("invalid_code") });
-  }
-
-  if (done) return <Alert kind="success" title={t("Thank you. An admin will check your proof.")}><p>{t("You can check progress any time.")} <Link href="/student/signup/fallback#status">{t("Check my application")}</Link></p></Alert>;
-  return (
-    <div className="stack">
-      <div ref={ref} tabIndex={-1}>{note ? <Alert kind={note.kind} title={note.text} /> : null}</div>
-      {!token ? (
-        <form method="post" onSubmit={send} className="stack">
-          <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} />
-          <TextField label={t("Full name")} name="name" required autoComplete="name" />
-          <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
-          <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
-          <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
-          <SelectField label={t("What are you sending?")} name="proofType" options={PROOFS()} required />
-          <FileField label={t("Photo or file of your proof")} name="file" required />
-          <Button type="submit" disabled={busy}>{busy ? t("Sending...") : t("Send and get a code")}</Button>
-        </form>
-      ) : (
-        <form method="post" onSubmit={verify} className="stack">
-          <Alert kind="success" title={t("We sent a code to your email.")} />
-          <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
-          <Button type="submit" disabled={busy}>{busy ? t("Checking...") : t("Confirm")}</Button>
-        </form>
-      )}
-    </div>
-  );
-}
-
 /** What happened to an application, and how to fix and resend a rejected one. */
 export function ApplicationStatus() {
   const [token, setToken] = useState<string | null>(null);

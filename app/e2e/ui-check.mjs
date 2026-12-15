@@ -97,6 +97,35 @@ await flow("owner cannot approve their own request", async () => {
   await c.close();
 });
 
+await flow("a new student signs up with an ID card and is in at once, without an admin", async () => {
+  const { c, p } = await newPage(null);
+  const id = `NEW${Date.now() % 1e8}`;
+  await p.goto(base + "/student/signup", { waitUntil: "networkidle" });
+  await p.getByLabel("Student ID").fill(id); await p.getByLabel("Full name").fill("Nila Newcomer");
+  await p.getByLabel("Passing year").fill(String(new Date().getFullYear() + 2));
+  await p.getByLabel("Photo of your college ID card").setInputFiles({ name: "card.png", mimeType: "image/png", buffer: uniquePng() });
+  await p.getByLabel("Mobile number").fill("9876543210"); await p.getByLabel("Email").fill("mistyped@example.org");
+  await p.getByLabel("Choose a password").fill("correct horse battery staple");
+  await p.getByRole("button", { name: "Send me a code" }).click();
+  await text(p, "We sent a code to mistyped@example.org").waitFor({ timeout: 15000 });
+  await scan(p, "sign-up: waiting for the code");
+  await p.getByRole("button", { name: "Change my details" }).click();
+  const email = `${id.toLowerCase()}@example.org`;
+  ok((await p.getByLabel("Full name").inputValue()) === "Nila Newcomer", "sign-up: going back keeps what was typed");
+  await p.getByLabel("Email").fill(email); await p.getByRole("button", { name: "Send me a code" }).click();
+  await text(p, `We sent a code to ${email}`).waitFor({ timeout: 15000 });
+  if (process.env.DATABASE_URL) {
+    const { default: pg } = await import("pg");
+    const db = new pg.Client(process.env.DATABASE_URL); await db.connect();
+    const code = (await db.query("SELECT substring(body from '\\m[0-9]{6}\\M') AS c FROM fake_outbox WHERE channel = 'email' AND recipient = $1 ORDER BY id DESC LIMIT 1", [email])).rows[0].c;
+    await db.end();
+    await p.getByLabel("6-digit code").fill(code); await p.getByRole("button", { name: "Create my account" }).click();
+    await p.waitForURL(/\/student$/, { timeout: 15000 });
+    ok(true, "sign-up: the right code opens the account and signs the student in");
+  }
+  await c.close();
+});
+
 await flow("a proof still being virus-checked cannot be opened or approved", async () => {
   const { c, p } = await newPage("admin");
   await p.goto(base + "/staff/admin/fallback", { waitUntil: "networkidle" });

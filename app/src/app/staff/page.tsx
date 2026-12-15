@@ -30,7 +30,7 @@ export default async function StaffHome() {
         <Stat value={waiting} label={t("requests waiting for you")} href="/staff/approvals" />
         {p.roles.includes("sponsor") ? <Stat value={t("Money")} label={t("the pool, payments and donations")} href="/staff/sponsor/money" /> : null}
         {sum ? <>
-          <Stat value={sum.fallbackWaiting} label={t("sign-up proofs to check")} href="/staff/admin/fallback" />
+          <Stat value={sum.fallbackWaiting} label={t("ID cards waiting for you")} href="/staff/admin/fallback" />
           <Stat value={sum.recoveryWaiting} label={t("lost-access requests")} href="/staff/admin/recovery" />
           <Stat value={grad} label={t("students due to graduate")} href="/staff/admin/graduation" />
         </> : null}
