@@ -6,7 +6,7 @@ import { sha256Hex } from "../file-check";
 import { destroyPersonData } from "../personal-data";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, joinedWithCard, proofSignupVerify, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
+import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, joinedWithCard, ownCard, proofSignupVerify, signupRecord, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
 import type { FallbackInput } from "../fallback";
 import { findPersonByLookup, getField } from "../personal-data";
 import { resolveSession } from "../sessions";
@@ -250,6 +250,18 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
       await purgeExpiredProofs(db, hours(now, 24 * 90 + 1), k);
       await expect(fallbackImage(db, { applicationId: card.id, adminId: admin }, {}, k)).rejects.toMatchObject({ code: "not_viewable" });
       expect((await joinedWithCard(db, 500, k)).some((c) => c.id === card.id)).toBe(false);
+    });
+    it("a student sees their own sign-up details and card, never another student's, until the card is deleted", async () => {
+      const file = JPEG("my own card");
+      const me = await joined({ file }), other = await joined();
+      expect(await signupRecord(db, me.personId)).toMatchObject({ passingYear: 2029, card: { mime: "image/jpeg", scanStatus: "clean" } });
+      expect((await ownCard(db, me.personId, k))!.bytes.equals(file)).toBe(true);
+      expect((await ownCard(db, other.personId, k))!.bytes.equals(file)).toBe(false);
+      await purgeExpiredProofs(db, hours(me.now, 24 * 90 + 1), k);
+      expect(await ownCard(db, me.personId, k)).toBeNull();
+      expect((await signupRecord(db, me.personId))!.card).toBeNull();
+      const fromList = await makeStudent(db);
+      expect(await ownCard(db, (await findPersonByLookup(db, "student_id", fromList.id, k))!, k)).toBeNull();
     });
     it("scanner down: the student still joins, the card cannot be opened yet, and a virus found later removes only the card", async () => {
       const down = new FakeScanner(); down.down = true;

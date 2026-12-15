@@ -1,10 +1,13 @@
 import { t } from "@/i18n";
 import { Alert, Badge, Card, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, studentNav } from "@/components/shell";
+import { ProofImage } from "@/components/client/admin-tools";
 import { ApiForm } from "@/components/client/api-form";
+import { DownloadButton } from "@/components/client/download-button";
 import { myBankDetails } from "@/lib/bank";
 import { hasPendingContactChange } from "@/lib/contact";
 import { getPool } from "@/lib/db";
+import { signupRecord } from "@/lib/fallback";
 import { studentClaimState } from "@/lib/lifecycle";
 import { requireStudent } from "@/lib/page-auth";
 import { getFields } from "@/lib/personal-data";
@@ -25,8 +28,8 @@ const BANK_STATUS: Record<string, string> = { otp_pending: "Waiting for your cod
 export default async function Profile() {
   const p = await requireStudent();
   const db = getPool();
-  const [f, state, bank, contactPending] = await Promise.all([
-    getFields(db, p.personId, ["name", "student_id", "mobile", "email"]), studentClaimState(db, p.personId), myBankDetails(db, p.personId), hasPendingContactChange(db, p.personId),
+  const [f, state, bank, contactPending, signup] = await Promise.all([
+    getFields(db, p.personId, ["name", "student_id", "mobile", "email"]), studentClaimState(db, p.personId), myBankDetails(db, p.personId), hasPendingContactChange(db, p.personId), signupRecord(db, p.personId),
   ]);
   const bankWaitingCode = bank.inProgress?.status === "otp_pending";
   return (
@@ -38,6 +41,8 @@ export default async function Profile() {
             <dl className="stack">
               <div><dt className="muted">{t("Name")}</dt><dd>{f.name ?? "-"}</dd></div>
               <div><dt className="muted">{t("Student ID")}</dt><dd className="mono">{f.student_id ?? "-"}</dd></div>
+              {signup ? <div><dt className="muted">{t("Passing year")}</dt><dd>{signup.passingYear}</dd></div> : null}
+              {signup ? <div><dt className="muted">{t("Joined")}</dt><dd>{fmtDate(signup.joinedAt)}</dd></div> : null}
               <div><dt className="muted">{t("Status")}</dt><dd>{t(state.status)}</dd></div>
             </dl>
             <p className="muted">{t("Something wrong here? Ask the college office (admin) to correct it, through a help request.")}</p>
@@ -64,6 +69,15 @@ export default async function Profile() {
             </details>
           </Card>
         </div>
+
+        {signup?.card ? (
+          <Card title={t("My ID card")}>
+            <p>{t("The photo you sent when you signed up.")} {signup.card.keptUntil ? <span className="muted">{t("It is deleted on {date}.", { date: fmtDate(signup.card.keptUntil) })}</span> : null}</p>
+            {signup.card.scanStatus !== "clean" ? <Alert kind="info" title={t("The file is being checked for viruses. You can open it in a few minutes.")} />
+              : signup.card.mime === "application/pdf" ? <DownloadButton href="/api/student/id-card" label={t("Download my ID card")} filename="my-id-card.pdf" />
+                : <ProofImage url="/api/student/id-card" own={{ show: t("Show my ID card"), alt: t("Your college ID card") }} />}
+          </Card>
+        ) : null}
 
         <Card title={t("Bank account")}>
           {bank.current ? (

@@ -306,6 +306,27 @@ export async function fallbackImage(
   });
 }
 
+export interface SignupRecord { passingYear: number; joinedAt: Date; card: { mime: string; scanStatus: "pending" | "clean"; keptUntil: Date | null } | null }
+
+/** What a student signed up with, for their own profile. No card once it has been deleted, or when they joined from a list. */
+export async function signupRecord(db: Db, personId: string): Promise<SignupRecord | null> {
+  const r = (await db.query<{ passing_year: number; activated_at: Date; image_mime: string | null; scan_status: "pending" | "clean"; image_delete_after: Date | null }>(
+    `SELECT s.passing_year, s.activated_at, a.image_mime, a.scan_status, a.image_delete_after FROM students s
+       LEFT JOIN fallback_applications a ON a.person_id = s.person_id AND a.status = 'approved' AND a.image_enc IS NOT NULL
+      WHERE s.person_id = $1`, [personId])).rows[0];
+  if (!r) return null;
+  return { passingYear: r.passing_year, joinedAt: r.activated_at, card: r.image_mime ? { mime: r.image_mime, scanStatus: r.scan_status, keptUntil: r.image_delete_after } : null };
+}
+
+/** The student's own ID card, while it is kept. */
+export async function ownCard(db: Db, personId: string, keys: Keys = getKeys()): Promise<{ bytes: Buffer; mime: string } | null> {
+  const a = (await db.query<{ image_enc: Buffer; image_mime: string; scan_status: string }>(
+    "SELECT image_enc, image_mime, scan_status FROM fallback_applications WHERE person_id = $1 AND status = 'approved' AND image_enc IS NOT NULL", [personId])).rows[0];
+  if (!a) return null;
+  if (a.scan_status !== "clean") throw new FileError("not_scanned", "This file is still being checked. Try again in a few minutes.", 409);
+  return { bytes: decryptBytes(await dataKey(db, personId, keys), personId, "fallback_image", a.image_enc), mime: a.image_mime };
+}
+
 /** Approve activates the student at once. Reject needs a reason the student will see. */
 export async function fallbackDecide(
   pool: Pool, p: { applicationId: string; adminId: string; decision: "approve" | "reject"; reason?: string }, ctx: Ctx = {}, now = new Date(), keys: Keys = getKeys(),
