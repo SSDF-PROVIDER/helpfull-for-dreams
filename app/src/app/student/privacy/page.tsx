@@ -1,7 +1,8 @@
 import { t } from "@/i18n";
-import { Alert, Card, LinkButton, PageHeader, fmtDate } from "@/components/ui";
+import { Alert, Card, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, studentNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
+import { DownloadButton } from "@/components/client/download-button";
 import { getPool } from "@/lib/db";
 import { requireStudent } from "@/lib/page-auth";
 import { ERASURE_GRACE_DAYS, erasureState } from "@/lib/privacy";
@@ -18,7 +19,11 @@ export default async function StudentPrivacy() {
       <div className="stack">
         <Card title={t("Download my data")}>
           <p>{t("Your details, bank account (last 4 digits), claims, payments, help requests and what you agreed to. Ready at once.")}</p>
-          <p><LinkButton href="/api/student/privacy/data?format=pdf" variant="secondary">{t("Download as PDF")}</LinkButton> <LinkButton href="/api/student/privacy/data?format=json" variant="secondary">{t("Download as JSON")}</LinkButton></p>
+          {/* saved from this page, never opened in its place: the installed app has no back button */}
+          <div className="row">
+            <DownloadButton href="/api/student/privacy/data?format=pdf" label={t("Download as PDF")} filename="my-data.pdf" />
+            <DownloadButton href="/api/student/privacy/data?format=json" label={t("Download as JSON")} filename="my-data.json" />
+          </div>
         </Card>
         <Card title={t("Erase my details")}>
           <p>{t("Your name, contact details, bank details and documents are erased for good, and your account is closed. The fund must keep its claim and payment records for {years} years after your last claim closes, so erasure happens only after that, and only once all your claims are closed.", { years: s.check.keepYears })}</p>

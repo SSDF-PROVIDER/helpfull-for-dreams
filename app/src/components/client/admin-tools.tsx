@@ -68,7 +68,7 @@ export function RollListImporter() {
             <details><summary>{t("See what changed")}</summary>
               <ul>{rep.changed.map((c) => <li key={c.line}>{t("Line {line} ({id}): {fields}", { line: c.line, id: c.id, fields: c.fields.join(", ") })}</li>)}</ul></details>
           ) : null}
-          <form onSubmit={confirm} className="stack">
+          <form method="post" onSubmit={confirm} className="stack">
             {rep.needsReason ? <TextField label={t("Why are passing years changing?")} name="reason" required hint={t("For example: year back for backlogs. This is kept in the audit log.")} /> : null}
             <div className="row"><Button type="submit" disabled={busy || rep.valid === 0}>{busy ? t("Please wait...") : t("Save this roll list")}</Button>
               <Button variant="secondary" onClick={() => setPreview(null)}>{t("Cancel")}</Button></div>
