@@ -59,8 +59,11 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - Not built yet: the fallback upload for students who do not match (#93), lost or changed phone (#22), and the screens.
 
 ## Sign-up with an ID card (decision 8d)
-- **There is no college list.** Every student signs up at `/student/signup` with their details and a photo of their college ID card (`POST /api/auth/student/fallback/start`, multipart), then enters the code sent to their email (`.../verify`). The right code opens the account and signs them in; **no admin approves it**. A sign-up that was never confirmed can simply be started again.
-- **What this does and does not prove:** the code proves the email. Nothing checks that the card is real, or that it matches the name and student ID typed. Admins can open the cards under **ID cards** for 90 days and suspend a student.
+- **There is no college list.** Every student signs up at `/student/signup` with their details and photos of both sides of their college ID card (`POST /api/auth/student/fallback/start`, multipart: `file` is the front, `back` the back), then enters the code sent to their email (`.../verify`). The right code opens the account and signs them in; **no admin approves it**. A sign-up that was never confirmed can simply be started again.
+- **The card is read automatically** (decision 8e, `src/lib/id-card.ts`, `card-signup.ts`), on this server with tesseract.js and zxing-wasm; no picture is sent anywhere. It must look like a Government College of Engineering, Erode card; the **barcode** must equal the typed student ID, the **name** must be on it, and the **batch** must end in the typed passing year. A card that does not fit gets no code, and the student is told what to fix. The front is kept 90 days; **the back is never stored**. If the college changes its card, update the patterns at the top of `id-card.ts`.
+- **What this does and does not prove:** it stops typing mistakes, random pictures, other colleges' cards and a second account for one card. It **cannot tell a genuine card from a fake or an edited picture**, or notice someone using another student's card.
+- **Testing without a real card:** `node e2e/make-test-card.mjs 23TST01 "TEST STUDENT" 2023 2027 <folder>` draws a made-up one. Never commit a real card.
+- Reading takes 3 to 14 seconds and about 200 MB of memory, one card at a time. Admins can open the cards under **ID cards** for 90 days and suspend a student.
 - Admin review below still applies to applications that were already waiting or had been sent back. The roll-list import still works at `/staff/admin/rolllist` but is no longer in the menu.
 
 ## Fallback sign-up and contact changes (issues #93 and #22)

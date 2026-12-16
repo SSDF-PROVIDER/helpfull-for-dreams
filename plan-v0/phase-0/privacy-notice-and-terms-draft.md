@@ -13,7 +13,7 @@
 | Mobile number and email | To send one-time codes and notices |
 | Bank details (holder name, account number, IFSC, UPI) and a passbook or cheque photo | To pay approved claims to you |
 | Claim details, bills and documents | To decide claims and check them |
-| Photo of your college ID card | To confirm you are a student. Deleted 90 days after you join. |
+| Photo of your college ID card | To confirm you are a student. Read automatically on our own server. The front is deleted 90 days after you join; the back is checked and not kept. |
 | Activity records | To keep the fund safe and traceable |
 
 **Who sees it.** Approvers see your name, student ID, claim and documents in a watermarked viewer. They never see your phone, email or full bank number. Sponsors see what they need to pay you. Admins see student records only. Health documents are shown only to a few cleared approvers. The college does not see your claims.

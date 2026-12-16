@@ -10,7 +10,7 @@ const fields = z.object({
 export async function readFallbackForm(req: Request, extraNames: string[]) {
   let form: FormData;
   try { form = await req.formData(); } catch { return null; }
-  const file = form.get("file");
+  const file = form.get("file"), back = form.get("back");
   if (!(file instanceof File)) return null;
   const raw: Record<string, string> = {};
   for (const [k, v] of form.entries()) if (typeof v === "string") raw[k] = v;
@@ -19,5 +19,5 @@ export async function readFallbackForm(req: Request, extraNames: string[]) {
   const extra: Record<string, string | undefined> = {};
   for (const n of extraNames) extra[n] = raw[n];
   if (extraNames.some((n) => !extra[n])) return null;
-  return { fields: parsed.data as Omit<FallbackInput, "studentId" | "file">, extra, file: Buffer.from(await file.arrayBuffer()) };
+  return { fields: parsed.data as Omit<FallbackInput, "studentId" | "file">, extra, file: Buffer.from(await file.arrayBuffer()), back: back instanceof File ? Buffer.from(await back.arrayBuffer()) : null };
 }

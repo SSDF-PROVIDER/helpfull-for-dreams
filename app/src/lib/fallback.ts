@@ -23,7 +23,7 @@ import type { RescanCount, Scanner } from "./virus-scan";
 
 /**
  * Sign-up with an ID card (decisions register 8d): there is no college list, so every student uploads a photo of
- * their ID card and confirms their email with a code. The right code opens the account at once (`proofSignupVerify`);
+ * their ID card, which is read and compared first (card-signup.ts), and confirms their email with a code. The right code opens the account at once (`proofSignupVerify`);
  * nobody approves it first. Admins can look at the card afterwards, while it is kept.
  *
  * An admin still decides applications that were already waiting or had been rejected when this changed (issue #93):
@@ -47,7 +47,7 @@ export interface FallbackInput {
   studentId: string; name: string; passingYear: number; mobile: string; email: string; password: string; proofType: string; file: Buffer;
 }
 
-function validate(i: FallbackInput, now: Date): { mobile: string; email: string; mime: string } {
+export function validateSignup(i: FallbackInput, now: Date): { mobile: string; email: string; mime: string } {
   const { mobile, email, problems: contact } = signupContact(i);
   const problems = [...passwordProblems(i.password), ...contact];
   const mime = detectMime(i.file);
@@ -61,7 +61,7 @@ function validate(i: FallbackInput, now: Date): { mobile: string; email: string;
 }
 
 /** Scans the file BEFORE any database transaction is open. Infected: refused. Scanner down: kept in quarantine. */
-async function scanProof(pool: Pool, deps: Deps, file: Buffer, ctx: Ctx, keys: Keys): Promise<"clean" | "pending"> {
+export async function scanProof(pool: Pool, deps: Deps, file: Buffer, ctx: Ctx, keys: Keys): Promise<"clean" | "pending"> {
   try { return await screenFile(deps.scanner ?? getScanner(), file); }
   catch (e) {
     if (e instanceof FileError) {
@@ -92,7 +92,7 @@ export type FallbackStart =
 export async function fallbackStart(
   pool: Pool, i: FallbackInput, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<FallbackStart> {
-  const v = validate(i, now);
+  const v = validateSignup(i, now);
   if (!(await allowRate(pool, "fallbackStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
   const scan = await scanProof(pool, deps, i.file, ctx, keys);
   const hash = await hashPassword(i.password);
@@ -215,7 +215,7 @@ function resubmitBlock(a: ResubmitRow | undefined): Resubmit | null {
 export async function fallbackResubmit(
   pool: Pool, p: { applicationToken: string } & Omit<FallbackInput, "studentId">, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<Resubmit> {
-  const v = validate({ ...p, studentId: "-" }, now);
+  const v = validateSignup({ ...p, studentId: "-" }, now);
   // Before spending a virus scan and a password hash on the upload, make sure the token is real and the application may be resubmitted.
   const tokenHash = hashToken(p.applicationToken);
   const early = (await pool.query<ResubmitRow>("SELECT id, person_id, status, attempt_no, mobile_verified FROM fallback_applications WHERE token_hash = $1", [tokenHash])).rows[0];

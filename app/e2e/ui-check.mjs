@@ -99,21 +99,29 @@ await flow("owner cannot approve their own request", async () => {
 
 await flow("a new student signs up with an ID card and is in at once, without an admin", async () => {
   const { c, p } = await newPage(null);
-  const id = `NEW${Date.now() % 1e8}`;
+  const id = `NEW${Date.now() % 1e8}`, name = "NILA NEWCOMER", year = new Date().getFullYear() + 2;
+  const { makeTestCard } = await import("./make-test-card.mjs");
+  const card = await makeTestCard({ id, name, from: year - 4, to: year });
   await p.goto(base + "/student/signup", { waitUntil: "networkidle" });
   await p.getByLabel("Student ID").fill(id); await p.getByLabel("Full name").fill("Nila Newcomer");
-  await p.getByLabel("Passing year").fill(String(new Date().getFullYear() + 2));
-  await p.getByLabel("Photo of your college ID card").setInputFiles({ name: "card.png", mimeType: "image/png", buffer: uniquePng() });
+  await p.getByLabel("Passing year").fill(String(year - 1));
+  await p.getByLabel("ID card: front").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: card.front });
+  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.back });
   await p.getByLabel("Mobile number").fill("9876543210"); await p.getByLabel("Email").fill("mistyped@example.org");
   await p.getByLabel("Choose a password").fill("correct horse battery staple");
-  await p.getByRole("button", { name: "Send me a code" }).click();
-  await text(p, "We sent a code to mistyped@example.org").waitFor({ timeout: 15000 });
+  const send = () => p.getByRole("button", { name: "Check my card and send a code" }).click();
+  await send();
+  await text(p, "is not the last year of the batch").waitFor({ timeout: 60000 });
+  ok(true, "sign-up: a detail that is not on the card is refused, and says which");
+  await scan(p, "sign-up: the card does not fit");
+  await p.getByLabel("Passing year").fill(String(year)); await send();
+  await text(p, "We sent a code to mistyped@example.org").waitFor({ timeout: 60000 });
   await scan(p, "sign-up: waiting for the code");
   await p.getByRole("button", { name: "Change my details" }).click();
   const email = `${id.toLowerCase()}@example.org`;
   ok((await p.getByLabel("Full name").inputValue()) === "Nila Newcomer", "sign-up: going back keeps what was typed");
-  await p.getByLabel("Email").fill(email); await p.getByRole("button", { name: "Send me a code" }).click();
-  await text(p, `We sent a code to ${email}`).waitFor({ timeout: 15000 });
+  await p.getByLabel("Email").fill(email); await send();
+  await text(p, `We sent a code to ${email}`).waitFor({ timeout: 60000 });
   if (process.env.DATABASE_URL) {
     const { default: pg } = await import("pg");
     const db = new pg.Client(process.env.DATABASE_URL); await db.connect();
