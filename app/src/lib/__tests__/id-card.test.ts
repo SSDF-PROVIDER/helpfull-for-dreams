@@ -57,6 +57,13 @@ describe("signs of editing: noted for a person, never a refusal", () => {
     expect(textFlags(front({ course: "B.E - CIVIL" }), ["23ECE01"])).toEqual(["roll_course"]);
     expect(textFlags(front({ course: "B.E - MECH", roll: "23ME01" }), ["23ME01"])).toEqual([]);
   });
+  it.each([["23CE01", "B.E - CIVIL"], ["24CSE112", "B.E - COMPUTER SCIENCE"], ["25IT08", "B.TECH - INFORMATION TECHNOLOGY"], ["24AD21", "B.TECH - AI & DS"], ["24CD05", "B.E - CSE (DS)"], ["25PE02", "M.E - POWER ELECTRONICS"], ["24MCA11", "MCA"], ["731123106001", "B.E - ECE"]])(
+    "every department's card fits itself: %s, %s", (roll, course) => expect(textFlags(front({ roll, course, batch: `20${/^2\d/.test(roll) ? roll.slice(0, 2) : 23} - 2029` }), [roll])).toEqual([]));
+  it("a very short name is found beside Name, and only there", () => {
+    expect(nameOnCard("Name : OM S\nCourse : B.E - ECE", "Om S")).toBe(true);
+    expect(nameOnCard("Name : RAVI S\nOM", "Om S")).toBe(false);
+    expect(nameOnCard("Name : OM S", "S")).toBe(false);
+  });
   it("nothing readable, or a roll number of another shape: nothing is noted", () => {
     expect(textFlags("", ["23ECE01"])).toEqual([]);
     expect(textFlags(front({ roll: "A1B2C3D" }), ["A1B2C3D"])).toEqual([]);

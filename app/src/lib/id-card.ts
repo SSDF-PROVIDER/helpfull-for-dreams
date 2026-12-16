@@ -33,7 +33,13 @@ export const isFront = (text: string): boolean => countOf(text.toUpperCase(), CO
 export const isBack = (text: string): boolean => countOf(text.toUpperCase(), BACK) >= 3;
 
 /** The typed name is printed on the card. Words that are on every card are not a name. */
-export const nameOnCard = (text: string, name: string): boolean => !nameWords(name).some((w) => PRINTED.has(w)) && nameInLines(text.split("\n"), name);
+export function nameOnCard(text: string, name: string): boolean {
+  const words = nameWords(name);
+  if (words.length > 0) return !words.some((w) => PRINTED.has(w)) && nameInLines(text.split("\n"), name);
+  const short = name.toUpperCase().split(/[^A-Z]+/).filter((w) => w.length === 2); // "Om S": looked for as it is, beside "Name" only
+  const lines = [...text.toUpperCase().matchAll(/NAME\W*([^\n]*)/g)].map((m) => m[1]!.split(/[^A-Z]+/));
+  return short.length > 0 && short.every((w) => lines.some((l) => l.includes(w)));
+}
 
 /** The last year of each "2023 - 2027" on the card. */
 export const batchEnds = (text: string): number[] => batches(text).map(([, end]) => end);
@@ -62,7 +68,6 @@ export const CARD_FLAGS = ["printed_roll", "roll_batch", "roll_course", "editor"
 export type CardFlag = (typeof CARD_FLAGS)[number];
 /** Letters and digits the reader confuses, made equal. */
 const alike = (v: string): string => cardId(v).replace(/[OQD]/g, "0").replace(/[IL]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2").replace(/G/g, "6");
-const within = (short: string, long: string): boolean => { let i = 0; for (const c of long) if (c === short[i]) i++; return i === short.length; };
 
 /** Whether the printed roll number is the barcode's: seen, another one read instead, or not read clearly. */
 function printedRoll(text: string, codes: string[]): "same" | "other" | "unread" {
@@ -81,8 +86,9 @@ export function textFlags(text: string, barcodes: string[]): CardFlag[] {
   if (!parts) return out;
   const starts = batches(text).map(([from]) => from % 100), joined = Number(parts[1]);
   if (starts.length > 0 && !starts.some((y) => Math.abs(y - joined) <= 1)) out.push("roll_batch"); // one year apart: joined in the second year
-  const courses = [...upper.matchAll(/COURSE\W*([^\n]*)/g)].map((m) => m[1]!.split(/[^A-Z]+/).filter((w) => w.length >= 2).at(-1)).filter((w): w is string => !!w && !["BE", "ME", "TECH", "MBA", "MCA"].includes(w));
-  if (courses.length > 0 && !courses.some((c) => within(parts[2]!, c) || within(c, parts[2]!))) out.push("roll_course"); // ME fits MECH
+  // Departments shorten their names in many ways (CE: CIVIL, AD: AI & DS, CS: COMPUTER SCIENCE), so only the first letter is compared.
+  const courses = [...upper.matchAll(/COURSE\W*([^\n]*)/g)].map((m) => m[1]!.split(/[^A-Z]+/).filter((w) => w.length >= 2 && !["BE", "ME", "TECH"].includes(w))).filter((w) => w.length > 0);
+  if (courses.length > 0 && !courses.some((words) => words.some((w) => alike(w[0]!) === alike(parts[2]![0]!)))) out.push("roll_course");
   return out;
 }
 
