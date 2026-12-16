@@ -25,7 +25,5 @@ if (owners.rows.length > 0 && !process.argv.includes("--force")) {
 }
 const invite = await createStaffInvite(pool, { invitedBy: null, name, email, roles });
 console.log(`Invite for ${email} (${roles.join(", ")}), valid until ${invite.expiresAt.toISOString()}`);
-console.log(`One-time token (give it to them privately; it is not stored in clear):\n${invite.token}`);
-console.log(`\n1. POST ${env.PUBLIC_BASE_URL}/api/auth/staff/invite/accept {token, password}  -> returns the authenticator secret`);
-console.log(`2. POST ${env.PUBLIC_BASE_URL}/api/auth/staff/invite/confirm {token, code}        -> activates the account`);
+console.log(`Open this link once, or give it to them privately (it is not stored in clear):\n${env.PUBLIC_BASE_URL}/staff/accept?token=${invite.token}`);
 await pool.end();

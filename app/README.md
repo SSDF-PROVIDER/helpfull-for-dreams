@@ -48,7 +48,7 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Sign in needs password AND authenticator code.** Every failure gets the same answer. 5 failures lock the account for 15 minutes; 20 failures from one address in 15 minutes blocks that address. A code cannot be used twice.
 - **Sessions:** HttpOnly, SameSite=Lax, Secure in production; 30 minutes idle, 12 hours absolute.
 - **Step-up:** signing in counts as a fresh check; after 10 minutes sensitive routes answer 403 `step_up_required` until `POST /api/auth/step-up` with a new code. Use `withPermission(action, handler, { stepUp: true })`.
-- **First owner:** run once from a shell with the app's settings: `npm run bootstrap-owner -- "Full Name" email owner,sponsor`. It prints a one-time token (needs the dev tools, so run it from a checkout or the build stage, not the slim runtime image).
+- **First owner:** run once from a shell with the app's settings: `npm run bootstrap-owner -- "Full Name" email owner,sponsor`. It prints a one-time link (needs the dev tools, so run it from a checkout or the build stage, not the slim runtime image).
 - Not built yet: the sign-in screens and the owner's screen for inviting staff (#29), sending the invite by email, and student sign-in (#20).
 
 ## Roll list and student sign-up (issues #21 and #20)
@@ -77,6 +77,9 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Two-person actions (`src/lib/two-person.ts`):** `requestAction` (one person asks) then `approveAndExecute` (a DIFFERENT person approves and the action runs in the same transaction, once). "Different" is the person id, so two roles or two accounts on one person count once, and the database also refuses an approval by the person who asked. Kinds are listed in `KINDS` (create sponsor/admin, approver create/limit/deactivate, rules change, daily limit, write-off, refund, reconciliation sign-off, resume payments); a test keeps them in step with the permission matrix. For "the confirmer is not the person who recorded it" use `assertDistinctPersons`. Requests expire after 7 days.
 - **Reference numbers (`src/lib/references.ts`):** `nextReference(db, kind)` inside the transaction that stores the record gives SSDF-2026-000123, PAY-, TOP-, RET-, WO-. One counter per kind and Indian calendar year; the database refuses any counter going down or being deleted.
 - **Versioned settings (`src/lib/settings.ts`):** every plan default (money in paise) is in a catalogue with limits. A sponsor proposes (`POST /api/settings/propose`), a different sponsor approves (`POST /api/settings/{id}/approve`), and that creates a new immutable version. A claim stores `stampRuleVersion(db)` when submitted and is always judged by `ruleSetVersion(db, thatVersion)`, so changing a cap never touches claims in flight.
+
+## Putting the real site online
+See `../deploy/README.md`: one server with HTTPS, the app, worker, database, virus scanner and encrypted backups.
 
 ## Scheduled jobs and notifications (issues #27 and #28)
 - **Worker:** `npm run worker` (docker compose starts one beside the app) runs every job that is due, every 15 seconds, and sends queued notifications on each pass. `npm run jobs:once` runs what is due once and exits. Jobs are listed in `src/lib/job-registry.ts`; a job does "everything due as of now", so a second run changes nothing. One row per job and schedule slot is kept in `job_runs`: a slot never runs twice (even with several workers), missed slots after downtime run once (or one by one for jobs that need it) and the skipped ones stay visible, a failed run is retried up to 5 times, and a run stuck mid-way is taken again after 10 minutes. Schedules are on India time. Feature issues add their jobs to the registry.
