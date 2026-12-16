@@ -310,7 +310,7 @@ export async function fallbackImage(
 }
 
 /** Signs of editing (CARD_FLAGS in id-card.ts), or the same picture on another account. */
-export type CardWarning = "printed_roll" | "roll_batch" | "roll_course" | "editor" | "same_picture";
+export type CardWarning = "typed_id" | "typed_name" | "typed_year" | "printed_roll" | "roll_batch" | "roll_course" | "editor" | "same_picture";
 export interface CardOnFile { applicationId: string; status: "clean" | "pending" | "gone"; warnings: CardWarning[] }
 
 /** The card a student joined with, for staff who check it. Null when they joined without one. */

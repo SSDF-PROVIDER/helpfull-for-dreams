@@ -7,15 +7,15 @@ import { detectMime } from "./file-check";
 import { nameInLines, nameWords } from "./identity";
 
 /**
- * Reads a student's college ID card and compares it with what they typed (decisions register 8e). Everything runs on this
+ * Reads a student's college ID card and accepts any card with the college's pattern (decisions register 8e, 8g). Everything runs on this
  * server: no picture is sent anywhere. It looks for the card of Government College of Engineering, Erode:
  *   front: the college's name, place, motto and phone; Name, Roll No. and Batch; a Code 128 barcode holding the roll number
  *   back:  D.O.B, B.Group, Address, Phone and the anti-ragging number
- * The roll number is taken only from the barcode: printed text is easily misread (O and 0), which would let one card open
- * two accounts. It cannot tell a genuine card from a well-made fake. Signs of editing are only noted (`cardFlags`), for the
- * sponsor who checks the bank account before the first payment (decision 8f).
+ * Every department's card has this pattern; only the details change. The typed details are not checked at sign-up. Details
+ * that differ and signs of editing are only noted (CARD_FLAGS), for the sponsor who checks the bank account before the first
+ * payment (decision 8f). The card's roll number is taken only from the barcode: printed text is easily misread (O and 0).
  */
-export const CARD_PROBLEMS = ["not_photo", "front", "back", "barcode", "student_id", "name", "batch", "passing_year"] as const;
+export const CARD_PROBLEMS = ["not_photo", "front", "back", "barcode"] as const;
 export type CardProblem = (typeof CARD_PROBLEMS)[number];
 export interface TypedDetails { studentId: string; name: string; passingYear: number }
 
@@ -46,25 +46,24 @@ export const batchEnds = (text: string): number[] => batches(text).map(([, end])
 const batches = (text: string): (readonly [number, number])[] =>
   [...text.matchAll(/\b(20\d{2})\s?[-–—~_]+\s?(20\d{2})\b/g)].map((m) => [Number(m[1]), Number(m[2])] as const).filter(([a, b]) => b - a >= 1 && b - a <= 7);
 
-/** What does not fit, from what was read. Empty: the card fits what was typed. */
-export function compareCard(read: { front: string; back: string; barcodes: string[] }, typed: TypedDetails): CardProblem[] {
-  const out: CardProblem[] = [];
-  if (!isFront(read.front)) out.push("front"); // nothing else on it means anything
-  else {
-    const codes = read.barcodes.map(cardId).filter(Boolean);
-    if (codes.length === 0) out.push("barcode");
-    else if (!codes.includes(cardId(typed.studentId))) out.push("student_id");
-    if (!nameOnCard(read.front, typed.name)) out.push("name");
-    const ends = batchEnds(read.front);
-    if (ends.length === 0) out.push("batch");
-    else if (!ends.includes(typed.passingYear)) out.push("passing_year");
-  }
-  if (!isBack(read.back)) out.push("back");
-  return out;
+/** Whether it is the college's card at all. What is written on it is not compared with what the student typed (decision 8g). Empty: accepted. */
+export function cardProblems(read: { front: string; back: string; barcodes: string[] }): CardProblem[] {
+  if (!isFront(read.front)) return ["front"]; // nothing else on it means anything
+  return [...(read.barcodes.some((c) => cardId(c) !== "") ? [] : ["barcode" as const]), ...(isBack(read.back) ? [] : ["back" as const])];
 }
 
-/** Signs of editing. They warn a person and never refuse a sign-up: a wrong guess must not lock out a real student. */
-export const CARD_FLAGS = ["printed_roll", "roll_batch", "roll_course", "editor"] as const;
+/** Typed details that are not on the card. Only for the sponsor: the sign-up is accepted all the same. */
+export function typedFlags(front: string, barcodes: string[], typed: TypedDetails): CardFlag[] {
+  const ends = batchEnds(front);
+  return [
+    ...(barcodes.map(cardId).includes(cardId(typed.studentId)) ? [] : ["typed_id" as const]),
+    ...(nameOnCard(front, typed.name) ? [] : ["typed_name" as const]),
+    ...(ends.length === 0 || ends.includes(typed.passingYear) ? [] : ["typed_year" as const]),
+  ];
+}
+
+/** What looks wrong: typed details that are not on the card, and signs of editing. They warn a person and never refuse a sign-up: a wrong guess must not lock out a real student. */
+export const CARD_FLAGS = ["typed_id", "typed_name", "typed_year", "printed_roll", "roll_batch", "roll_course", "editor"] as const;
 export type CardFlag = (typeof CARD_FLAGS)[number];
 /** Letters and digits the reader confuses, made equal. */
 const alike = (v: string): string => cardId(v).replace(/[OQD]/g, "0").replace(/[IL]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2").replace(/G/g, "6");
@@ -169,12 +168,12 @@ async function readBarcode(file: Buffer): Promise<string[]> {
 async function check(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardCheck> {
   const barcodes = await readBarcode(front);
   const frontText = await readText(front, isFront, (x) =>
-    compareCard({ front: x, back: "", barcodes }, typed).every((p) => p === "back" || p === "barcode" || p === "student_id") 
+    isFront(x) && typedFlags(x, barcodes, typed).every((f) => f === "typed_id") // reading again does not change the barcode
     && printedRoll(x, barcodes.map(cardId)) === "same" && textFlags(x, barcodes).length === 0); // a warning is read again before it is believed
   const backText = isFront(frontText) ? await readText(back, isBack, isBack) : "";
-  const problems = compareCard({ front: frontText, back: backText, barcodes }, typed);
-  if (problems.length > 0) return { problems: problems.includes("front") ? ["front"] : problems, flags: [], look: null }; // front: the back was not read, so nothing is said about it
-  return { problems, flags: [...textFlags(frontText, barcodes), ...((await savedByEditor(front)) ? ["editor" as const] : [])], look: await pictureLook(front) };
+  const problems = cardProblems({ front: frontText, back: backText, barcodes });
+  if (problems.length > 0) return { problems, flags: [], look: null };
+  return { problems, flags: [...typedFlags(frontText, barcodes, typed), ...textFlags(frontText, barcodes), ...((await savedByEditor(front)) ? ["editor" as const] : [])], look: await pictureLook(front) };
 }
 
 export class CardReaderBusy extends Error { constructor() { super("Too many ID cards are being read"); this.name = "CardReaderBusy"; } }
@@ -184,7 +183,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** `problems` refuse the sign-up; `flags` and `look` (pictureLook) are kept for the sponsor. */
 export interface CardCheck { problems: CardProblem[]; flags: CardFlag[]; look: Buffer | null }
 
-/** Reads both sides and says what does not fit what was typed. One card at a time, so a rush of sign-ups cannot take all the memory. */
+/** Reads both sides and says whether it is the college's card, and what a sponsor should look at. One card at a time, so a rush of sign-ups cannot take all the memory. */
 export async function checkIdCard(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardCheck> {
   const notPhoto: CardCheck = { problems: ["not_photo"], flags: [], look: null };
   if ([front, back].some((f) => !["image/jpeg", "image/png"].includes(detectMime(f) ?? ""))) return notPhoto;

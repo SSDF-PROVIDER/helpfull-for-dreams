@@ -16,8 +16,8 @@ export type CardSignupStart = FallbackStart | { status: "card_refused"; problems
 type ReadCard = (front: Buffer, back: Buffer, typed: TypedDetails) => Promise<CardCheck>;
 
 /**
- * Step 1 of signing up (decision 8e): both sides of the ID card are read and compared with what was typed. Only a card that
- * fits gets a code. The front is kept for 90 days; the back (home address, phone numbers) is checked and never stored.
+ * Step 1 of signing up (decision 8e): both sides of the ID card are read. Any card with the college's
+ * pattern gets a code; typed details that are not on it are only noted for the sponsor (decision 8g). The back (home address, phone numbers) is checked and never stored.
  */
 export async function cardSignupStart(
   pool: Pool, i: FallbackInput & { back: Buffer }, ctx: Ctx = {}, now = new Date(), deps: Deps & { readCard?: ReadCard } = { delivery: getDelivery() }, keys: Keys = getKeys(),
@@ -34,6 +34,6 @@ export async function cardSignupStart(
     await withTransaction(pool, (db) => appendAudit(db, { action: "fallback.card_refused", entityType: "signup", entityId: "unknown", reason: problems.join(", "), ...auditCtx(ctx) }, keys));
     return { status: "card_refused", problems };
   }
-  // Stored as the barcode has it, so one card cannot open a second account as "23ECE-01".
+  // Capitals and digits only, so one student ID cannot open a second account as "23ECE-01".
   return fallbackStart(pool, { ...input, studentId: cardId(input.studentId) }, ctx, now, deps, keys, card);
 }

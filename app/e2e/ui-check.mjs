@@ -104,17 +104,17 @@ await flow("a new student signs up with an ID card and is in at once, without an
   const card = await makeTestCard({ id, name, from: year - 4, to: year });
   await p.goto(base + "/student/signup", { waitUntil: "networkidle" });
   await p.getByLabel("Student ID").fill(id); await p.getByLabel("Full name").fill("Nila Newcomer");
-  await p.getByLabel("Passing year").fill(String(year - 1));
+  await p.getByLabel("Passing year").fill(String(year - 1)); // not the card's: accepted, and noted for the sponsor
   await p.getByLabel("ID card: front").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: card.front });
-  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.back });
+  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.front });
   await p.getByLabel("Mobile number").fill("9876543210"); await p.getByLabel("Email").fill("mistyped@example.org");
   await p.getByLabel("Choose a password").fill("correct horse battery staple");
   const send = () => p.getByRole("button", { name: "Check my card and send a code" }).click();
   await send();
-  await text(p, "is not the last year of the batch").waitFor({ timeout: 60000 });
-  ok(true, "sign-up: a detail that is not on the card is refused, and says which");
-  await scan(p, "sign-up: the card does not fit");
-  await p.getByLabel("Passing year").fill(String(year)); await send();
+  await text(p, "does not look like the back").waitFor({ timeout: 60000 });
+  ok(true, "sign-up: a picture that is not the back of the card is refused, and says so");
+  await scan(p, "sign-up: the card is refused");
+  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.back }); await send();
   await text(p, "We sent a code to mistyped@example.org").waitFor({ timeout: 60000 });
   await scan(p, "sign-up: waiting for the code");
   await p.getByRole("button", { name: "Change my details" }).click();

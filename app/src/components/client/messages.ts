@@ -71,15 +71,14 @@ export const CARD_PROBLEM: Record<string, string> = {
   front: tr("The front does not look like a Government College of Engineering, Erode ID card. Take a sharp photo of the whole card."),
   back: tr("The back does not look like the back of the college ID card. Take a sharp photo of the whole card."),
   barcode: tr("The barcode could not be read. Take the photo closer, without glare."),
-  student_id: tr("The student ID you typed is not the roll number on the card."),
-  name: tr("The name you typed was not found on the card. Type it as printed."),
-  batch: tr("The batch (for example 2023 - 2027) could not be read. Hold the card straight."),
-  passing_year: tr("The passing year you typed is not the last year of the batch on the card."),
 };
 export const cardProblemText = (code: string): string => t(CARD_PROBLEM[code] ?? code);
 
 /** Warnings about a student's ID card (CardWarning in src/lib/fallback.ts), for the staff who look at it. */
 export const CARD_WARNING: Record<string, string> = {
+  typed_id: tr("The student ID they typed is not the one in the card's barcode."),
+  typed_name: tr("The name they typed was not found on the card."),
+  typed_year: tr("The passing year they typed is not the last year of the batch on the card."),
   printed_roll: tr("The roll number printed on the card is not the one in its barcode."),
   roll_batch: tr("The roll number does not fit the batch on the card."),
   roll_course: tr("The roll number does not fit the course on the card."),

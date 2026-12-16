@@ -92,7 +92,7 @@ export function StudentSignup() {
     setBusy(false);
     if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : "") });
     else if (r.data.status === "otp_sent" && r.data.applicationToken) setSent({ token: r.data.applicationToken, email: String(f.get("email")) });
-    else if (r.data.status === "card_refused") setNote({ kind: "error", text: t("Your ID card does not fit what you typed, or could not be read."), list: (r.data.problems ?? []).map(cardProblemText) });
+    else if (r.data.status === "card_refused") setNote({ kind: "error", text: t("We could not read this as your college ID card."), list: (r.data.problems ?? []).map(cardProblemText) });
     else if (r.data.status === "busy") setNote({ kind: "warning", text: t("Many students are signing up right now. Please try again in a minute.") });
     else if (r.data.status === "not_available") setNote({ kind: "warning", text: t("That student ID already has an account. Please sign in, or use 'Forgot password'."), link: { href: "/student/login", label: t("Sign in") } });
     else if (r.data.status === "already_submitted") setNote({ kind: "warning", text: t("An admin is already checking an application for that student ID."), link: { href: "/student/signup/fallback", label: t("Check my application") } });
