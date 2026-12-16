@@ -5,7 +5,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Please run: sudo ./prepare-server.sh"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd); OWNER=${SUDO_USER:-root}
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q && apt-get install -yq docker.io docker-compose-v2 docker-buildx unattended-upgrades cron openssl python3 rclone
+apt-get update -q && apt-get install -yq docker.io docker-compose-v2 docker-buildx unattended-upgrades cron openssl python3
 systemctl enable --now docker cron
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 [ "$OWNER" = root ] || usermod -aG docker "$OWNER"

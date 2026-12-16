@@ -17,6 +17,7 @@
     "bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
     "jobs:once": "tsx scripts/run-due-jobs.ts",
     "worker": "tsx scripts/worker.ts",
+    "restore-check": "tsx scripts/restore-check.ts",
     "dlt-templates": "tsx scripts/dlt-templates.ts",
     "rule-values": "tsx scripts/rule-values.ts",
     "i18n:extract": "tsx scripts/i18n-extract.ts"
