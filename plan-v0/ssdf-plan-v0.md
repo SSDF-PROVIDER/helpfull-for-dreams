@@ -67,7 +67,7 @@ Status key used in this plan:
 | Edit student name after sign-up (contact and bank details can be changed only by the student, with a code and a 48 h wait) | | | 2nd approval | with 2nd approval | |
 | Review lost-access recovery requests (identity check; the new email comes from the student) | | | | ✔ | |
 | Import roll list; review fallback sign-up proofs | | | | ✔ | |
-| See ID card / proof image | own | | | during fallback review | |
+| See ID card / proof image | own | | beside a bank check | sign-up proofs, while kept | |
 | Categories, amounts, caps, auto-approve rule, grace days | | | ✔ (2 persons) | | |
 | Record donations, pay claims, confirm payments, import bank statement | | | ✔ | | |
 | Refunds, write-offs, reconciliation | | | ✔ (2 persons) | | |

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { appendAudit } from "./audit";
+import { appendAudit, logView } from "./audit";
 import { COOLING_OFF_MS } from "./contact";
 import { decryptValue, encryptValue, getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -9,6 +9,9 @@ import { getDelivery } from "./delivery";
 import { uploadDocument } from "./documents";
 import { DomainError } from "./domain-error";
 import { parseEnv } from "./env";
+import { cardOf, ownCard } from "./fallback";
+import type { CardOnFile } from "./fallback";
+import { holderDiffers } from "./identity";
 import { notify as notifyInApp } from "./notifications";
 import { auditCtx, checkOtp, issueOtp, notify } from "./otp";
 import type { Ctx, Deps } from "./otp";
@@ -22,8 +25,9 @@ import { withTransaction } from "./tx";
  *
  * - The student enters holder name, account number, IFSC, an optional UPI id and a photo of the passbook page or a
  *   cancelled cheque. Every entry is a new version; nothing is overwritten.
- * - A sponsor looks at the photo, adds the account as a beneficiary in net banking, and ticks "name matches". A
- *   mismatch goes to manual review. Only a verified version can be paid.
+ * - A sponsor looks at the photo and the student's ID card, adds the account as a beneficiary in net banking, and ticks
+ *   "name matches". This is where a fake ID card is stopped (decision 8f): when the holder is not the student, or the card
+ *   shows signs of editing, the sponsor must write why it is accepted. A mismatch goes to manual review. Only a verified version can be paid.
  * - A CHANGE is treated like a mobile change (risk #23, SIM swap then bank change): a code to the student's
  *   registered contacts, a new photo, a sponsor check, 48 hours of cooling-off, and an alert to the old mobile and
  *   email with "Not you? Report" (the contact-change mechanism, field "bank"). While a change is in progress no
@@ -161,6 +165,16 @@ export async function verifyBankChange(
 export interface BankCheckItem {
   versionId: string; studentPersonId: string; version: number; status: "pending_check" | "review"; holderName: string; accountNumber: string;
   ifsc: string; upiId: string | null; proofDocumentId: string; isChange: boolean; previousHolderName: string | null; createdAt: Date; checkNote: string | null;
+  student: { name: string | null; studentId: string | null; passingYear: number }; card: CardOnFile | null;
+  /** The account holder is not the student, as far as the names tell. */
+  nameDiffers: boolean;
+}
+
+/** The student behind some bank details, and whether the account or their ID card needs explaining. */
+async function studentBehind(db: Db, personId: string, holderName: string, keys: Keys): Promise<Pick<BankCheckItem, "student" | "card" | "nameDiffers">> {
+  const f = await getFields(db, personId, ["name", "student_id"], keys);
+  const passingYear = (await db.query<{ passing_year: number }>("SELECT passing_year FROM students WHERE person_id = $1", [personId])).rows[0]!.passing_year;
+  return { student: { name: f.name ?? null, studentId: f.student_id ?? null, passingYear }, card: await cardOf(db, personId), nameDiffers: holderDiffers(holderName, f.name ?? "") };
 }
 
 /** The sponsors' list of bank details to check, oldest first, with the full number to add as a beneficiary. */
@@ -173,10 +187,21 @@ export async function bankChecks(db: Db, keys: Keys = getKeys()): Promise<BankCh
     out.push({
       versionId: r.id, studentPersonId: r.student_person_id, version: r.version, status: r.status as "pending_check" | "review", ...d, ifsc: r.ifsc,
       proofDocumentId: r.proof_document_id, isChange: r.change_request_id !== null, previousHolderName: prev ? (await decrypt(db, prev, keys)).holderName : null,
-      createdAt: r.created_at, checkNote: r.check_note,
+      createdAt: r.created_at, checkNote: r.check_note, ...(await studentBehind(db, r.student_person_id, d.holderName, keys)),
     });
   }
   return out;
+}
+
+/** The student's ID card, only while their bank details wait for a check. */
+export async function bankCheckCard(pool: Pool, p: { versionId: string; sponsorPersonId: string }, ctx: Ctx = {}, keys: Keys = getKeys()): Promise<{ bytes: Buffer; mime: string }> {
+  return withTransaction(pool, async (db) => {
+    const v = (await db.query<{ student_person_id: string }>("SELECT student_person_id FROM bank_account_versions WHERE id = $1 AND status IN ('pending_check', 'review')", [p.versionId])).rows[0];
+    const card = v ? await ownCard(db, v.student_person_id, keys) : null;
+    if (!v || !card) throw new BankError("not_found", "There is no ID card to show for these bank details");
+    await logView(db, { actorPersonId: p.sponsorPersonId, actorRole: "sponsor", entityType: "document", entityId: (await cardOf(db, v.student_person_id))!.applicationId, subjectPersonId: v.student_person_id, ...(ctx.requestId ? { requestId: ctx.requestId } : {}), ...(ctx.ip ? { ip: ctx.ip } : {}), ...(ctx.device ? { device: ctx.device } : {}) }, keys);
+    return card;
+  });
 }
 
 /** The latest version of the photo for a version, to open with readDocumentVersion. */
@@ -203,6 +228,11 @@ export async function checkBankDetails(
     if (v.student_person_id === p.sponsorPersonId) throw new BankError("same_person", "You cannot check your own bank details");
     const note = p.note?.trim().slice(0, 500) || null;
     if (v.status === "review" && p.nameMatches && !note) throw new BankError("invalid", "Say why the details are accepted after the name did not match");
+    if (p.nameMatches && !note) {
+      const s = await studentBehind(db, v.student_person_id, (await decrypt(db, v, keys)).holderName, keys);
+      if (s.nameDiffers) throw new BankError("invalid", "The account holder's name is not the student's. Say why it is accepted");
+      if (s.card?.warnings.length) throw new BankError("invalid", "The ID card has a warning. Say why it is accepted");
+    }
     if (!p.nameMatches) {
       if (v.status === "review") throw new BankError("not_checkable", "Already in manual review: verify it with a note, or reject it");
       await db.query("UPDATE bank_account_versions SET status = 'review', checked_by = $2, checked_at = $3, check_note = $4 WHERE id = $1", [v.id, p.sponsorPersonId, now, note ?? "name does not match"]);

@@ -1,14 +1,20 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { bankChecks, bankProblems, checkBankDetails, closeFinishedBankChanges, myBankDetails, payeeFor, proofVersionId, rejectBankDetails, submitBankDetails, verifyBankChange } from "../bank";
+import { bankCheckCard, bankChecks, bankProblems, checkBankDetails, closeFinishedBankChanges, myBankDetails, payeeFor, proofVersionId, rejectBankDetails, submitBankDetails, verifyBankChange } from "../bank";
 import type { BankInput } from "../bank";
+import { cardSignupStart } from "../card-signup";
 import { reportChange } from "../contact";
+import { cardOf, proofSignupVerify, purgeExpiredProofs } from "../fallback";
+import { cardId } from "../id-card";
+import type { CardCheck } from "../id-card";
 import { readDocumentVersion } from "../documents";
+import { destroyPersonData } from "../personal-data";
 import { FakeScanner } from "../virus-scan";
 import { jpeg } from "./files";
-import { hasDb, hours, k, testPool } from "./helpers";
+import { PASSWORD, hasDb, hours, k, testPool, uid } from "./helpers";
 import { expectTruncateRefused } from "./truncate-helper";
-import { Capture, makeStaff, makeStudent } from "./students-helper";
+import { Capture, freshMobile, ip, makeStaff, makeStudent } from "./students-helper";
 
 const details = (over: Partial<BankInput> = {}): BankInput => ({ holderName: "Priya Sharma", accountNumber: "123456789012", ifsc: "SBIN0001234", upiId: "priya@okaxis", ...over });
 
@@ -88,6 +94,79 @@ describe.skipIf(!hasDb)("student bank details and sponsor verification (#60)", (
     await checkBankDetails(db, { versionId: again, sponsorPersonId: sponsor, nameMatches: false }, new Date(), k);
     await checkBankDetails(db, { versionId: again, sponsorPersonId: sponsor, nameMatches: true, note: "Spoke to the student; initial on the passbook" }, new Date(), k);
     expect(await payeeFor(db, s.personId, new Date(), k)).toMatchObject({ ok: true, versionId: again });
+  });
+
+  describe("a fake ID card is stopped here, before the first payment", () => {
+    const FITS: CardCheck = { problems: [], flags: [], look: null };
+    async function joinWithCard(card: Partial<CardCheck> = {}, file = jpeg(`front ${uid()}`)) {
+      const i = { studentId: `C${uid()}`, name: "Abhi Kumaran K", passingYear: 2029, mobile: freshMobile(), email: `${uid().toLowerCase()}@example.org`, password: PASSWORD, proofType: "id_card", file, back: jpeg("back") };
+      const d = new Capture(), now = new Date();
+      const r = await cardSignupStart(db, i, { ip: ip() }, now, { delivery: d, scanner: new FakeScanner(), readCard: async () => ({ ...FITS, ...card }) }, k);
+      if (r.status !== "otp_sent") throw new Error(r.status);
+      const v = await proofSignupVerify(db, { applicationToken: r.applicationToken, code: d.code("email", i.email) }, {}, now, k);
+      if (!v.ok || !v.joined) throw new Error("not joined");
+      return { personId: v.personId, file, studentId: cardId(i.studentId) };
+    }
+    const itemOf = async (personId: string) => (await bankChecks(db, k)).find((c) => c.studentPersonId === personId)!;
+    const accept = async (personId: string, note?: string) => checkBankDetails(db, { versionId: (await itemOf(personId)).versionId, sponsorPersonId: await makeStaff(db, "sponsor"), nameMatches: true, ...(note ? { note } : {}) }, new Date(), k);
+
+    it("the sponsor sees who the student is and opens their card, audited, only while the check is waiting", async () => {
+      const s = await joinWithCard(), sponsor = await makeStaff(db, "sponsor");
+      await submit(s.personId, { holderName: "K ABHI KUMARAN" });
+      const c = await itemOf(s.personId);
+      expect(c).toMatchObject({ student: { name: "Abhi Kumaran K", studentId: s.studentId, passingYear: 2029 }, nameDiffers: false, card: { status: "clean", warnings: [] } });
+      expect((await bankCheckCard(db, { versionId: c.versionId, sponsorPersonId: sponsor }, {}, k)).bytes.equals(s.file)).toBe(true);
+      expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'view' AND actor_person_id = $1 AND entity_id = $2", [sponsor, c.card!.applicationId])).rows).toHaveLength(1);
+      await accept(s.personId);
+      await expect(bankCheckCard(db, { versionId: c.versionId, sponsorPersonId: sponsor }, {}, k)).rejects.toMatchObject({ code: "not_found" });
+    });
+    it("an account in another name is accepted only with a reason", async () => {
+      const s = await joinWithCard();
+      await submit(s.personId, { holderName: "Ravi Chandran" });
+      expect((await itemOf(s.personId)).nameDiffers).toBe(true);
+      await expect(accept(s.personId)).rejects.toMatchObject({ code: "invalid" });
+      expect((await payeeFor(db, s.personId, new Date(), k)).ok).toBe(false);
+      expect(await accept(s.personId, "Father's account, confirmed by phone")).toMatchObject({ status: "verified" });
+    });
+    it("a card with a sign of editing is accepted only with a reason", async () => {
+      const s = await joinWithCard({ flags: ["printed_roll"] });
+      await submit(s.personId, { holderName: "Abhi Kumaran" });
+      expect((await itemOf(s.personId)).card!.warnings).toEqual(["printed_roll"]);
+      await expect(accept(s.personId)).rejects.toMatchObject({ code: "invalid" });
+      expect(await accept(s.personId, "Seen in person")).toMatchObject({ status: "verified" });
+    });
+    it("the same picture on a second account warns on both, also when it was saved again", async () => {
+      const look = randomBytes(256), near = Buffer.from(look.map((v) => Math.round(v * 0.9) + 3)); // darker, as saved by another app
+      const a = await joinWithCard({ look }), other = await joinWithCard({ look: randomBytes(256) });
+      expect((await cardOf(db, a.personId))!.warnings).toEqual([]);
+      const b = await joinWithCard({ look: near });
+      for (const p of [a, b]) expect((await cardOf(db, p.personId))!.warnings).toEqual(["same_picture"]);
+      expect((await cardOf(db, other.personId))!.warnings).toEqual([]);
+      await destroyPersonData(db, b.personId);
+      expect((await db.query("SELECT card_look FROM fallback_applications WHERE person_id = $1", [b.personId])).rows[0].card_look).toBeNull(); // erased with them
+      const c = await joinWithCard({}, jpeg("exactly the same file")), d = await joinWithCard({}, c.file);
+      for (const p of [c, d]) expect((await cardOf(db, p.personId))!.warnings).toEqual(["same_picture"]);
+    });
+    it("the card is kept past 90 days until a bank account is verified, and a year at most", async () => {
+      const day = (n: number) => hours(new Date(), 24 * n + 1);
+      const s = await joinWithCard(), never = await joinWithCard();
+      await purgeExpiredProofs(db, day(90), k);
+      expect((await cardOf(db, s.personId))!.status).toBe("clean");
+      await submit(s.personId, { holderName: "Abhi Kumaran" }); await accept(s.personId);
+      await purgeExpiredProofs(db, day(89), k);
+      expect((await cardOf(db, s.personId))!.status).toBe("clean");
+      await purgeExpiredProofs(db, day(90), k);
+      expect((await cardOf(db, s.personId))!.status).toBe("gone");
+      expect((await cardOf(db, never.personId))!.status).toBe("clean");
+      await purgeExpiredProofs(db, day(365), k);
+      expect((await cardOf(db, never.personId))!.status).toBe("gone");
+    });
+    it("a student from the old list has no card, and can still be checked", async () => {
+      const s = await makeStudent(db);
+      await submit(s.personId);
+      expect((await itemOf(s.personId)).card).toBeNull();
+      expect(await accept(s.personId)).toMatchObject({ status: "verified" });
+    });
   });
 
   it("a change needs the code, holds every payment while it is checked, and the new account waits 48 hours", async () => {

@@ -14,8 +14,12 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 | 6 | Which bank, and its statement CSV and bulk-upload formats | Pick on corporate net banking with maker-checker and CSV export (college-and-bank-checklists.md) | Founders | Open |
 | 7 | Bank statement upload frequency | Weekly (daily if payments exceed about 5 a day) | Sponsors | **Agreed** (weekly) |
 | 8 | Sign-up identity check | **Agreed:** roll list + a second secret (date of birth or admission number) + fallback upload (ID card, marksheet, fee receipt or bonafide) reviewed by admin for exceptions. Ask the college which secret it can supply, and for mobile numbers. | College | Changed: the college will not provide a roll list (see 8a) |
-| 8a | How students get on a list, since the college will not provide a roll list or an agreement | The team builds its own list (a CSV with the same columns, imported by an admin), or every student uses the fallback sign-up (see README, "Without a college roll list") | Founders | Open: pick the way |
+| 8a | How students get on a list, since the college will not provide a roll list or an agreement | The team builds its own list (a CSV with the same columns, imported by an admin), or every student uses the fallback sign-up (see README, "Without a college roll list") | Founders | Decided: neither, see 8d |
 | 8b | Under-18 students | **Agreed:** rare; handled on paper by a sponsor outside the app. Lawyer to confirm. | Lawyer | Agreed |
+| 8d | Sign-up without a college list | **Agreed (2026-12-15):** every student uploads a photo of their ID card and confirms their email with a code. The account opens at once, with no admin approval. Replaces 8 and 8a. | Founders | **Agreed** |
+| 8e | Checking the ID card | **Agreed (2026-12-16):** automatic. The app reads both sides on its own server and compares the barcode (student ID), name and batch with what was typed. It cannot recognise a fake or edited card. The back is not stored. | Founders | **Agreed** |
+| 8f | Fake ID cards | **Agreed (2026-12-16):** before the first payment the sponsor's existing bank check also shows the ID card and the student's name. An account in another name, or a card with signs of editing, needs a written reason. The card is kept until 90 days have passed and a bank account is verified, a year at most. | Founders | **Agreed** |
+| 8g | Typed details at sign-up | **Agreed (2026-12-16):** any card with the college's pattern is accepted. The typed student ID, name and passing year are not compared with the card at sign-up (changes 8e). Differences are shown to the sponsor at the bank check (8f). Known risk: someone can sign up with another student's ID, and that student then cannot until an admin corrects it. | Founders | **Agreed** |
 | 8c | How messages and codes reach people | **Agreed (2026-12-10):** in the app and by email only. No SMS and no WhatsApp (both need a registered entity and cost money; email is free at SSDF's size). So email is required at sign-up. | Founders | **Agreed** |
 
 ## Rule values to confirm (plan section 18, item 9)
@@ -78,7 +82,7 @@ These are **every** value the app can be set to, with the starting value it ship
 **The pilot limits cannot both be set with what the app has today.** The daily limit can: change the `daily_payment_limit_paise` rule above to ₹20,000 (and raise it when the pilot ends). A limit **per claim** cannot: a category's **Max** is a total over its support period (monthly, per semester, per year, one time) and only "per incident" categories apply it to each claim. Also, **Min** can never be above Max, and several starting categories have a Min above ₹2,000 (Academic Fees ₹5,000, Tools ₹3,000, Digital Access ₹10,000). So a ₹2,000-per-claim pilot would mean either lowering those categories' Min, Typical and Max (which also caps what a student can get in a whole period, not per claim), or asking for a per-claim cap to be built. Decide which before the pilot.
 
 ## Decisions already made (for reference)
-- Sign-up is automatic from the college roll list. No admin approval, no program, no year of study.
+- Sign-up is automatic with an ID card photo and an email code (8d). No college list, no admin approval, no program, no year of study.
 - No payments to institutions. Every payment goes to the student's own verified bank account.
 - No yearly cap per student. Each category's Max applies per support period.
 - Courses are never auto-approved, approved by a sponsor, and paid in two parts.

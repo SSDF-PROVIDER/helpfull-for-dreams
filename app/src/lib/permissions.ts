@@ -38,7 +38,7 @@ export const MATRIX = {
   "student.edit_name": { row: "Edit student name after sign-up", grants: { sponsor: { twoPerson: true }, admin: { twoPerson: true } } },
   "account.recovery_review": { row: "Review lost-access recovery requests (identity check)", grants: { admin: {} } },
   "rolllist.import_and_review_proofs": { row: "Import roll list; review fallback sign-up proofs", grants: { admin: {} } },
-  "student.view_proof_image": { row: "See ID card / proof image", grants: { student: { scope: "own" }, admin: { scope: "limited", note: "during fallback review only" } } },
+  "student.view_proof_image": { row: "See ID card / proof image", grants: { student: { scope: "own" }, sponsor: { scope: "limited", note: "beside a bank check only" }, admin: { scope: "limited", note: "sign-up proofs only, while they are kept" } } },
   "rules.manage": { row: "Categories, amounts, caps, auto-approve rule, grace days", grants: { sponsor: { twoPerson: true } } },
   "money.record_pay_confirm": { row: "Record donations, pay claims, confirm payments, import bank statement", grants: { sponsor: {} } },
   "money.refund_writeoff_reconcile": { row: "Refunds, write-offs, reconciliation", grants: { sponsor: { twoPerson: true } } },

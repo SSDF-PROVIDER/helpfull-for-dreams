@@ -64,3 +64,25 @@ export function errorText(code: string | undefined, serverMessage?: string): str
   if (code && BY_CODE[code]) return t(BY_CODE[code]!);
   return serverMessage ?? t("Something went wrong. Please try again.");
 }
+
+/** What was wrong with an ID card (the codes are CARD_PROBLEMS in src/lib/id-card.ts), and what to do about it. */
+export const CARD_PROBLEM: Record<string, string> = {
+  not_photo: tr("Each side must be a JPEG or PNG photo that opens."),
+  front: tr("The front does not look like a Government College of Engineering, Erode ID card. Take a sharp photo of the whole card."),
+  back: tr("The back does not look like the back of the college ID card. Take a sharp photo of the whole card."),
+  barcode: tr("The barcode could not be read. Take the photo closer, without glare."),
+};
+export const cardProblemText = (code: string): string => t(CARD_PROBLEM[code] ?? code);
+
+/** Warnings about a student's ID card (CardWarning in src/lib/fallback.ts), for the staff who look at it. */
+export const CARD_WARNING: Record<string, string> = {
+  typed_id: tr("The student ID they typed is not the one in the card's barcode."),
+  typed_name: tr("The name they typed was not found on the card."),
+  typed_year: tr("The passing year they typed is not the last year of the batch on the card."),
+  printed_roll: tr("The roll number printed on the card is not the one in its barcode."),
+  roll_batch: tr("The roll number does not fit the batch on the card."),
+  roll_course: tr("The roll number does not fit the course on the card."),
+  editor: tr("The photo was saved by a picture editing program."),
+  same_picture: tr("Another student signed up with the same, or nearly the same, picture."),
+};
+export const cardWarningText = (code: string): string => t(CARD_WARNING[code] ?? code);

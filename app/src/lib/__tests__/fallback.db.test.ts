@@ -6,7 +6,7 @@ import { sha256Hex } from "../file-check";
 import { destroyPersonData } from "../personal-data";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
+import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, joinedWithCard, ownCard, proofSignupVerify, signupRecord, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
 import type { FallbackInput } from "../fallback";
 import { findPersonByLookup, getField } from "../personal-data";
 import { resolveSession } from "../sessions";
@@ -186,6 +186,95 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
   it("a second application for the same new student ID is refused while one exists", async () => {
     const { i } = await submitted();
     expect(await fallbackStart(db, { ...i, file: JPEG() }, { ip: ip() }, new Date(), { delivery: new Capture() }, k)).toEqual({ status: "already_submitted" });
+  });
+
+  describe("signing up with an ID card: no list and no admin approval", () => {
+    async function begin(over: Partial<FallbackInput> = {}, scanner: Scanner = new FakeScanner(), now = new Date()) {
+      const d = new Capture(); const i = input(over);
+      const r = await fallbackStart(db, i, { ip: ip() }, now, { delivery: d, scanner }, k);
+      if (r.status !== "otp_sent") throw new Error(`start: ${r.status}`);
+      return { i, d, now, token: r.applicationToken, code: () => d.code("email", i.email) };
+    }
+    async function joined(over: Partial<FallbackInput> = {}, scanner: Scanner = new FakeScanner()) {
+      const b = await begin(over, scanner);
+      const r = await proofSignupVerify(db, { applicationToken: b.token, code: b.code() }, {}, b.now, k);
+      if (!r.ok || !r.joined) throw new Error("did not join");
+      return { ...b, session: r.token, personId: r.personId, card: (await joinedWithCard(db, 500, k)).find((c) => c.studentId === b.i.studentId)! };
+    }
+
+    it("the right code opens the account and signs the student in, and no admin is asked", async () => {
+      const admin = await makeAdmin(db);
+      const { i, now, session, personId } = await joined();
+      expect(await resolveSession(db, session, mins(now, 1))).toMatchObject({ personId, roles: ["student"] });
+      expect((await db.query("SELECT status, source, passing_year FROM students WHERE person_id = $1", [personId])).rows[0]).toEqual({ status: "active", source: "fallback", passing_year: 2029 });
+      expect(await getField(db, personId, "name", k)).toBe("New Admission");
+      expect((await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, mins(now, 1), k)).ok).toBe(true);
+      expect((await fallbackQueue(db, k)).some((q) => q.entered.studentId === i.studentId)).toBe(false);
+      expect((await db.query("SELECT 1 FROM notifications WHERE person_id = $1", [admin])).rows).toHaveLength(0);
+      expect(await verifyChain(db)).toMatchObject({ ok: true });
+    });
+    it("a wrong code opens nothing, and a code works once", async () => {
+      const { i, token, now, code } = await begin();
+      const wrong = code() === "000000" ? "111111" : "000000";
+      expect(await proofSignupVerify(db, { applicationToken: token, code: wrong }, {}, now, k)).toEqual({ ok: false });
+      expect((await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, now, k)).ok).toBe(false);
+      expect(await proofSignupVerify(db, { applicationToken: token, code: code() }, {}, now, k)).toMatchObject({ ok: true, joined: true });
+      expect(await proofSignupVerify(db, { applicationToken: token, code: code() }, {}, now, k)).toEqual({ ok: false });
+    });
+    it("a sign-up that was never confirmed can be started again, for example after a mistyped email; the first code then opens nothing", async () => {
+      const first = await begin();
+      const second = await begin({ studentId: first.i.studentId }, new FakeScanner(), mins(first.now, 2));
+      expect(await proofSignupVerify(db, { applicationToken: first.token, code: first.code() }, {}, second.now, k)).toEqual({ ok: false });
+      const r = await proofSignupVerify(db, { applicationToken: second.token, code: second.code() }, {}, second.now, k);
+      expect(r).toMatchObject({ ok: true, joined: true });
+      if (r.ok && r.joined) expect(await getField(db, r.personId, "email", k)).toBe(second.i.email);
+    });
+    it("a student ID that already has an account is refused", async () => {
+      const { i } = await joined();
+      expect(await fallbackStart(db, input({ studentId: i.studentId }), { ip: ip() }, new Date(), { delivery: new Capture() }, k)).toEqual({ status: "not_available" });
+    });
+    it("an application an admin sent back goes to the admin again: starting over or a new email does not skip them", async () => {
+      const { i, item, token, now } = await submitted();
+      await fallbackDecide(db, { applicationId: item.id, adminId: await makeAdmin(db), decision: "reject", reason: "not your card" }, {}, now, k);
+      expect(await fallbackStart(db, { ...i, file: JPEG() }, { ip: ip() }, mins(now, 1), { delivery: new Capture() }, k)).toEqual({ status: "already_submitted" });
+      const d = new Capture(); const email = `${uid().toLowerCase()}@example.org`;
+      expect(await fallbackResubmit(db, { ...i, email, applicationToken: token }, {}, mins(now, 5), { delivery: d }, k)).toEqual({ status: "otp_sent" });
+      expect(await proofSignupVerify(db, { applicationToken: token, code: d.code("email", email) }, {}, mins(now, 6), k)).toEqual({ ok: true, joined: false });
+      expect((await fallbackQueue(db, k)).some((q) => q.entered.studentId === i.studentId)).toBe(true);
+    });
+    it("an admin can open the card of a student who joined, audited, until it is deleted", async () => {
+      const { card, now } = await joined();
+      const admin = await makeAdmin(db);
+      expect((await fallbackImage(db, { applicationId: card.id, adminId: admin }, {}, k)).mime).toBe("image/jpeg");
+      expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'view' AND actor_person_id = $1 AND entity_id = $2", [admin, card.id])).rows).toHaveLength(1);
+      await purgeExpiredProofs(db, hours(now, 24 * 365 + 1), k);
+      await expect(fallbackImage(db, { applicationId: card.id, adminId: admin }, {}, k)).rejects.toMatchObject({ code: "not_viewable" });
+      expect((await joinedWithCard(db, 500, k)).some((c) => c.id === card.id)).toBe(false);
+    });
+    it("a student sees their own sign-up details and card, never another student's, until the card is deleted", async () => {
+      const file = JPEG("my own card");
+      const me = await joined({ file }), other = await joined();
+      expect(await signupRecord(db, me.personId)).toMatchObject({ passingYear: 2029, card: { mime: "image/jpeg", scanStatus: "clean" } });
+      expect((await ownCard(db, me.personId, k))!.bytes.equals(file)).toBe(true);
+      expect((await ownCard(db, other.personId, k))!.bytes.equals(file)).toBe(false);
+      await purgeExpiredProofs(db, hours(me.now, 24 * 365 + 1), k);
+      expect(await ownCard(db, me.personId, k)).toBeNull();
+      expect((await signupRecord(db, me.personId))!.card).toBeNull();
+      const fromList = await makeStudent(db);
+      expect(await ownCard(db, (await findPersonByLookup(db, "student_id", fromList.id, k))!, k)).toBeNull();
+    });
+    it("scanner down: the student still joins, the card cannot be opened yet, and a virus found later removes only the card", async () => {
+      const down = new FakeScanner(); down.down = true;
+      const { i, card, now } = await joined({ file: infectedJpeg() }, down);
+      expect(card.scanStatus).toBe("pending");
+      await expect(fallbackImage(db, { applicationId: card.id, adminId: await makeAdmin(db) }, {}, k)).rejects.toMatchObject({ code: "not_scanned" });
+      await rescanPendingProofs(db, { scanner: new FakeScanner() }, now, k);
+      expect((await db.query("SELECT status, scan_status, image_enc FROM fallback_applications WHERE id = $1", [card.id])).rows[0]).toEqual({ status: "approved", scan_status: "infected", image_enc: null });
+      expect((await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, mins(now, 1), k)).ok).toBe(true);
+    });
+    it("a passing year far in the future is refused: nobody checks it, and it decides how long someone can claim", async () => {
+      await expect(begin({ passingYear: new Date().getUTCFullYear() + FALLBACK.maxYearsAhead + 1 })).rejects.toMatchObject({ code: "invalid_input", details: ["passing year is not valid"] });
+    });
   });
 
   describe("virus check on the proof picture", () => {
