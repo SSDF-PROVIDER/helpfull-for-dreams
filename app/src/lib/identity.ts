@@ -5,6 +5,13 @@ export function nameKey(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean).sort().join(" ");
 }
 
+/**
+ * The same rule as `normalizeMobile`, for a form's `pattern`, so the browser refuses "12335" before anything is sent.
+ * An optional +91, 91 or 0, then 10 digits starting 6-9; spaces and dashes allowed between digits. Written for the
+ * browser's `v` flag (hyphens escaped). The test checks it agrees with `normalizeMobile`.
+ */
+export const MOBILE_PATTERN = String.raw`(?:\+?91|0)?[\s\-]*[6-9](?:[\s\-]*[0-9]){9}`;
+
 /** Indian mobile number as 10 digits, or null when it isn't one. Accepts +91, 91 and 0 prefixes. */
 export function normalizeMobile(raw: string): string | null {
   let d = raw.replace(/\D/g, "");

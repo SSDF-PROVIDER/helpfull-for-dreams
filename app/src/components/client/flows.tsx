@@ -7,6 +7,7 @@ import { Alert, Button, CheckboxField, FileField, SelectField, TextAreaField, Te
 import { ApiForm } from "./api-form";
 import { useApi } from "./api";
 import { errorText } from "./messages";
+import { MOBILE_PATTERN } from "@/lib/identity";
 
 /** Moves keyboard and screen-reader focus to a message when it appears. */
 function useFocusOnChange(dep: unknown) {
@@ -45,13 +46,13 @@ export function AcceptInvite({ token }: { token: string }) {
     <div className="stack">
       <div ref={ref} tabIndex={-1}>{error ? <Alert kind="error" title={error} /> : null}</div>
       {!setup ? (
-        <form onSubmit={password} className="stack">
+        <form method="post" onSubmit={password} className="stack">
           <h2>{t("Step 1 of 2: choose a password")}</h2>
           <TextField label={t("Password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters. A few words together make a strong password.")} />
           <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Continue")}</Button>
         </form>
       ) : (
-        <form onSubmit={code} className="stack">
+        <form method="post" onSubmit={code} className="stack">
           <h2>{t("Step 2 of 2: set up your authenticator app")}</h2>
           <ol>
             <li>{t("Install an authenticator app (for example Google Authenticator or Microsoft Authenticator).")}</li>
@@ -70,6 +71,9 @@ export function AcceptInvite({ token }: { token: string }) {
 }
 
 // ---- student: sign up with the roll list, then confirm the code ----
+/** The browser refuses a number that is not an Indian mobile (the server checks again with the same rule). */
+const mobileRule = () => ({ pattern: MOBILE_PATTERN, title: t("10 digits starting with 6, 7, 8 or 9, for example 9876543210"), hint: t("10 digits starting with 6, 7, 8 or 9, for example 9876543210.") });
+
 export function StudentSignup() {
   const router = useRouter();
   const call = useApi();
@@ -105,18 +109,18 @@ export function StudentSignup() {
         {note ? <Alert kind={note.kind} title={note.text}>{note.fallback ? <p><Link href="/student/signup/fallback">{t("Send my ID card or marksheet")}</Link></p> : null}</Alert> : null}
       </div>
       {!signupToken ? (
-        <form onSubmit={start} className="stack">
+        <form method="post" onSubmit={start} className="stack">
           <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} />
           <TextField label={t("Full name")} name="name" required autoComplete="name" />
           <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required hint={t("The year you finish, for example 2027.")} />
           <TextField label={t("Date of birth or admission number")} name="secondSecret" required autoComplete="off" hint={t("Whichever the college has on its list.")} />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" />
+          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
           <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
           <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Send me a code")}</Button>
         </form>
       ) : (
-        <form onSubmit={verify} className="stack">
+        <form method="post" onSubmit={verify} className="stack">
           <Alert kind="success" title={t("We sent you a code.")} />
           <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
           <Button type="submit" disabled={busy}>{busy ? t("Checking...") : t("Create my account")}</Button>
@@ -155,12 +159,12 @@ export function ForgotPassword() {
     <div className="stack">
       <div ref={ref} tabIndex={-1}>{note ? <Alert kind={note.kind} title={note.text} /> : null}</div>
       {!studentId ? (
-        <form onSubmit={start} className="stack">
+        <form method="post" onSubmit={start} className="stack">
           <TextField label={t("Student ID")} name="studentId" required autoComplete="off" />
           <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Send me a code")}</Button>
         </form>
       ) : (
-        <form onSubmit={reset} className="stack">
+        <form method="post" onSubmit={reset} className="stack">
           <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
           <TextField label={t("New password")} name="newPassword" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
           <Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Set my new password")}</Button>
@@ -206,11 +210,11 @@ export function FallbackSignup() {
     <div className="stack">
       <div ref={ref} tabIndex={-1}>{note ? <Alert kind={note.kind} title={note.text} /> : null}</div>
       {!token ? (
-        <form onSubmit={send} className="stack">
+        <form method="post" onSubmit={send} className="stack">
           <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} />
           <TextField label={t("Full name")} name="name" required autoComplete="name" />
           <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" />
+          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
           <TextField label={t("Email")} name="email" type="email" required autoComplete="email" hint={t("We send your code and all messages about your claims and payments here.")} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" hint={t("At least 12 characters.")} />
           <SelectField label={t("What are you sending?")} name="proofType" options={PROOFS()} required />
@@ -218,7 +222,7 @@ export function FallbackSignup() {
           <Button type="submit" disabled={busy}>{busy ? t("Sending...") : t("Send and get a code")}</Button>
         </form>
       ) : (
-        <form onSubmit={verify} className="stack">
+        <form method="post" onSubmit={verify} className="stack">
           <Alert kind="success" title={t("We sent a code to your email.")} />
           <TextField label={t("6-digit code")} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
           <Button type="submit" disabled={busy}>{busy ? t("Checking...") : t("Confirm")}</Button>
@@ -259,12 +263,12 @@ export function ApplicationStatus() {
       {note ? <Alert kind="info" title={note} /> : null}
       {status.status === "approved" ? <p><Link className="btn" href="/student/login">{t("Sign in")}</Link></p> : null}
       {status.canResubmit ? (
-        <form onSubmit={resend} className="stack">
+        <form method="post" onSubmit={resend} className="stack">
           <h2>{t("Fix it and send again")}</h2>
           <p className="muted">{t("You can send again {n} more times.", { n: status.resubmissionsLeft })}</p>
           <TextField label={t("Full name")} name="name" required />
           <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required />
-          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required />
+          <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required {...mobileRule()} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" />
           <SelectField label={t("What are you sending?")} name="proofType" options={PROOFS()} required />
           <FileField label={t("Photo or file of your proof")} name="file" required />

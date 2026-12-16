@@ -39,7 +39,7 @@ export function BatchMaker({ claims, modes, formats }: { claims: BatchCandidate[
   }
 
   return (
-    <form onSubmit={make} className="stack">
+    <form method="post" onSubmit={make} className="stack">
       {state.kind === "error" ? <Alert kind="error" title={state.text} /> : null}
       {state.kind === "done" ? (
         <Alert kind="success" title={state.text}>

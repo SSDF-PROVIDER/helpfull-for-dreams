@@ -100,7 +100,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
   }
 
   return (
-    <form onSubmit={submit} className="stack" noValidate={false}>
+    <form method="post" onSubmit={submit} className="stack" noValidate={false}>
       <div ref={msg} tabIndex={-1} aria-live="polite">
         {state.kind === "error" ? <Alert kind="error" title={state.text}>{state.problems?.length ? <ul>{state.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}</Alert> : null}
         {state.kind === "done" && state.text ? <Alert kind="success" title={state.text} /> : null}

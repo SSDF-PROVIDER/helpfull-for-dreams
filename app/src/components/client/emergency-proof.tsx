@@ -27,7 +27,7 @@ export function EmergencyProofForm({ claimId, more = false }: { claimId: string;
   }
 
   return (
-    <form onSubmit={send} className="stack">
+    <form method="post" onSubmit={send} className="stack">
       {state.kind === "error" ? <Alert kind="error" title={state.text} /> : null}
       <FileField label={more ? t("Send more proof or another page") : t("Photo or PDF of your proof")} name="file" required />
       <div><Button type="submit" disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : t("Send proof")}</Button></div>

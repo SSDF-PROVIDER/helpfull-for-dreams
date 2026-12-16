@@ -45,7 +45,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={ask}>
       {children}
       <dialog ref={dialog} className="dialog" aria-labelledby="stepup-title">
-        <form onSubmit={submit} className="stack">
+        <form method="post" onSubmit={submit} className="stack">
           <h2 id="stepup-title">{t("Confirm it is you")}</h2>
           <p>{t("Enter the 6-digit code from your authenticator app. This keeps sensitive actions safe.")}</p>
           {error ? <Alert kind="error" title={error} /> : null}
