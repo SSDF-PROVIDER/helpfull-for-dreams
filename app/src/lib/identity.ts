@@ -12,6 +12,32 @@ export function nameKey(name: string): string {
  */
 export const MOBILE_PATTERN = String.raw`(?:\+?91|0)?[\s\-]*[6-9](?:[\s\-]*[0-9]){9}`;
 
+const letters = (v: string): string => v.toUpperCase().normalize("NFKD").replace(/[^A-Z]/g, "");
+
+/** True when `word` is in `text` with at most `slips` wrong, missing or extra letters. */
+function contains(text: string, word: string, slips: number): boolean {
+  let row = new Array<number>(text.length + 1).fill(0); // a match may start anywhere
+  for (let i = 1; i <= word.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= text.length; j++) next[j] = Math.min(row[j - 1]! + (word[i - 1] === text[j - 1] ? 0 : 1), row[j]! + 1, next[j - 1]! + 1);
+    row = next;
+  }
+  return Math.min(...row) <= slips;
+}
+
+/** The full words of a name, in capitals. Initials are left out, as people write them differently. */
+export const nameWords = (name: string): string[] => name.split(/[\s.]+/).map(letters).filter((w) => w.length >= 3);
+
+/** Every full word of `name` is in one of the `lines`. A long word may have a misread or misspelt letter. False when the name has no full word. */
+export function nameInLines(lines: string[], name: string): boolean {
+  const words = nameWords(name), in_ = lines.map(letters).filter(Boolean);
+  return words.length > 0 && words.every((w) => in_.some((l) => contains(l, w, w.length >= 10 ? 2 : w.length >= 6 ? 1 : 0)));
+}
+
+/** Whether a bank account holder's name is not the student's: another person's account, or someone using the student's card. */
+export const holderDiffers = (holder: string, student: string): boolean =>
+  nameWords(student).length > 0 ? !nameInLines([holder], student) : nameKey(holder) !== nameKey(student);
+
 /** Indian mobile number as 10 digits, or null when it isn't one. Accepts +91, 91 and 0 prefixes. */
 export function normalizeMobile(raw: string): string | null {
   let d = raw.replace(/\D/g, "");

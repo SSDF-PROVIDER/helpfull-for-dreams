@@ -4,6 +4,7 @@ import { Alert, Card, EmptyState, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
 import { ProofImage } from "@/components/client/admin-tools";
+import { cardWarningText } from "@/components/client/messages";
 import { fallbackQueue, joinedWithCard } from "@/lib/fallback";
 import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
@@ -44,9 +45,10 @@ export default async function FallbackQueue() {
             </Card>
           ))}
         <h2>{t("Joined recently")}</h2>
-        {joined.length === 0 ? <EmptyState title={t("No ID cards to show.")}>{t("A card is kept for 90 days after the student joins.")}</EmptyState> : joined.map((j) => (
+        {joined.length === 0 ? <EmptyState title={t("No ID cards to show.")}>{t("A card is kept for at least 90 days after the student joins.")}</EmptyState> : joined.map((j) => (
           <Card key={j.id} as="article" title={`${j.name ?? "?"} (${j.studentId ?? "?"})`}>
             <p>{t("Passing year")}: {j.passingYear}<br />{t("Joined")}: {fmtDate(j.joinedAt)}</p>
+            {j.warnings.length > 0 ? <Alert kind="warning" title={t("This card needs a closer look")}><ul>{j.warnings.map((w) => <li key={w}>{cardWarningText(w)}</li>)}</ul></Alert> : null}
             {j.scanStatus === "pending" ? <Alert kind="info" title={t("The file is being checked for viruses")} /> : <ProofImage id={j.id} />}
             {j.studentId ? <p style={{ marginTop: "1rem" }}><Link href={`/staff/admin/students?studentId=${encodeURIComponent(j.studentId)}`}>{t("Open the student's page")}</Link></p> : null}
           </Card>

@@ -18,6 +18,7 @@ Mark each row **Agreed** with the date. The "Proposed" column is a starting poin
 | 8b | Under-18 students | **Agreed:** rare; handled on paper by a sponsor outside the app. Lawyer to confirm. | Lawyer | Agreed |
 | 8d | Sign-up without a college list | **Agreed (2026-12-15):** every student uploads a photo of their ID card and confirms their email with a code. The account opens at once, with no admin approval. Replaces 8 and 8a. | Founders | **Agreed** |
 | 8e | Checking the ID card | **Agreed (2026-12-16):** automatic. The app reads both sides on its own server and compares the barcode (student ID), name and batch with what was typed. It cannot recognise a fake or edited card. The back is not stored. | Founders | **Agreed** |
+| 8f | Fake ID cards | **Agreed (2026-12-16):** before the first payment the sponsor's existing bank check also shows the ID card and the student's name. An account in another name, or a card with signs of editing, needs a written reason. The card is kept until 90 days have passed and a bank account is verified, a year at most. | Founders | **Agreed** |
 | 8c | How messages and codes reach people | **Agreed (2026-12-10):** in the app and by email only. No SMS and no WhatsApp (both need a registered entity and cost money; email is free at SSDF's size). So email is required at sign-up. | Founders | **Agreed** |
 
 ## Rule values to confirm (plan section 18, item 9)

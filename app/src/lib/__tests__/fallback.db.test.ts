@@ -242,12 +242,12 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
       expect(await proofSignupVerify(db, { applicationToken: token, code: d.code("email", email) }, {}, mins(now, 6), k)).toEqual({ ok: true, joined: false });
       expect((await fallbackQueue(db, k)).some((q) => q.entered.studentId === i.studentId)).toBe(true);
     });
-    it("an admin can open the card of a student who joined, audited, until it is deleted 90 days later", async () => {
+    it("an admin can open the card of a student who joined, audited, until it is deleted", async () => {
       const { card, now } = await joined();
       const admin = await makeAdmin(db);
       expect((await fallbackImage(db, { applicationId: card.id, adminId: admin }, {}, k)).mime).toBe("image/jpeg");
       expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'view' AND actor_person_id = $1 AND entity_id = $2", [admin, card.id])).rows).toHaveLength(1);
-      await purgeExpiredProofs(db, hours(now, 24 * 90 + 1), k);
+      await purgeExpiredProofs(db, hours(now, 24 * 365 + 1), k);
       await expect(fallbackImage(db, { applicationId: card.id, adminId: admin }, {}, k)).rejects.toMatchObject({ code: "not_viewable" });
       expect((await joinedWithCard(db, 500, k)).some((c) => c.id === card.id)).toBe(false);
     });
@@ -257,7 +257,7 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
       expect(await signupRecord(db, me.personId)).toMatchObject({ passingYear: 2029, card: { mime: "image/jpeg", scanStatus: "clean" } });
       expect((await ownCard(db, me.personId, k))!.bytes.equals(file)).toBe(true);
       expect((await ownCard(db, other.personId, k))!.bytes.equals(file)).toBe(false);
-      await purgeExpiredProofs(db, hours(me.now, 24 * 90 + 1), k);
+      await purgeExpiredProofs(db, hours(me.now, 24 * 365 + 1), k);
       expect(await ownCard(db, me.personId, k)).toBeNull();
       expect((await signupRecord(db, me.personId))!.card).toBeNull();
       const fromList = await makeStudent(db);

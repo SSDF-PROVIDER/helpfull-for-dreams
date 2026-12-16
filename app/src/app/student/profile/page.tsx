@@ -72,7 +72,7 @@ export default async function Profile() {
 
         {signup?.card ? (
           <Card title={t("My ID card")}>
-            <p>{t("The photo you sent when you signed up.")} {signup.card.keptUntil ? <span className="muted">{t("It is deleted on {date}.", { date: fmtDate(signup.card.keptUntil) })}</span> : null}</p>
+            <p>{t("The photo you sent when you signed up.")} <span className="muted">{t("It is deleted 90 days after you joined, once your bank account has been checked, and after a year at the latest.")}</span></p>
             {signup.card.scanStatus !== "clean" ? <Alert kind="info" title={t("The file is being checked for viruses. You can open it in a few minutes.")} />
               : signup.card.mime === "application/pdf" ? <DownloadButton href="/api/student/id-card" label={t("Download my ID card")} filename="my-id-card.pdf" />
                 : <ProofImage url="/api/student/id-card" own={{ show: t("Show my ID card"), alt: t("Your college ID card") }} />}

@@ -121,6 +121,7 @@ export async function destroyPersonData(db: Db | Pool, personId: string): Promis
     await tx.query("SELECT set_config('app.allow_contact_write', 'on', true)"); // erasure may remove protected contact fields
     await tx.query("DELETE FROM personal_data WHERE person_id = $1", [personId]);
     await tx.query("UPDATE person_keys SET wrapped_key = NULL, destroyed_at = now() WHERE person_id = $1", [personId]);
+    await tx.query("UPDATE fallback_applications SET card_look = NULL WHERE person_id = $1", [personId]); // the only trace of a picture that is not encrypted
   };
   // A transaction's client has release(); the pool does not (both have connect(), so that cannot tell them apart).
   if ("release" in db) await run(db);

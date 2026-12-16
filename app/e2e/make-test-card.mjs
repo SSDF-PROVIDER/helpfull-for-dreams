@@ -1,6 +1,7 @@
 // Draws a plain, made-up ID card (front and back) for testing sign-up, so no real student's card is needed.
 //   node e2e/make-test-card.mjs <roll number> "<NAME>" <first year> <last year> <folder>
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
 import sharp from "sharp";
@@ -12,12 +13,16 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const svg = (body) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1500" font-family="DejaVu Sans, Liberation Sans, sans-serif"><rect width="1000" height="1500" fill="#fff"/>${body}</svg>`);
 const line = (x, y, size, s, fill = "#222") => `<text x="${x}" y="${y}" font-size="${size}" font-weight="bold" fill="${fill}">${esc(s)}</text>`;
 
-export async function makeTestCard({ id, name, from, to }) {
+/** `printed`: a different roll number in print than in the barcode, as on an edited card. */
+export async function makeTestCard({ id, name, from, to, printed = id }) {
+  // A "face" of coloured blocks that differs per card, as real photos do.
+  const seed = createHash("sha256").update(id).digest();
+  const face = Array.from({ length: 24 }, (_, i) => `<rect x="${330 + (i % 4) * 85}" y="${420 + Math.floor(i / 4) * 60}" width="85" height="60" fill="rgb(${seed[i]},${seed[i]},${seed[31 - i]})"/>`).join("");
   const code = await writeBarcode(id, { format: "Code128", scale: 5 });
   const bars = await sharp(Buffer.from(await code.image.arrayBuffer())).resize({ width: 700, height: 160, fit: "fill", kernel: "nearest" }).png().toBuffer();
   const front = await sharp(svg(`<rect width="1000" height="330" fill="#2a3fc4"/>${line(60, 90, 48, "GOVERNMENT COLLEGE", "#fff")}${line(60, 160, 48, "OF ENGINEERING", "#fff")}${line(60, 240, 44, "Erode - 638 316", "#fff")}
-    ${line(60, 400, 34, "...Knowledge is Power...")}<rect x="360" y="450" width="280" height="300" fill="#9cc"/>${line(390, 610, 34, "TEST CARD")}
-    ${line(60, 850, 42, `Name : ${name}`)}${line(60, 930, 42, "Course : B.E - ECE")}${line(60, 1010, 42, `Roll No. : ${id}`)}${line(60, 1090, 42, `Batch : ${from} - ${to}`)}${line(700, 1150, 32, "Principal")}
+    ${line(60, 400, 34, "...Knowledge is Power...")}${face}${line(60, 610, 34, "TEST CARD")}
+    ${line(60, 850, 42, `Name : ${name}`)}${line(60, 930, 42, `Course : B.E - ${/[A-Z]{2,}/.exec(id)?.[0] ?? "ECE"}`)}${line(60, 1010, 42, `Roll No. : ${printed}`)}${line(60, 1090, 42, `Batch : ${from} - ${to}`)}${line(700, 1150, 32, "Principal")}
     <rect y="1400" width="1000" height="100" fill="#2a3fc4"/>${line(60, 1465, 36, "Phone : 0424 - 2533279, 2533379", "#fff")}`)).composite([{ input: bars, left: 150, top: 1200 }]).jpeg({ quality: 85 }).toBuffer();
   const back = await sharp(svg(`${line(80, 150, 42, "D.O.B : 01.01.2005")}${line(80, 260, 42, "B.Group : O+ve")}${line(80, 400, 42, "Address")}${line(80, 480, 38, "1, TEST STREET")}${line(80, 550, 38, "ERODE - 638001")}${line(80, 750, 42, "Phone : 9000000000")}
     <rect y="1200" width="1000" height="300" fill="#5b36c9"/>${line(100, 1310, 42, "ANTI RAGGING TOLL FREE NO.:", "#fff")}${line(300, 1400, 42, "1800-180-5522", "#fff")}`)).jpeg({ quality: 85 }).toBuffer();

@@ -12,6 +12,7 @@ import type { Ctx, Deps } from "./otp";
 import { getDelivery } from "./delivery";
 import { passwordProblems, hashPassword } from "./password";
 import { createPerson, dataKey, findPersonByLookup, getField, getFields, setField } from "./personal-data";
+import { samePicture } from "./picture-look";
 import { allowRate, ipSubject } from "./rate-limit";
 import { notify, notifyRole } from "./notifications";
 import { createSession, hashToken, newToken } from "./sessions";
@@ -32,7 +33,7 @@ import type { RescanCount, Scanner } from "./virus-scan";
  * The file is checked and virus-scanned like every other upload (file-check.ts, virus-scan.ts). If the scanner is down
  * it waits in quarantine (scan_status "pending") and the admin cannot open it until a later scan passes.
  */
-export const FALLBACK = { maxResubmissions: 3, imageKeepMs: 90 * DAY_MS, maxYearsAhead: 8 } as const;
+export const FALLBACK = { maxResubmissions: 3, imageKeepMs: 90 * DAY_MS, imageKeepMaxMs: 365 * DAY_MS, maxYearsAhead: 8 } as const;
 export { PROOF_TYPES };
 export type { ProofType };
 
@@ -91,6 +92,7 @@ export type FallbackStart =
 /** Step 1: details + proof. A code goes to the email address; nothing is opened or shown to an admin before it is entered. */
 export async function fallbackStart(
   pool: Pool, i: FallbackInput, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
+  card: { flags: string[]; look: Buffer | null } = { flags: [], look: null },
 ): Promise<FallbackStart> {
   const v = validateSignup(i, now);
   if (!(await allowRate(pool, "fallbackStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
@@ -115,14 +117,14 @@ export async function fallbackStart(
     if (!(await allowRate(db, "otpPerPerson", personId, now))) return { status: "rate_limited" };
     const { enc, sha } = await storeSubmission(db, keys, personId, i, v);
     const token = newToken();
-    const values = [personId, hashToken(token), i.proofType, i.passingYear, hash, enc, v.mime, sha, scan, now];
+    const values = [personId, hashToken(token), i.proofType, i.passingYear, hash, enc, v.mime, sha, scan, now, card.flags, card.look];
     const app = replaces
       ? await db.query<{ id: string }>(
         `UPDATE fallback_applications SET token_hash = $2, status = 'otp_pending', proof_type = $3, passing_year = $4, password_hash = $5, image_enc = $6,
-           image_mime = $7, image_sha256 = $8, scan_status = $9, reject_reason = NULL, decided_at = NULL, updated_at = $10 WHERE id = $11 AND person_id = $1 RETURNING id`, [...values, replaces])
+           image_mime = $7, image_sha256 = $8, scan_status = $9, reject_reason = NULL, decided_at = NULL, updated_at = $10, card_flags = $11, card_look = $12 WHERE id = $13 AND person_id = $1 RETURNING id`, [...values, replaces])
       : await db.query<{ id: string }>(
-        `INSERT INTO fallback_applications (person_id, token_hash, status, proof_type, passing_year, password_hash, image_enc, image_mime, image_sha256, scan_status, created_at, updated_at)
-         VALUES ($1,$2,'otp_pending',$3,$4,$5,$6,$7,$8,$9,$10,$10) RETURNING id`, values);
+        `INSERT INTO fallback_applications (person_id, token_hash, status, proof_type, passing_year, password_hash, image_enc, image_mime, image_sha256, scan_status, created_at, updated_at, card_flags, card_look)
+         VALUES ($1,$2,'otp_pending',$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12) RETURNING id`, values);
     await issueOtp(db, deps, keys, personId, "signup", v.mobile, v.email, now);
     await appendAudit(db, { action: "fallback.started", entityType: "fallback_application", entityId: app.rows[0]!.id, ...auditCtx(ctx) }, keys);
     return { status: "otp_sent", applicationToken: token };
@@ -154,6 +156,7 @@ export async function proofSignupVerify(
     await db.query(
       "UPDATE fallback_applications SET status = 'approved', mobile_verified = true, decided_at = $2, image_delete_after = $3, updated_at = $2 WHERE id = $1",
       [a.id, now, new Date(now.getTime() + FALLBACK.imageKeepMs)]);
+    await markCopies(db, a.id);
     const { token, sessionId } = await createSession(db, a.person_id, ctx, now);
     await appendAudit(db, { actorPersonId: a.person_id, actorRole: "student", action: "student.activated", entityType: "student", entityId: a.person_id, reason: `ID card sign-up, session ${sessionId}`, ...auditCtx(ctx) }, keys);
     return { ok: true, joined: true, token, personId: a.person_id };
@@ -274,7 +277,7 @@ export async function fallbackQueue(pool: Pool, keys: Keys = getKeys()): Promise
   return out;
 }
 
-export interface JoinedItem { id: string; studentId: string | null; name: string | null; passingYear: number; joinedAt: Date; scanStatus: "pending" | "clean" }
+export interface JoinedItem { id: string; studentId: string | null; name: string | null; passingYear: number; joinedAt: Date; scanStatus: "pending" | "clean"; warnings: CardWarning[] }
 
 /** Students who joined with an ID card nobody has approved, newest first, while the card is still kept. */
 export async function joinedWithCard(pool: Pool, limit = 50, keys: Keys = getKeys()): Promise<JoinedItem[]> {
@@ -285,7 +288,7 @@ export async function joinedWithCard(pool: Pool, limit = 50, keys: Keys = getKey
       WHERE a.status = 'approved' AND a.decided_by IS NULL AND a.image_enc IS NOT NULL ORDER BY a.decided_at DESC LIMIT $1`, [limit]);
   return Promise.all(rows.map(async (r) => {
     const f = await getFields(pool, r.person_id, ["student_id", "name"], keys);
-    return { id: r.id, studentId: f.student_id ?? null, name: f.name ?? null, passingYear: r.passing_year, joinedAt: r.decided_at, scanStatus: r.scan_status };
+    return { id: r.id, studentId: f.student_id ?? null, name: f.name ?? null, passingYear: r.passing_year, joinedAt: r.decided_at, scanStatus: r.scan_status, warnings: (await cardOf(pool, r.person_id))?.warnings ?? [] };
   }));
 }
 
@@ -306,16 +309,35 @@ export async function fallbackImage(
   });
 }
 
-export interface SignupRecord { passingYear: number; joinedAt: Date; card: { mime: string; scanStatus: "pending" | "clean"; keptUntil: Date | null } | null }
+/** Signs of editing (CARD_FLAGS in id-card.ts), or the same picture on another account. */
+export type CardWarning = "printed_roll" | "roll_batch" | "roll_course" | "editor" | "same_picture";
+export interface CardOnFile { applicationId: string; status: "clean" | "pending" | "gone"; warnings: CardWarning[] }
+
+/** The card a student joined with, for staff who check it. Null when they joined without one. */
+export async function cardOf(db: Db, personId: string): Promise<CardOnFile | null> {
+  const a = (await db.query<{ id: string; scan_status: string; kept: boolean; card_flags: CardWarning[] }>(
+    "SELECT id, scan_status, image_enc IS NOT NULL AS kept, card_flags FROM fallback_applications WHERE person_id = $1 AND status = 'approved' LIMIT 1", [personId])).rows[0];
+  return a ? { applicationId: a.id, status: !a.kept ? "gone" : a.scan_status === "clean" ? "clean" : "pending", warnings: a.card_flags } : null;
+}
+
+/** Marks this card, and every other student's card that is the same picture or nearly so. The other student may be the real one, so both are looked at. */
+async function markCopies(db: Db, applicationId: string): Promise<void> {
+  const me = (await db.query<{ person_id: string; image_sha256: string | null; card_look: Buffer | null }>("SELECT person_id, image_sha256, card_look FROM fallback_applications WHERE id = $1", [applicationId])).rows[0]!;
+  const others = (await db.query<{ id: string; image_sha256: string | null; card_look: Buffer | null }>("SELECT id, image_sha256, card_look FROM fallback_applications WHERE status = 'approved' AND person_id <> $1", [me.person_id])).rows;
+  const copies = others.filter((o) => (me.image_sha256 !== null && o.image_sha256 === me.image_sha256) || (me.card_look && o.card_look && samePicture(me.card_look, o.card_look))).map((o) => o.id);
+  if (copies.length > 0) await db.query("UPDATE fallback_applications SET card_flags = array_append(card_flags, 'same_picture') WHERE id = ANY($1) AND NOT 'same_picture' = ANY(card_flags)", [[applicationId, ...copies]]);
+}
+
+export interface SignupRecord { passingYear: number; joinedAt: Date; card: { mime: string; scanStatus: "pending" | "clean" } | null }
 
 /** What a student signed up with, for their own profile. No card once it has been deleted, or when they joined from a list. */
 export async function signupRecord(db: Db, personId: string): Promise<SignupRecord | null> {
-  const r = (await db.query<{ passing_year: number; activated_at: Date; image_mime: string | null; scan_status: "pending" | "clean"; image_delete_after: Date | null }>(
-    `SELECT s.passing_year, s.activated_at, a.image_mime, a.scan_status, a.image_delete_after FROM students s
+  const r = (await db.query<{ passing_year: number; activated_at: Date; image_mime: string | null; scan_status: "pending" | "clean" }>(
+    `SELECT s.passing_year, s.activated_at, a.image_mime, a.scan_status FROM students s
        LEFT JOIN fallback_applications a ON a.person_id = s.person_id AND a.status = 'approved' AND a.image_enc IS NOT NULL
       WHERE s.person_id = $1`, [personId])).rows[0];
   if (!r) return null;
-  return { passingYear: r.passing_year, joinedAt: r.activated_at, card: r.image_mime ? { mime: r.image_mime, scanStatus: r.scan_status, keptUntil: r.image_delete_after } : null };
+  return { passingYear: r.passing_year, joinedAt: r.activated_at, card: r.image_mime ? { mime: r.image_mime, scanStatus: r.scan_status } : null };
 }
 
 /** The student's own ID card, while it is kept. */
@@ -355,10 +377,16 @@ export async function fallbackDecide(
   });
 }
 
-/** Deletes proof images 90 days after the decision. Run daily (the scheduled-jobs issue wires it in). */
+/**
+ * Deletes proof images 90 days after the decision. Run daily. The card of a student who joined waits for their first bank
+ * check, where a sponsor compares the two, but never longer than a year.
+ */
 export async function purgeExpiredProofs(pool: Pool, now = new Date(), keys: Keys = getKeys()): Promise<number> {
   return withTransaction(pool, async (db) => {
-    const r = await db.query("UPDATE fallback_applications SET image_enc = NULL, image_delete_after = NULL WHERE image_enc IS NOT NULL AND image_delete_after IS NOT NULL AND image_delete_after <= $1 RETURNING id", [now]);
+    const r = await db.query(
+      `UPDATE fallback_applications SET image_enc = NULL, image_delete_after = NULL WHERE image_enc IS NOT NULL AND image_delete_after IS NOT NULL AND image_delete_after <= $1
+        AND (status <> 'approved' OR decided_at <= $2 OR EXISTS (SELECT 1 FROM bank_account_versions b WHERE b.student_person_id = fallback_applications.person_id AND b.status IN ('verified', 'superseded')))
+      RETURNING id`, [now, new Date(now.getTime() - FALLBACK.imageKeepMaxMs)]);
     if (r.rows.length > 0) await appendAudit(db, { action: "fallback.images_purged", entityType: "fallback_application", entityId: "batch", reason: `${r.rows.length} images`, }, keys);
     return r.rows.length;
   });

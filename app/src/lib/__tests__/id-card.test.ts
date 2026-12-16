@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, describe, expect, it } from "vitest";
-import { CARD_PROBLEM } from "@/components/client/messages";
-import { CARD_PROBLEMS, batchEnds, cardId, checkIdCard, closeCardReader, compareCard, isBack, isFront, nameOnCard } from "../id-card";
+import { CARD_PROBLEM, CARD_WARNING } from "@/components/client/messages";
+import { CARD_FLAGS, CARD_PROBLEMS, batchEnds, cardId, checkIdCard, closeCardReader, compareCard, isBack, isFront, nameOnCard, pictureLook, textFlags } from "../id-card";
+import { samePicture } from "../picture-look";
 
 // A made-up card, drawn by e2e/make-test-card.mjs. Never put a real student's card in the repository.
 const side = (s: string) => readFileSync(path.join(import.meta.dirname, "fixtures", `23TST01-${s}.jpg`));
@@ -40,22 +41,58 @@ describe("comparing an ID card with what was typed", () => {
   it("every problem has words for the student", () => expect(Object.keys(CARD_PROBLEM).sort()).toEqual([...CARD_PROBLEMS].sort()));
 });
 
+describe("signs of editing: noted for a person, never a refusal", () => {
+  const front = (over: { roll?: string; batch?: string; course?: string } = {}) => `Name : MAALAVAN S K\nCourse : ${over.course ?? "B.E - ECE"}\nRoll No.: ${over.roll ?? "23ECE01"}\n${over.batch ?? "2023 - 2027"}`;
+  it("a card that agrees with itself has none", () => expect(textFlags(front(), ["23ECE01"])).toEqual([]));
+  it("the printed roll number is not the barcode's", () => {
+    expect(textFlags(front({ roll: "23ECE77" }), ["23ECE01"])).toEqual(["printed_roll"]);
+    expect(textFlags(front({ roll: "23ECEO1" }), ["23ECE01"])).toEqual([]); // the reader confuses O and 0
+    expect(textFlags(front({ roll: "23ECE77" }) + "\nRoll No.: 23ECE01", ["23ECE01"])).toEqual([]); // misread once, read right once
+  });
+  it("the roll number does not fit the batch; one year apart is a second-year entry", () => {
+    expect(textFlags(front({ batch: "2021 - 2025" }), ["23ECE01"])).toEqual(["roll_batch"]);
+    expect(textFlags(front({ batch: "2022 - 2026" }), ["23ECE01"])).toEqual([]);
+  });
+  it("the roll number does not fit the course; short forms do", () => {
+    expect(textFlags(front({ course: "B.E - CIVIL" }), ["23ECE01"])).toEqual(["roll_course"]);
+    expect(textFlags(front({ course: "B.E - MECH", roll: "23ME01" }), ["23ME01"])).toEqual([]);
+  });
+  it("nothing readable, or a roll number of another shape: nothing is noted", () => {
+    expect(textFlags("", ["23ECE01"])).toEqual([]);
+    expect(textFlags(front({ roll: "A1B2C3D" }), ["A1B2C3D"])).toEqual([]);
+  });
+  it("a copy saved again, smaller or darker, is the same picture; another card of the same design is not", async () => {
+    const look = await pictureLook(side("front"));
+    for (const copy of [sharp(side("front")).resize({ width: 600 }).jpeg({ quality: 50 }), sharp(side("front")).modulate({ brightness: 0.85 }).jpeg()])
+      expect(samePicture(look, await pictureLook(await copy.toBuffer()))).toBe(true);
+    expect(samePicture(look, await pictureLook(readFileSync(path.join(import.meta.dirname, "fixtures", "23TST05-edited-front.jpg"))))).toBe(false);
+    expect(samePicture(Buffer.alloc(256), Buffer.alloc(256))).toBe(false); // blank tells nothing
+  });
+  it("every warning has words for staff", () => expect(Object.keys(CARD_WARNING).sort()).toEqual([...CARD_FLAGS, "same_picture"].sort()));
+});
+
 describe("reading real pictures", () => {
   afterAll(closeCardReader);
-  it("reads the card and accepts it", async () => expect(await checkIdCard(side("front"), side("back"), typed)).toEqual([]), 60_000);
+  it("reads the card and accepts it", async () => expect((await checkIdCard(side("front"), side("back"), typed)).problems).toEqual([]), 60_000);
   it("reads it lying on its side", async () => {
     const turned = (s: string, by: number) => sharp(side(s)).rotate(by).jpeg().toBuffer();
-    expect(await checkIdCard(await turned("front", 90), await turned("back", 270), typed)).toEqual([]);
+    expect((await checkIdCard(await turned("front", 90), await turned("back", 270), typed)).problems).toEqual([]);
   }, 90_000);
   it("refuses a wrong ID, the front sent twice, and a picture that is no card", async () => {
-    expect(await checkIdCard(side("front"), side("back"), { ...typed, studentId: "23TST99" })).toEqual(["student_id"]);
-    expect(await checkIdCard(side("front"), side("front"), typed)).toEqual(["back"]);
+    expect((await checkIdCard(side("front"), side("back"), { ...typed, studentId: "23TST99" })).problems).toEqual(["student_id"]);
+    expect((await checkIdCard(side("front"), side("front"), typed)).problems).toEqual(["back"]);
     const blank = await sharp({ create: { width: 800, height: 1100, channels: 3, background: "#a83" } }).jpeg().toBuffer();
-    expect(await checkIdCard(blank, side("back"), typed)).toEqual(["front"]);
+    expect((await checkIdCard(blank, side("back"), typed)).problems).toEqual(["front"]);
   }, 120_000);
+  it("accepts a card with another printed roll number, and one saved by an editor, but notes it", async () => {
+    const edited = readFileSync(path.join(import.meta.dirname, "fixtures", "23TST05-edited-front.jpg"));
+    expect(await checkIdCard(edited, side("back"), { studentId: "23TST05", name: "Maalavan", passingYear: 2027 })).toMatchObject({ problems: [], flags: expect.arrayContaining(["printed_roll"]) });
+    const saved = await sharp(side("front")).withExif({ IFD0: { Software: "Adobe Photoshop 25.0" } }).jpeg().toBuffer();
+    expect((await checkIdCard(saved, side("back"), typed)).flags).toContain("editor");
+  }, 90_000);
   it("refuses a PDF and a broken picture, and still works afterwards", async () => {
-    expect(await checkIdCard(Buffer.from("%PDF-1.7 x"), side("back"), typed)).toEqual(["not_photo"]);
-    expect(await checkIdCard(side("front").subarray(0, 900), side("back"), typed)).toEqual(["not_photo"]);
-    expect(await checkIdCard(side("front"), side("back"), typed)).toEqual([]);
+    expect((await checkIdCard(Buffer.from("%PDF-1.7 x"), side("back"), typed)).problems).toEqual(["not_photo"]);
+    expect((await checkIdCard(side("front").subarray(0, 900), side("back"), typed)).problems).toEqual(["not_photo"]);
+    expect((await checkIdCard(side("front"), side("back"), typed)).problems).toEqual([]);
   }, 60_000);
 });

@@ -4,6 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import type { Worker } from "tesseract.js";
 import { detectMime } from "./file-check";
+import { nameInLines, nameWords } from "./identity";
 
 /**
  * Reads a student's college ID card and compares it with what they typed (decisions register 8e). Everything runs on this
@@ -11,7 +12,8 @@ import { detectMime } from "./file-check";
  *   front: the college's name, place, motto and phone; Name, Roll No. and Batch; a Code 128 barcode holding the roll number
  *   back:  D.O.B, B.Group, Address, Phone and the anti-ragging number
  * The roll number is taken only from the barcode: printed text is easily misread (O and 0), which would let one card open
- * two accounts. It cannot tell a genuine card from a well-made fake or an edited picture.
+ * two accounts. It cannot tell a genuine card from a well-made fake. Signs of editing are only noted (`cardFlags`), for the
+ * sponsor who checks the bank account before the first payment (decision 8f).
  */
 export const CARD_PROBLEMS = ["not_photo", "front", "back", "barcode", "student_id", "name", "batch", "passing_year"] as const;
 export type CardProblem = (typeof CARD_PROBLEMS)[number];
@@ -19,7 +21,6 @@ export interface TypedDetails { studentId: string; name: string; passingYear: nu
 
 /** A roll number as compared and stored: capitals and digits only, so "23ece-01" and "23ECE01" are one student. */
 export const cardId = (v: string): string => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
-const letters = (v: string): string => v.toUpperCase().normalize("NFKD").replace(/[^A-Z]/g, "");
 const countOf = (text: string, marks: RegExp[]): number => marks.filter((m) => m.test(text)).length;
 
 // Letters the reader often drops at the edge of the coloured band are left out of the patterns.
@@ -31,28 +32,13 @@ const PRINTED = new Set(["GOVERNMENT", "COLLEGE", "ENGINEERING", "ERODE", "KNOWL
 export const isFront = (text: string): boolean => countOf(text.toUpperCase(), COLLEGE) >= 2 && countOf(text.toUpperCase(), FRONT_LABELS) >= 2;
 export const isBack = (text: string): boolean => countOf(text.toUpperCase(), BACK) >= 3;
 
-/** True when `word` is in `text` with at most `slips` wrong, missing or extra letters. */
-function contains(text: string, word: string, slips: number): boolean {
-  let row = new Array<number>(text.length + 1).fill(0); // a match may start anywhere
-  for (let i = 1; i <= word.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= text.length; j++) next[j] = Math.min(row[j - 1]! + (word[i - 1] === text[j - 1] ? 0 : 1), row[j]! + 1, next[j - 1]! + 1);
-    row = next;
-  }
-  return Math.min(...row) <= slips;
-}
-
-/** Every full word of the typed name is printed on the card. Initials are ignored, as people write them differently; long words may have a misread letter. */
-export function nameOnCard(text: string, name: string): boolean {
-  const words = name.split(/[\s.]+/).map(letters).filter((w) => w.length >= 3);
-  if (words.length === 0 || words.some((w) => PRINTED.has(w))) return false;
-  const lines = text.split("\n").map(letters).filter(Boolean);
-  return words.every((w) => lines.some((l) => contains(l, w, w.length >= 10 ? 2 : w.length >= 6 ? 1 : 0)));
-}
+/** The typed name is printed on the card. Words that are on every card are not a name. */
+export const nameOnCard = (text: string, name: string): boolean => !nameWords(name).some((w) => PRINTED.has(w)) && nameInLines(text.split("\n"), name);
 
 /** The last year of each "2023 - 2027" on the card. */
-export const batchEnds = (text: string): number[] =>
-  [...text.matchAll(/\b(20\d{2})\s?[-–—~_]+\s?(20\d{2})\b/g)].map((m) => [Number(m[1]), Number(m[2])] as const).filter(([a, b]) => b - a >= 1 && b - a <= 7).map(([, b]) => b);
+export const batchEnds = (text: string): number[] => batches(text).map(([, end]) => end);
+const batches = (text: string): (readonly [number, number])[] =>
+  [...text.matchAll(/\b(20\d{2})\s?[-–—~_]+\s?(20\d{2})\b/g)].map((m) => [Number(m[1]), Number(m[2])] as const).filter(([a, b]) => b - a >= 1 && b - a <= 7);
 
 /** What does not fit, from what was read. Empty: the card fits what was typed. */
 export function compareCard(read: { front: string; back: string; barcodes: string[] }, typed: TypedDetails): CardProblem[] {
@@ -70,6 +56,45 @@ export function compareCard(read: { front: string; back: string; barcodes: strin
   if (!isBack(read.back)) out.push("back");
   return out;
 }
+
+/** Signs of editing. They warn a person and never refuse a sign-up: a wrong guess must not lock out a real student. */
+export const CARD_FLAGS = ["printed_roll", "roll_batch", "roll_course", "editor"] as const;
+export type CardFlag = (typeof CARD_FLAGS)[number];
+/** Letters and digits the reader confuses, made equal. */
+const alike = (v: string): string => cardId(v).replace(/[OQD]/g, "0").replace(/[IL]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2").replace(/G/g, "6");
+const within = (short: string, long: string): boolean => { let i = 0; for (const c of long) if (c === short[i]) i++; return i === short.length; };
+
+/** Whether the printed roll number is the barcode's: seen, another one read instead, or not read clearly. */
+function printedRoll(text: string, codes: string[]): "same" | "other" | "unread" {
+  const upper = text.toUpperCase();
+  if (codes.some((c) => upper.split("\n").some((l) => alike(l).includes(alike(c))))) return "same";
+  const read = [...upper.matchAll(/ROLL\s?N[O0]?[^A-Z0-9]*([A-Z0-9]{5,14})\b/g)].map((m) => m[1]!).filter((v) => /[A-Z]/.test(v) && /\d/.test(v) && codes.some((c) => c.length === v.length));
+  return read.length > 0 ? "other" : "unread";
+}
+
+/** Where the printed front disagrees with its own barcode. Only what was clearly read counts; nothing read, nothing noted. */
+export function textFlags(text: string, barcodes: string[]): CardFlag[] {
+  const upper = text.toUpperCase(), codes = barcodes.map(cardId).filter(Boolean), out: CardFlag[] = [];
+  if (codes.length === 0) return out;
+  if (printedRoll(text, codes) === "other") out.push("printed_roll");
+  const parts = codes.map((c) => /^(\d{2})([A-Z]{2,})\d+$/.exec(c)).find(Boolean); // 23 ECE 01: joined, department, number
+  if (!parts) return out;
+  const starts = batches(text).map(([from]) => from % 100), joined = Number(parts[1]);
+  if (starts.length > 0 && !starts.some((y) => Math.abs(y - joined) <= 1)) out.push("roll_batch"); // one year apart: joined in the second year
+  const courses = [...upper.matchAll(/COURSE\W*([^\n]*)/g)].map((m) => m[1]!.split(/[^A-Z]+/).filter((w) => w.length >= 2).at(-1)).filter((w): w is string => !!w && !["BE", "ME", "TECH", "MBA", "MCA"].includes(w));
+  if (courses.length > 0 && !courses.some((c) => within(parts[2]!, c) || within(c, parts[2]!))) out.push("roll_course"); // ME fits MECH
+  return out;
+}
+
+const EDITORS = /\b(photoshop|illustrator|canva|gimp|picsart|pixlr|figma|coreldraw)\b/i;
+/** The picture's hidden data says an editing program saved it. Most apps remove this, so its absence means nothing. */
+async function savedByEditor(file: Buffer): Promise<boolean> {
+  const m = await sharp(file, { limitInputPixels: MAX_PIXELS }).metadata();
+  return [m.exif, m.xmp].some((d) => d && EDITORS.test(d.toString("latin1"))); // not IPTC: ordinary apps write "Photoshop 3.0" there
+}
+
+/** The picture shrunk to 16 x 16 grey dots, to find copies (picture-look.ts). */
+export const pictureLook = (file: Buffer): Promise<Buffer> => open(file, 0).grayscale().resize({ width: 16, height: 16, fit: "fill" }).raw().toBuffer();
 
 // ---- reading the pictures ----
 const MAX_PIXELS = 120_000_000; // a phone's largest photo; stops a small file that unpacks into a huge picture
@@ -135,24 +160,31 @@ async function readBarcode(file: Buffer): Promise<string[]> {
   return [];
 }
 
-async function check(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardProblem[]> {
+async function check(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardCheck> {
   const barcodes = await readBarcode(front);
-  const frontText = await readText(front, isFront, (x) => compareCard({ front: x, back: "", barcodes }, typed).every((p) => p === "back" || p === "barcode" || p === "student_id"));
+  const frontText = await readText(front, isFront, (x) =>
+    compareCard({ front: x, back: "", barcodes }, typed).every((p) => p === "back" || p === "barcode" || p === "student_id") 
+    && printedRoll(x, barcodes.map(cardId)) === "same" && textFlags(x, barcodes).length === 0); // a warning is read again before it is believed
   const backText = isFront(frontText) ? await readText(back, isBack, isBack) : "";
   const problems = compareCard({ front: frontText, back: backText, barcodes }, typed);
-  return problems.includes("front") ? ["front"] : problems; // the back was not read, so nothing is said about it
+  if (problems.length > 0) return { problems: problems.includes("front") ? ["front"] : problems, flags: [], look: null }; // front: the back was not read, so nothing is said about it
+  return { problems, flags: [...textFlags(frontText, barcodes), ...((await savedByEditor(front)) ? ["editor" as const] : [])], look: await pictureLook(front) };
 }
 
 export class CardReaderBusy extends Error { constructor() { super("Too many ID cards are being read"); this.name = "CardReaderBusy"; } }
 let waiting = 0;
 let queue: Promise<unknown> = Promise.resolve();
 
+/** `problems` refuse the sign-up; `flags` and `look` (pictureLook) are kept for the sponsor. */
+export interface CardCheck { problems: CardProblem[]; flags: CardFlag[]; look: Buffer | null }
+
 /** Reads both sides and says what does not fit what was typed. One card at a time, so a rush of sign-ups cannot take all the memory. */
-export async function checkIdCard(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardProblem[]> {
-  if ([front, back].some((f) => !["image/jpeg", "image/png"].includes(detectMime(f) ?? ""))) return ["not_photo"];
+export async function checkIdCard(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardCheck> {
+  const notPhoto: CardCheck = { problems: ["not_photo"], flags: [], look: null };
+  if ([front, back].some((f) => !["image/jpeg", "image/png"].includes(detectMime(f) ?? ""))) return notPhoto;
   for (const f of [front, back]) {
     const readable = await sharp(f, { limitInputPixels: MAX_PIXELS }).stats().then(() => true, () => false);
-    if (!readable) return ["not_photo"];
+    if (!readable) return notPhoto;
   }
   if (waiting >= MAX_WAITING) throw new CardReaderBusy();
   waiting++;
