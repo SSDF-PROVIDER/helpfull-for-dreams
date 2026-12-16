@@ -222,7 +222,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
                     {mine.map((d, n) => <li key={d.documentId}>{label} {n + 1} · {t("version {v}", { v: d.version })} {d.checking ? <Badge tone="info">{t("Being checked")}</Badge> : <Badge tone="ok">{t("Added")}</Badge>}</li>)}
                   </ul>
                 ) : null}
-                <form onSubmit={(e) => upload(e, kind)} className="stack">
+                <form method="post" onSubmit={(e) => upload(e, kind)} className="stack">
                   <FileField label={mine.length > 0 ? t("Send another {what} or page", { what: label.toLowerCase() }) : t("Photo or PDF of the {what}", { what: label.toLowerCase() })} name="file" required />
                   <div><Button type="submit" disabled={busy}>{busy ? t("Please wait...") : t("Upload")}</Button></div>
                 </form>

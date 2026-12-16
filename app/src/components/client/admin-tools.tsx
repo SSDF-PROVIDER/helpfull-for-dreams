@@ -68,7 +68,7 @@ export function RollListImporter() {
             <details><summary>{t("See what changed")}</summary>
               <ul>{rep.changed.map((c) => <li key={c.line}>{t("Line {line} ({id}): {fields}", { line: c.line, id: c.id, fields: c.fields.join(", ") })}</li>)}</ul></details>
           ) : null}
-          <form onSubmit={confirm} className="stack">
+          <form method="post" onSubmit={confirm} className="stack">
             {rep.needsReason ? <TextField label={t("Why are passing years changing?")} name="reason" required hint={t("For example: year back for backlogs. This is kept in the audit log.")} /> : null}
             <div className="row"><Button type="submit" disabled={busy || rep.valid === 0}>{busy ? t("Please wait...") : t("Save this roll list")}</Button>
               <Button variant="secondary" onClick={() => setPreview(null)}>{t("Cancel")}</Button></div>
@@ -135,7 +135,8 @@ export function GraduationReview({ items }: { items: ReviewRow[] }) {
 }
 
 // ---- a sign-up proof: shown only while it waits for review; asks for a fresh code when needed ----
-export function ProofImage({ id }: { id: string }) {
+/** Shows a proof picture or PDF on request: a fallback sign-up proof by default, or any proof `url` (for example a passbook photo). */
+export function ProofImage({ id, url, own }: { id?: string; url?: string; /** The student looking at their own picture: words for them, not for staff. */ own?: { show: string; alt: string } }) {
   const askStepUp = useStepUp();
   const [src, setSrc] = useState<{ url: string; pdf: boolean } | null>(null);
   const [err, setErr] = useState("");
@@ -145,11 +146,11 @@ export function ProofImage({ id }: { id: string }) {
   async function load() {
     setBusy(true); setErr("");
     // fetch directly so we can read the picture; when a fresh authenticator code is needed, ask for it and try again
-    const get = () => fetch(`/api/admin/fallback/${id}/image`);
+    const get = () => fetch(url ?? `/api/admin/fallback/${id}/image`);
     let res = await get();
     if (res.status === 403 && (await res.clone().json().catch(() => ({}))).error === "step_up_required" && (await askStepUp())) res = await get();
     setBusy(false);
-    if (!res.ok) { setErr(t("The proof cannot be shown (it may already be decided).")); return; }
+    if (!res.ok) { setErr(own ? t("The picture cannot be shown right now. Please try again.") : t("The proof cannot be shown (it may already be decided).")); return; }
     const blob = await res.blob();
     setSrc({ url: URL.createObjectURL(blob), pdf: blob.type === "application/pdf" });
   }
@@ -157,8 +158,8 @@ export function ProofImage({ id }: { id: string }) {
   if (src) return src.pdf
     ? <p><a href={src.url} target="_blank" rel="noreferrer">{t("Open the PDF in a new tab")}</a></p>
     // eslint-disable-next-line @next/next/no-img-element
-    : <img src={src.url} alt={t("Proof uploaded by the student")} onError={() => { setSrc(null); setErr(t("This file could not be displayed. Ask the student to send a clearer photo, or reject it.")); }} style={{ maxWidth: "100%", maxHeight: "28rem", border: "1px solid var(--field-border)", borderRadius: 8 }} />;
-  return <div className="stack">{err ? <Alert kind="error" title={err} /> : null}<Button variant="secondary" onClick={load} disabled={busy}>{busy ? t("Please wait...") : t("Show the proof")}</Button></div>;
+    : <img src={src.url} alt={own?.alt ?? t("Proof uploaded by the student")} onError={() => { setSrc(null); setErr(own ? t("This picture could not be displayed.") : t("This file could not be displayed. Ask the student to send a clearer photo, or reject it.")); }} style={{ maxWidth: "100%", maxHeight: "28rem", border: "1px solid var(--field-border)", borderRadius: 8 }} />;
+  return <div className="stack">{err ? <Alert kind="error" title={err} /> : null}<Button variant="secondary" onClick={load} disabled={busy}>{busy ? t("Please wait...") : own?.show ?? t("Show the proof")}</Button></div>;
 }
 
 // ---- approve a request that waits for you, and show the invite link when it creates a new person ----

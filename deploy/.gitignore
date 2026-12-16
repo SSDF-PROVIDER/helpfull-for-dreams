@@ -1,0 +1,4 @@
+# Secrets and data of the real site
+.env
+backups/
+backup.log

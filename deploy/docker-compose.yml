@@ -1,0 +1,49 @@
+# The real site: web address with HTTPS (Caddy), app, worker, PostgreSQL and virus scanner on one server.
+# Settings and secrets come from deploy/.env, which setup.sh writes. Never commit that file. Steps: README.md.
+name: ssdf
+x-app: &app
+  env_file: .env
+  restart: unless-stopped
+  logging: &logs { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+services:
+  caddy: # the only part the internet can reach; gets and renews the HTTPS certificate by itself
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    logging: *logs
+    environment: { SITE_DOMAIN: "${SITE_DOMAIN:?run ./setup.sh first}" }
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+    depends_on: { app: { condition: service_healthy } }
+  app:
+    <<: *app
+    build: { context: ../app, target: run }
+    image: ssdf-app
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s }
+  worker:
+    <<: *app
+    build: { context: ../app, target: worker }
+    image: ssdf-worker
+    user: node
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  migrate: # updates the database, then stops
+    <<: *app
+    image: ssdf-worker
+    user: node
+    build: { context: ../app, target: worker }
+    restart: "no"
+    command: ["node", "scripts/migrate.mjs"]
+    depends_on: { db: { condition: service_healthy } }
+  db: # no port is opened: only the app can reach it
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    logging: *logs
+    environment: { POSTGRES_USER: ssdf, POSTGRES_DB: ssdf, POSTGRES_PASSWORD: "${DB_PASSWORD:?run ./setup.sh first}" }
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ssdf"], interval: 5s, retries: 20 }
+  clamav: # the Debian image, as it also runs on ARM servers; needs 3 to 4 GB of memory and a few minutes to start
+    image: docker.io/clamav/clamav-debian:stable
+    restart: unless-stopped
+    logging: *logs
+    volumes: ["clamav-data:/var/lib/clamav"]
+volumes: { db-data: {}, caddy-data: {}, clamav-data: {} }

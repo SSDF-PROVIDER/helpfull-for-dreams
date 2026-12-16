@@ -5,7 +5,8 @@ import { parseEnv } from "./env";
 import { renderSms } from "./notification-templates";
 
 /**
- * Sends messages. Development and staging use the fake provider (messages are recorded in fake_outbox).
+ * Sends messages. Development and staging use the fake provider (messages are recorded in fake_outbox). A development site
+ * with SMTP_URL set sends real email, except to made-up addresses.
  * Email is real when SMTP_URL is set. SMS is not used in production (decisions register 8c: in the app and by email only).
  */
 export interface Message { channel: "sms" | "email"; to: string; body: string; subject?: string; dltTemplateId?: string | null }
@@ -38,6 +39,12 @@ export class RoutedDelivery implements Delivery {
   send(m: Message) { return (m.channel === "sms" ? this.sms : this.email).send(m); }
 }
 
+/** Made-up test addresses (domains reserved for examples) stay in fake_outbox; mail to them would only bounce. */
+export class SkipMadeUp implements Delivery {
+  constructor(private real: Delivery, private fake: Delivery) {}
+  send(m: Message) { return (/@(.+\.)?(example\.(com|net|org)|example|test|invalid|localhost)$/i.test(m.to.trim()) ? this.fake : this.real).send(m); }
+}
+
 export class RealDelivery implements Delivery {
   async send(): Promise<void> { throw new DeliveryNotConfigured(); }
 }
@@ -51,7 +58,11 @@ export const smsInUse = (env: Record<string, string | undefined> = process.env):
 
 export function getDelivery(): Delivery {
   const env = parseEnv();
-  if (env.SMS_PROVIDER === "fake") return new FakeDelivery(getPool());
+  if (env.SMS_PROVIDER === "fake") {
+    const fake = new FakeDelivery(getPool());
+    // Trying the app by hand with real mailboxes: only on a development site, and only when SMTP_URL is set on purpose.
+    return env.APP_ENV === "development" && env.SMTP_URL ? new RoutedDelivery(fake, new SkipMadeUp(smtpFromUrl(env.SMTP_URL, env.EMAIL_FROM ?? "SSDF <no-reply@ssdf.local>"), fake)) : fake;
+  }
   return new RoutedDelivery(new RealDelivery(), env.SMTP_URL ? smtpFromUrl(env.SMTP_URL, env.EMAIL_FROM ?? "SSDF <no-reply@ssdf.local>") : new RealDelivery());
 }
 

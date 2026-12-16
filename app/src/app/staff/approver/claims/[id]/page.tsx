@@ -4,7 +4,8 @@ import { Alert, Badge, Card, DataTable, PageHeader, fmtDate } from "@/components
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
 import { MessageList } from "@/components/message-list";
-import { isClaimId } from "@/lib/claims";
+import { netPaid } from "@/lib/bill-checks";
+import { claimNotes, isClaimId } from "@/lib/claims";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
@@ -35,6 +36,11 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
   const open = DECIDABLE.includes(c.status) || second;
   const back = checking && v.as === "sponsor" ? "/staff/sponsor/post-checks" : v.as === "sponsor" ? "/staff/sponsor/claims" : "/staff/approver";
   const approved = c.amountApprovedPaise ?? asked;
+  // After payment: the advance's bill (check it, or give the one extension), staff notes, and a staged course's completion proof.
+  const billOpen = c.claimType === "advance" && ["paid", "bill_overdue", "bill_submitted"].includes(c.status);
+  const paid = billOpen ? await netPaid(getPool(), c.id) : null;
+  const notes = billOpen || c.status === "bill_verified" ? await claimNotes(getPool(), c.id) : [];
+  const proofReview = v.as === "sponsor" && c.status === "proof_submitted";
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={`${c.ref}: ${formatRupees(asked)}`} subtitle={`${v.categoryName} - ${t(c.claimType)} - ${t(STATUS_LABELS[c.status])}${v.dueAt ? ` - ${t("decide by {when}", { when: fmtDate(v.dueAt) })}` : ""}`} />
@@ -102,6 +108,79 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
               { name: "note", label: t("What was wrong"), type: "textarea", required: true, maxLength: 1000 },
             ]} />
           </Card>
+        </div>
+      ) : null}
+      {billOpen && paid ? (
+        <div className="stack" style={{ marginTop: "1rem" }}>
+          <Card title={t("The bill")}>
+            <p>{t("Paid to the student: {paid}", { paid: formatRupees(paid.paidPaise - paid.returnedPaise) })}{c.status === "bill_overdue" ? <> <Badge tone="danger">{t("Overdue")}</Badge></> : null}</p>
+            {c.status === "bill_submitted" ? (
+              <div className="cols-2">
+                <div>
+                  <h3>{t("Bill checked")}</h3>
+                  <p className="muted">{t("Enter the total on the bill. If it is less than paid, the sponsors decide how the rest comes back.")}</p>
+                  <ApiForm endpoint={`/api/claims/${c.id}/bill/check`} submitLabel={t("Record the bill amount")} success={t("Recorded.")} fields={[
+                    { name: "billPaise", label: t("Total on the bill (₹)"), type: "number", rupees: true, required: true },
+                    { name: "note", label: t("Note (optional)"), type: "textarea", maxLength: 500 },
+                  ]} />
+                </div>
+                <div>
+                  <h3>{t("The bill does not fit")}</h3>
+                  <ApiForm endpoint={`/api/claims/${c.id}/bill/check`} submitLabel={t("Mismatch")} variant="danger" success={t("Recorded. The student is asked for a correct bill.")} fields={[
+                    { name: "mismatch", label: "", type: "hidden", value: "true", bool: true },
+                    { name: "note", label: t("What is wrong"), type: "textarea", required: true, maxLength: 500 },
+                  ]} />
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="muted">{t("The student has not sent the bill yet.")}</p>
+                <details className="more">
+                  <summary>{t("Give the one extension")}</summary>
+                  <ApiForm endpoint={`/api/claims/${c.id}/bill/extend`} submitLabel={t("Extend the bill date")} variant="secondary" success={t("Extended.")} fields={[
+                    { name: "reason", label: t("Why"), type: "textarea", required: true, maxLength: 500 },
+                  ]} />
+                </details>
+                {c.status === "bill_overdue" ? (
+                  <details className="more">
+                    <summary>{t("Follow up the money")}</summary>
+                    <ApiForm endpoint={`/api/claims/${c.id}/recovery`} submitLabel={t("Save")} variant="secondary" success={t("Saved.")} fields={[
+                      { name: "message", label: t("Message to the student (optional)"), type: "textarea", maxLength: 500 },
+                      { name: "outcome", label: t("What came of it, for the record (optional)"), type: "textarea", maxLength: 500 },
+                    ]} />
+                  </details>
+                ) : null}
+              </>
+            )}
+          </Card>
+        </div>
+      ) : null}
+      {notes.length > 0 ? (
+        <div style={{ marginTop: "1rem" }}>
+          <DataTable caption={t("Staff notes (the student does not see these)")} rowKey={(n) => `${n.at.toISOString()}-${n.kind}`} rows={notes} columns={[
+            { header: t("When"), cell: (n) => fmtDate(n.at) },
+            { header: t("What"), cell: (n) => t(n.kind.replaceAll("_", " ")) },
+            { header: t("Note"), cell: (n) => n.text || "-" },
+          ]} />
+        </div>
+      ) : null}
+      {proofReview ? (
+        <div className="stack" style={{ marginTop: "1rem" }}>
+          <Alert kind="info" title={t("Completion proof")}><p>{t("Open the completion certificate under Documents. Verifying it releases part 2 of the payment.")}</p></Alert>
+          <div className="cols-2">
+            <Card title={t("The proof is good")}>
+              <ApiForm endpoint={`/api/sponsor/claims/${c.id}/proof-review`} submitLabel={t("Verify and release part 2")} success={t("Verified.")} then="redirect" redirectTo="/staff/sponsor/claims" fields={[
+                { name: "verified", label: "", type: "hidden", value: "true", bool: true },
+                { name: "note", label: t("Note (optional)"), type: "textarea", maxLength: 500 },
+              ]} />
+            </Card>
+            <Card title={t("The proof is not good enough")}>
+              <ApiForm endpoint={`/api/sponsor/claims/${c.id}/proof-review`} submitLabel={t("Send back to the student")} variant="danger" success={t("Sent back.")} then="redirect" redirectTo="/staff/sponsor/claims" fields={[
+                { name: "verified", label: "", type: "hidden", value: "false", bool: true },
+                { name: "note", label: t("What is wrong"), type: "textarea", required: true, maxLength: 500 },
+              ]} />
+            </Card>
+          </div>
         </div>
       ) : null}
       {open ? (

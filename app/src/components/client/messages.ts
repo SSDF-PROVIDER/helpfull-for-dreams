@@ -64,3 +64,39 @@ export function errorText(code: string | undefined, serverMessage?: string): str
   if (code && BY_CODE[code]) return t(BY_CODE[code]!);
   return serverMessage ?? t("Something went wrong. Please try again.");
 }
+
+/** The sign-up details the server refused (validateSignup in src/lib/fallback.ts), said so that the student knows which box to change. */
+const DETAIL_TO_FIX: Record<string, string> = {
+  "must be at least 12 characters": tr("Password: use at least 12 characters."),
+  "is too repetitive": tr("Password: it repeats the same few characters. Choose a more varied one."),
+  "is too common": tr("Password: it is too easy to guess. Choose another one."),
+  "mobile number is not a valid Indian mobile number": tr("Mobile number: 10 digits, starting with 6, 7, 8 or 9."),
+  "email is required": tr("Email: please enter it."),
+  "email is not valid": tr("Email: it does not look right, please check it."),
+  "passing year is not valid": tr("Passing year: the full year you finish, for example 2027."),
+  "name is required": tr("Full name: please enter it."),
+  "the file must be a JPEG, PNG or PDF": tr("ID card front: that photo is not a JPEG or PNG. Photos named .jpg can still be of another kind (HEIC, WEBP). Take it again, or save it as JPG."),
+};
+export const detailToFix = (detail: string): string => t(DETAIL_TO_FIX[detail] ?? detail);
+
+/** What was wrong with an ID card (the codes are CARD_PROBLEMS in src/lib/id-card.ts), and what to do about it. */
+export const CARD_PROBLEM: Record<string, string> = {
+  not_photo: tr("Each side must be a JPEG or PNG photo that opens."),
+  front: tr("The front does not look like a Government College of Engineering, Erode ID card. Take a sharp photo of the whole card."),
+  back: tr("The back does not look like the back of the college ID card. Take a sharp photo of the whole card."),
+  barcode: tr("The barcode could not be read. Take the photo closer, without glare."),
+};
+export const cardProblemText = (code: string): string => t(CARD_PROBLEM[code] ?? code);
+
+/** Warnings about a student's ID card (CardWarning in src/lib/fallback.ts), for the staff who look at it. */
+export const CARD_WARNING: Record<string, string> = {
+  typed_id: tr("The student ID they typed is not the one in the card's barcode."),
+  typed_name: tr("The name they typed was not found on the card."),
+  typed_year: tr("The passing year they typed is not the last year of the batch on the card."),
+  printed_roll: tr("The roll number printed on the card is not the one in its barcode."),
+  roll_batch: tr("The roll number does not fit the batch on the card."),
+  roll_course: tr("The roll number does not fit the course on the card."),
+  editor: tr("The photo was saved by a picture editing program."),
+  same_picture: tr("Another student signed up with the same, or nearly the same, picture."),
+};
+export const cardWarningText = (code: string): string => t(CARD_WARNING[code] ?? code);

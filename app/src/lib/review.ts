@@ -138,7 +138,19 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   // An appeal no approver holds: a sponsor who made no earlier decision on the claim (#51).
   if (c.status === "appealed") return assignee === null && !(await priorDeciders(db, c.id)).includes(who.personId) ? "sponsor" : null;
   if (DECIDABLE.includes(c.status) && assignee === null && (await latestRouting(db, c.id))?.route === "sponsor") return "sponsor";
+  // A staged course's completion proof is verified by a sponsor (#74): they open the claim to see the proof.
+  if (c.status === "proof_submitted" && c.claimType === "staged") return "sponsor";
   return null;
+}
+
+/** Staged courses whose completion proof waits for a sponsor's review, oldest first (#74). */
+export async function proofsToReview(db: Db): Promise<{ id: string; ref: string; categoryName: string; amountPaise: number | null; since: Date }[]> {
+  const { rows } = await db.query<{ id: string; ref: string; name: string; amount: string | null; status_changed_at: Date }>(
+    `SELECT c.id, c.ref, v.name, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, c.status_changed_at
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id
+      WHERE c.status = 'proof_submitted' AND c.claim_type = 'staged' ORDER BY c.status_changed_at`,
+  );
+  return rows.map((r) => ({ id: r.id, ref: r.ref, categoryName: r.name, amountPaise: r.amount === null ? null : Number(r.amount), since: r.status_changed_at }));
 }
 
 /** What waits for the sponsors (#50, #54): course claims, claims no approver could take, and second approvals no approver holds. */

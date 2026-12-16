@@ -8,9 +8,9 @@ import { errorText } from "./messages";
 import { toast } from "./toast";
 
 /** One click to send a request (approve, reject, sign out, ...). Optionally asks for a reason first. Shows the answer in words. */
-export function ActionButton({ endpoint, label, body, variant = "primary", confirm, askReason, reasonLabel, successText, then = "refresh", redirectTo }: {
+export function ActionButton({ endpoint, label, body, variant = "primary", confirm, askReason, reasonLabel, reasonField = "reason", method = "POST", successText, then = "refresh", redirectTo }: {
   endpoint: string; label: string; body?: Record<string, unknown>; variant?: "primary" | "secondary" | "danger" | "ghost"; confirm?: string;
-  askReason?: boolean; reasonLabel?: string; successText?: string; then?: "refresh" | "redirect" | "none"; redirectTo?: string;
+  askReason?: boolean; reasonLabel?: string; /** The name the reason is sent as (some routes call it "note"). */ reasonField?: string; method?: "POST" | "DELETE"; successText?: string; then?: "refresh" | "redirect" | "none"; redirectTo?: string;
 }) {
   const router = useRouter();
   const call = useApi();
@@ -23,7 +23,7 @@ export function ActionButton({ endpoint, label, body, variant = "primary", confi
     if (askReason && !asking) { setAsking(true); setTimeout(() => reason.current?.focus(), 0); return; }
     if (askReason && !reason.current?.value.trim()) { setState({ kind: "error", text: t("Please say why.") }); return; }
     setState({ kind: "busy" });
-    const r = await call(endpoint, { body: { ...(body ?? {}), ...(askReason ? { reason: reason.current!.value.trim() } : {}) } });
+    const r = await call(endpoint, { method, body: { ...(body ?? {}), ...(askReason ? { [reasonField]: reason.current!.value.trim() } : {}) } });
     if (!r.ok) { setState({ kind: "error", text: errorText(r.data.error, r.data.message) }); return; }
     setState({ kind: "done", text: successText });
     if (successText) toast(successText);
