@@ -6,7 +6,7 @@ import { t } from "@/i18n";
 import { Alert, Button, CheckboxField, FileField, SelectField, TextAreaField, TextField } from "@/components/ui";
 import { ApiForm } from "./api-form";
 import { useApi } from "./api";
-import { cardProblemText, errorText } from "./messages";
+import { cardProblemText, detailToFix, errorText } from "./messages";
 import { UPLOAD_MAX_MB } from "@/lib/upload-limits";
 import { MOBILE_PATTERN } from "@/lib/identity";
 
@@ -31,7 +31,7 @@ export function AcceptInvite({ token }: { token: string }) {
     const pw = String(new FormData(e.currentTarget).get("password"));
     const r = await call<{ secret: string; qr: string }>("/api/auth/staff/invite/accept", { body: { token, password: pw } });
     setBusy(false);
-    if (!r.ok) setError(errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : ""));
+    if (!r.ok) setError(r.data.details?.length ? r.data.details.map(detailToFix).join(" ") : errorText(r.data.error, r.data.message));
     else setSetup({ secret: r.data.secret, qr: r.data.qr });
   }
   async function code(e: React.FormEvent<HTMLFormElement>) {
@@ -90,7 +90,7 @@ export function StudentSignup() {
     f.set("proofType", "id_card");
     const r = await call<{ status?: string; applicationToken?: string; problems?: string[] }>("/api/auth/student/fallback/start", { form: f });
     setBusy(false);
-    if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : "") });
+    if (!r.ok) setNote(r.data.details?.length ? { kind: "error", text: t("Please change this and try again:"), list: r.data.details.map(detailToFix) } : { kind: "error", text: errorText(r.data.error, r.data.message) });
     else if (r.data.status === "otp_sent" && r.data.applicationToken) setSent({ token: r.data.applicationToken, email: String(f.get("email")) });
     else if (r.data.status === "card_refused") setNote({ kind: "error", text: t("We could not read this as your college ID card."), list: (r.data.problems ?? []).map(cardProblemText) });
     else if (r.data.status === "busy") setNote({ kind: "warning", text: t("Many students are signing up right now. Please try again in a minute.") });
@@ -156,7 +156,7 @@ export function ForgotPassword() {
     const f = new FormData(e.currentTarget);
     const r = await call("/api/auth/student/forgot/reset", { body: { studentId, code: f.get("code"), newPassword: f.get("newPassword") } });
     setBusy(false);
-    if (!r.ok) setNote({ kind: "error", text: errorText(r.data.error, r.data.message) + (r.data.details?.length ? " " + r.data.details.join(", ") + "." : "") });
+    if (!r.ok) setNote(r.data.details?.length ? { kind: "error", text: r.data.details.map(detailToFix).join(" ") } : { kind: "error", text: errorText(r.data.error, r.data.message) });
     else router.push("/student/login?reset=1");
   }
 

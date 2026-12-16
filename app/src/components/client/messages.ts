@@ -65,6 +65,20 @@ export function errorText(code: string | undefined, serverMessage?: string): str
   return serverMessage ?? t("Something went wrong. Please try again.");
 }
 
+/** The sign-up details the server refused (validateSignup in src/lib/fallback.ts), said so that the student knows which box to change. */
+const DETAIL_TO_FIX: Record<string, string> = {
+  "must be at least 12 characters": tr("Password: use at least 12 characters."),
+  "is too repetitive": tr("Password: it repeats the same few characters. Choose a more varied one."),
+  "is too common": tr("Password: it is too easy to guess. Choose another one."),
+  "mobile number is not a valid Indian mobile number": tr("Mobile number: 10 digits, starting with 6, 7, 8 or 9."),
+  "email is required": tr("Email: please enter it."),
+  "email is not valid": tr("Email: it does not look right, please check it."),
+  "passing year is not valid": tr("Passing year: the full year you finish, for example 2027."),
+  "name is required": tr("Full name: please enter it."),
+  "the file must be a JPEG, PNG or PDF": tr("ID card front: that photo is not a JPEG or PNG. Photos named .jpg can still be of another kind (HEIC, WEBP). Take it again, or save it as JPG."),
+};
+export const detailToFix = (detail: string): string => t(DETAIL_TO_FIX[detail] ?? detail);
+
 /** What was wrong with an ID card (the codes are CARD_PROBLEMS in src/lib/id-card.ts), and what to do about it. */
 export const CARD_PROBLEM: Record<string, string> = {
   not_photo: tr("Each side must be a JPEG or PNG photo that opens."),
