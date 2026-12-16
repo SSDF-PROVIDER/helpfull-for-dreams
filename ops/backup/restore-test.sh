@@ -38,4 +38,4 @@ if ! $D run --rm --network "container:$name" -e "DATABASE_URL=postgres://$user@1
   echo "RESTORE TEST FAILED" >&2; exit 1
 fi
 echo "RESTORE TEST PASSED in $(( ($(date +%s) - t0) / 60 )) min (limit: 240). Record it on production:"
-echo "  docker compose -f docker-compose.yml -f docker-compose.backup.yml exec -T -u postgres db ssdf-record-backup restore_test"
+echo "  cd deploy && docker compose exec -T -u postgres db ssdf-record-backup restore_test"

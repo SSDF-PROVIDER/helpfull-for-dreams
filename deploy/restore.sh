@@ -1,14 +1,26 @@
 #!/bin/bash
-# Replaces ALL data on this server with a backup: ./restore.sh backups/ssdf-....dump.enc
+# Puts the database back from the backups, and pauses payments until two sponsors have compared them with the bank.
+#   ./restore.sh                              the newest state
+#   ./restore.sh "2026-12-11 10:30:00+05:30"  just before a mistake
 set -euo pipefail
-FILE=$(realpath "${1:?usage: ./restore.sh <backup file>}"); cd "$(dirname "$0")"
-export BACKUP_PASSPHRASE; BACKUP_PASSPHRASE=$(sed -n 's/^BACKUP_PASSPHRASE=//p' .env)
-open_backup() { openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_PASSPHRASE -in "$FILE"; }
-read -rp "This deletes everything entered since the backup. Type RESTORE to go on: " OK; [ "$OK" = RESTORE ] || { echo "Nothing was changed."; exit 1; }
-docker compose up -d --wait db
-open_backup | docker compose exec -T db sh -c 'cat > /tmp/r.dump && pg_restore -f /dev/null /tmp/r.dump' || { echo "That backup cannot be read. Nothing was changed."; exit 1; }
-docker compose stop caddy app worker
-docker compose exec -T db sh -c 'set -e; dropdb -U ssdf --force --if-exists ssdf_new; createdb -U ssdf ssdf_new; pg_restore -U ssdf --exit-on-error -d ssdf_new /tmp/r.dump; rm /tmp/r.dump
-  dropdb -U ssdf --force ssdf; psql -U ssdf -d postgres -qc "ALTER DATABASE ssdf_new RENAME TO ssdf"' < /dev/null
+cd "$(dirname "$0")"
+db() { docker compose run --rm -T --no-deps "$@" < /dev/null; }
+HOW=(--type=default); [ -z "${1:-}" ] || HOW=(--type=time "--target=$1" --target-action=promote)
+INFO=$(db -u postgres db pgbackrest info); echo "$INFO"; [[ "$INFO" == *"full backup"* ]] || { echo "No backup was found. Nothing was changed."; exit 1; }
+read -rp "This replaces all data on this server. Type RESTORE to go on: " OK; [ "$OK" = RESTORE ] || { echo "Nothing was changed."; exit 1; }
+docker compose stop caddy app worker db
+echo "Keeping the present data in the volume ssdf_db-before-restore..."
+db -u root --entrypoint sh -v ssdf_db-before-restore:/old db -c 'find /old -mindepth 1 -delete; cp -a /var/lib/postgresql/data/. /old/'
+db -u postgres db pgbackrest --delta "${HOW[@]}" restore
+docker compose up -d db
+echo "Replaying the changes since the backup..."
+until [ "$(docker compose exec -T db psql -qXAt -h 127.0.0.1 -U ssdf -d ssdf -c 'SELECT pg_is_in_recovery()' 2>/dev/null < /dev/null || true)" = f ]; do
+  [ -n "$(docker compose ps -q --status running db)" ] || { docker compose logs --tail 30 db; echo "The database did not start. The earlier data is in the volume ssdf_db-before-restore."; exit 1; }
+  sleep 2
+done
+db worker npx tsx scripts/restore-check.ts || { echo "THE CHECK FAILED. The site stays closed. The earlier data is in the volume ssdf_db-before-restore."; exit 1; }
+db worker npx tsx scripts/after-restore.ts
 docker compose up -d
-echo "Restored. Before anyone pays: compare the payments with the latest bank statement. A backup can miss payments that really happened."
+./backup.sh
+echo "Restored. Payments are paused. A sponsor now imports the latest bank statement and records every payment missing here; then two sponsors sign off."
+echo "When all is well, remove the old copy: docker volume rm ssdf_db-before-restore"

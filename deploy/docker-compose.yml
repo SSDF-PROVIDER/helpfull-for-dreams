@@ -1,5 +1,5 @@
 # The real site: web address with HTTPS (Caddy), app, worker, PostgreSQL and virus scanner on one server.
-# Settings and secrets come from deploy/.env, which setup.sh writes. Never commit that file. Steps: README.md.
+# Settings and secrets come from deploy/.env and deploy/backup.env, which setup.sh writes. Never commit them. Steps: README.md.
 name: ssdf
 x-app: &app
   env_file: .env
@@ -34,16 +34,19 @@ services:
     restart: "no"
     command: ["node", "scripts/migrate.mjs"]
     depends_on: { db: { condition: service_healthy } }
-  db: # no port is opened: only the app can reach it
-    image: docker.io/library/postgres:16-alpine
+  db: # no port is opened: only the app can reach it. PostgreSQL with pgBackRest: every change is sent to the backups within 5 minutes
+    build: ../ops/backup
+    image: ssdf-db
+    env_file: backup.env # where the backups go; the database never gets MASTER_KEY
+    command: ["postgres", "-c", "archive_mode=on", "-c", "archive_command=pgbackrest archive-push %p", "-c", "archive_timeout=300"]
     restart: unless-stopped
     logging: *logs
     environment: { POSTGRES_USER: ssdf, POSTGRES_DB: ssdf, POSTGRES_PASSWORD: "${DB_PASSWORD:?run ./setup.sh first}" }
-    volumes: ["db-data:/var/lib/postgresql/data"]
+    volumes: ["db-data:/var/lib/postgresql/data", "backup-data:/var/lib/pgbackrest"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ssdf"], interval: 5s, retries: 20 }
   clamav: # the Debian image, as it also runs on ARM servers; needs 3 to 4 GB of memory and a few minutes to start
     image: docker.io/clamav/clamav-debian:stable
     restart: unless-stopped
     logging: *logs
     volumes: ["clamav-data:/var/lib/clamav"]
-volumes: { db-data: {}, caddy-data: {}, clamav-data: {} }
+volumes: { db-data: {}, backup-data: {}, caddy-data: {}, clamav-data: {} }

@@ -347,8 +347,8 @@ See `../deploy/README.md`: one server with HTTPS, the app, worker, database, vir
 - **Outside the app (set up at deploy):** an uptime monitor (UptimeRobot, free) on `/api/health` (app and database) and `/api/health/worker` (503 once no job has started for `MONITOR_WORKER_STALE_MINUTES`, 10: the worker sends every alert, so it cannot report its own stop). Its monthly report shows the 99% target. Sentry can be added later for stack traces; the error-rate alert does not depend on it.
 
 ## Backups and restore tests (Phase 6, issue #81)
-- How to set up, test and restore: `ops/backup/README.md`. Code: `src/lib/backups.ts`, `scripts/restore-check.ts`, `scripts/after-restore.ts`; migration `0053_backup_runs.sql`; job `backup-check` (every 15 minutes, production only).
-- pgBackRest runs in the database container (`ops/backup/Dockerfile`, `docker-compose.backup.yml`): an encrypted full backup every night (14 kept) and every change within 5 minutes, to storage outside the server.
+- How to set up, test and restore: `../deploy/README.md` and `../ops/backup/README.md`. Code: `src/lib/backups.ts`, `scripts/restore-check.ts`, `scripts/after-restore.ts`; migration `0055_backup_runs.sql`; job `backup-check` (every 15 minutes, production only).
+- pgBackRest runs in the database container (`ops/backup/Dockerfile`, `deploy/docker-compose.yml`): an encrypted full backup every night (14 kept) and every change within 5 minutes, to storage outside the server.
 - The owners are alerted when no full backup **succeeded** in 26 hours, changes have not left the server for 15 minutes, or no restore test was recorded in 35 days, so a backup that never started is noticed too.
 - `ops/backup/restore-test.sh` (monthly, staging) restores into a throwaway database and checks the ledger totals, the audit chain and the data's age. CI runs the whole cycle (`ops/backup/test.sh`).
 - After a real restore, `scripts/after-restore.ts` pauses payments until two sponsors sign off against the bank statement.
