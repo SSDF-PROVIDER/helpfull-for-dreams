@@ -12,7 +12,7 @@ import { parseEnv } from "./env";
 import { isEmail, normalizeEmail } from "./identity";
 import { rupeesText } from "./money";
 import { notifyRole } from "./notifications";
-import { getFields } from "./personal-data";
+import { displayName, getFields } from "./personal-data";
 import { revokeAllSessions } from "./sessions";
 import { currentRuleSet } from "./settings";
 import { issueInvite, prepareStaffPerson } from "./staff-auth";
@@ -350,6 +350,14 @@ export async function removeConflict(pool: Pool, p: { sponsorPersonId: string; a
     if (r.rows.length === 0) throw new ApproverError("not_found", "No such conflict");
     await appendAudit(db, { actorPersonId: p.sponsorPersonId, actorRole: "sponsor", action: "approver.conflict_removed", entityType: "approver", entityId: p.approverPersonId, subjectPersonId: p.studentPersonId }, keys);
   });
+}
+
+/** For sponsors: the students this approver must never get, with who they are and why (open conflicts only). */
+export async function listConflicts(db: Db, approverPersonId: string, keys: Keys = getKeys()): Promise<{ studentPersonId: string; name: string; reason: string; addedAt: Date }[]> {
+  const { rows } = await db.query<{ student_person_id: string; reason: string; added_at: Date }>(
+    "SELECT student_person_id, reason, added_at FROM approver_conflicts WHERE approver_person_id = $1 AND removed_at IS NULL ORDER BY added_at", [approverPersonId],
+  );
+  return Promise.all(rows.map(async (r) => ({ studentPersonId: r.student_person_id, name: await displayName(db, r.student_person_id, keys), reason: r.reason, addedAt: r.added_at })));
 }
 
 export const hasConflict = async (db: Db, approverPersonId: string, studentPersonId: string): Promise<boolean> =>

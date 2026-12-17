@@ -28,7 +28,7 @@ export default async function ApproverDashboard() {
       </div>
       <div style={{ marginTop: "1rem" }}>
         <DataTable caption={t("Assigned to you")} rowKey={(r) => r.id} rows={d.items} empty={t("Nothing is waiting for you.")} columns={[
-          { header: t("Claim"), cell: (r) => r.status === "bill_submitted" ? r.ref : <a href={`/staff/approver/claims/${r.id}`}>{r.ref}</a> },
+          { header: t("Claim"), cell: (r) => <a href={`/staff/approver/claims/${r.id}`}>{r.ref}</a> },
           { header: t("Category"), cell: (r) => <>{r.categoryName} {r.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null} {r.health ? <Badge tone="info">{t("Health")}</Badge> : null}</> },
           { header: t("Amount"), cell: (r) => (r.amountPaise === null ? "-" : formatRupees(r.amountPaise)) },
           { header: t("Status"), cell: (r) => t(STATUS_LABELS[r.status]) },

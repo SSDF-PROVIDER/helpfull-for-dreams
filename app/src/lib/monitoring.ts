@@ -22,9 +22,10 @@ import { DAY_MS, HOUR_MS, MINUTE_MS, istDate, istDateTime } from "./time";
  * | Server error rate                     | owners   | here: errors recorded by instrumentation.ts and the job runner  |
  * | A scheduled job keeps failing         | owners   | here                                                             |
  * | Disk space low                        | owners   | here                                                             |
+ * | Backup late, or restore test missed   | owners   | backups.ts, job `backup-check` (#81)                             |
  * | Downtime, stopped job worker          | outside  | an uptime monitor calls /api/health and /api/health/worker        |
  *
- * Backup failures are alerted with the backups themselves (#81). Each alert is sent once per thing it is about (a job run,
+ * Each alert is sent once per thing it is about (a job run,
  * an hour of errors, a day of low disk), so a problem that lasts does not flood anyone. The owners' alert levels are server
  * settings (MONITOR_* in .env, see env.ts); the sponsors' one is a rule.
  */

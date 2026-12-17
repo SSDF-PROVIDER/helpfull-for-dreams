@@ -42,6 +42,12 @@ const PAGES = [
   ["sponsor-home", "/staff", "sponsor"], ["sponsor-categories", "/staff/sponsor/categories", "sponsor"], ["sponsor-category", `/staff/sponsor/categories/${S.categoryId}`, "sponsor"],
   ["student-tickets", "/student/tickets", "student"],
   ["student-home", "/student", "student"], ["student-claim-new", "/student/claims/new", "student"], ["student-claims", "/student/claims", "student"],
+  // the sponsor's money area, approvers and rules; the student's profile, messages and returns
+  ["sponsor-money", "/staff/sponsor/money", "sponsor"], ["sponsor-pay", "/staff/sponsor/money/pay", "sponsor"], ["sponsor-payments", "/staff/sponsor/money/payments", "sponsor"],
+  ["sponsor-batches", "/staff/sponsor/money/batches", "sponsor"], ["sponsor-donations", "/staff/sponsor/money/donations", "sponsor"], ["sponsor-statements", "/staff/sponsor/money/statements", "sponsor"],
+  ["sponsor-recovery", "/staff/sponsor/money/recovery", "sponsor"], ["sponsor-bank-checks", "/staff/sponsor/money/bank-checks", "sponsor"],
+  ["sponsor-approvers", "/staff/sponsor/approvers", "sponsor"], ["sponsor-rules", "/staff/sponsor/rules", "sponsor"], ["sponsor-claims", "/staff/sponsor/claims", "sponsor"],
+  ["student-profile", "/student/profile", "student"], ["student-notifications", "/student/notifications", "student"], ["student-returns", "/student/returns", "student"],
 ];
 
 // ---------- interaction tests ----------
@@ -89,6 +95,43 @@ await flow("owner cannot approve their own request", async () => {
   const { c, p } = await newPage("ownerA");
   await p.goto(base + "/staff/approvals", { waitUntil: "networkidle" });
   ok((await p.locator("article", { hasText: S.kavithaEmail }).count()) === 0, "approvals: your own requests are not offered to you");
+  await c.close();
+});
+
+await flow("a new student signs up with an ID card and is in at once, without an admin", async () => {
+  const { c, p } = await newPage(null);
+  const id = `NEW${Date.now() % 1e8}`, name = "NILA NEWCOMER", year = new Date().getFullYear() + 2;
+  const { makeTestCard } = await import("./make-test-card.mjs");
+  const card = await makeTestCard({ id, name, from: year - 4, to: year });
+  await p.goto(base + "/student/signup", { waitUntil: "networkidle" });
+  await p.getByLabel("Student ID").fill(id); await p.getByLabel("Full name").fill("Nila Newcomer");
+  await p.getByLabel("Passing year").fill(String(year - 1)); // not the card's: accepted, and noted for the sponsor
+  await p.getByLabel("ID card: front").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: card.front });
+  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.front });
+  await p.getByLabel("Mobile number").fill("9876543210"); await p.getByLabel("Email").fill("mistyped@example.org");
+  await p.getByLabel("Choose a password").fill("correct horse battery staple");
+  const send = () => p.getByRole("button", { name: "Check my card and send a code" }).click();
+  await send();
+  await text(p, "does not look like the back").waitFor({ timeout: 60000 });
+  ok(true, "sign-up: a picture that is not the back of the card is refused, and says so");
+  await scan(p, "sign-up: the card is refused");
+  await p.getByLabel("ID card: back").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: card.back }); await send();
+  await text(p, "We sent a code to mistyped@example.org").waitFor({ timeout: 60000 });
+  await scan(p, "sign-up: waiting for the code");
+  await p.getByRole("button", { name: "Change my details" }).click();
+  const email = `${id.toLowerCase()}@example.org`;
+  ok((await p.getByLabel("Full name").inputValue()) === "Nila Newcomer", "sign-up: going back keeps what was typed");
+  await p.getByLabel("Email").fill(email); await send();
+  await text(p, `We sent a code to ${email}`).waitFor({ timeout: 60000 });
+  if (process.env.DATABASE_URL) {
+    const { default: pg } = await import("pg");
+    const db = new pg.Client(process.env.DATABASE_URL); await db.connect();
+    const code = (await db.query("SELECT substring(body from '\\m[0-9]{6}\\M') AS c FROM fake_outbox WHERE channel = 'email' AND recipient = $1 ORDER BY id DESC LIMIT 1", [email])).rows[0].c;
+    await db.end();
+    await p.getByLabel("6-digit code").fill(code); await p.getByRole("button", { name: "Create my account" }).click();
+    await p.waitForURL(/\/student$/, { timeout: 15000 });
+    ok(true, "sign-up: the right code opens the account and signs the student in");
+  }
   await c.close();
 });
 
@@ -554,7 +597,7 @@ await flow("the app is installable and works offline", async () => {
 });
 
 const report = [];
-for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["desktop", { width: 1280, height: 800 }]]) {
+for (const [vpName, viewport] of [["phone", { width: 360, height: 640 }], ["tablet", { width: 800, height: 1000 }], ["desktop", { width: 1280, height: 800 }]]) {
   for (const [name, path, who] of PAGES) {
     const ctx = await ctxFor(who, viewport);
     const page = await ctx.newPage();

@@ -10,6 +10,8 @@ export const RATE = {
   otpPerPerson: { limit: 5, windowMs: HOUR_MS },
   resetStartPerIp: { limit: 30, windowMs: HOUR_MS },
   studentLoginPerIp: { limit: 30, windowMs: 15 * MINUTE_MS },
-  fallbackStartPerIp: { limit: 10, windowMs: HOUR_MS },
+  // A whole college can share one address, and a blurred photo takes a few tries.
+  cardCheckPerIp: { limit: 60, windowMs: HOUR_MS },
+  fallbackStartPerIp: { limit: 40, windowMs: HOUR_MS },
   recoveryPerIp: { limit: 10, windowMs: HOUR_MS },
 } as const satisfies Record<string, RateLimit>;

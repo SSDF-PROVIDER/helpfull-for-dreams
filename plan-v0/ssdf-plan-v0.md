@@ -67,7 +67,7 @@ Status key used in this plan:
 | Edit student name after sign-up (contact and bank details can be changed only by the student, with a code and a 48 h wait) | | | 2nd approval | with 2nd approval | |
 | Review lost-access recovery requests (identity check; the new email comes from the student) | | | | ✔ | |
 | Import roll list; review fallback sign-up proofs | | | | ✔ | |
-| See ID card / proof image | own | | | during fallback review | |
+| See ID card / proof image | own | | beside a bank check | sign-up proofs, while kept | |
 | Categories, amounts, caps, auto-approve rule, grace days | | | ✔ (2 persons) | | |
 | Record donations, pay claims, confirm payments, import bank statement | | | ✔ | | |
 | Refunds, write-offs, reconciliation | | | ✔ (2 persons) | | |
@@ -818,7 +818,7 @@ Sections 2–8 describe the system logic. This section describes what each perso
 - **Size [default]:** up to 5,000 students, about 500 claims a month, 10–20 approvers.
 - **Manual payment limit:** manual paying works well up to about **15 payments a day** [default]. Beyond that, or if sponsors spend more than an hour a day paying, move to v1 (section 21).
 - **Stack:** Next.js run as a normal Node server (not serverless) + PostgreSQL + S3-compatible storage. No payment gateway in v0.
-- **Production:** 1 VPS in India (2 vCPU / 4 GB), for example Hostinger Mumbai, E2E Networks or DigitalOcean BLR. App, worker and PostgreSQL in Docker.
+- **Production:** 1 VPS in India (2 vCPU / **8 GB**: virus scanning alone needs 3 to 4 GB), set up as in `deploy/README.md`, for example Hostinger Mumbai, E2E Networks or DigitalOcean BLR. App, worker and PostgreSQL in Docker.
 - **Staging:** Oracle Cloud Always Free (Mumbai/Hyderabad), fake SMS, test data only. A startup check refuses to start if the environment and settings don't match.
 - **Files and backups:** Cloudflare R2 (or Backblaze B2). Nightly full backup + continuous WAL backup (pgBackRest or WAL-G), encrypted, offsite. **Monthly restore test** onto staging with a ledger-total check.
 - **Ops baseline:** automatic security updates, firewall (80/443/SSH), SSH by key only, database never public, secrets in an encrypted env file (never in git), disk and backup-failure alerts, Sentry + UptimeRobot (free tiers), Cloudflare free for DNS/SSL.

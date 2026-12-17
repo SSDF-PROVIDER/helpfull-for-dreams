@@ -8,19 +8,23 @@ import { NavLinks } from "./client/nav-links";
 import type { NavItem } from "./client/nav-links";
 import { SignOut } from "./client/sign-out";
 
-/** The signed-in frame: brand, who you are, sign out, and the menu for your role. */
+/**
+ * The signed-in frame: brand, who you are, sign out, and the menu for your role. One menu, shown three ways by
+ * screen width (see globals.css): a bottom tab bar with "More" on phones, a row of tabs on tablets, and a
+ * sidebar grouped by section on desktops.
+ */
 export function AppShell({ home, nav, roleLabel, children }: { home: string; nav: NavItem[]; roleLabel: string; children: ReactNode }) {
   return (
-    <>
+    <div className="app-frame">
       <header className="shell-header">
         <div className="shell-bar">
           <Link href={home} className="brand">SSDF</Link>
           <div className="row"><span className="muted">{roleLabel}</span><SignOut to={home === "/staff" ? "/staff/login" : "/"} /></div>
         </div>
-        <NavLinks items={nav} label={t("Main menu")} />
       </header>
+      <NavLinks items={nav} label={t("Main menu")} />
       <main id="main" className="page" tabIndex={-1}>{children}</main>
-    </>
+    </div>
   );
 }
 
@@ -34,23 +38,51 @@ export function PublicFrame({ children, narrow = true }: { children: ReactNode; 
 }
 
 const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr("Approver"), sponsor: tr("Sponsor"), admin: tr("Admin"), owner: tr("Owner") };
-export const roleLabel = (roles: Role[]): string => roles.map((r) => t(ROLE_WORDS[r])).join(", ");
+/** The owner is always a sponsor too, so "Owner" says it all: the label never shows both. */
+export const roleLabel = (roles: Role[]): string => roles.filter((r) => !(r === "sponsor" && roles.includes("owner"))).map((r) => t(ROLE_WORDS[r])).join(", ");
 
-/** The student's menu, the same on every student page. */
-export const studentNav = (): NavItem[] => [{ href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") }];
+/** The student's menu, the same on every student page. The first four are the phone's bottom tabs. */
+export const studentNav = (): NavItem[] => [
+  { href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") },
+  { href: "/student/notifications", label: t("Notifications") }, { href: "/student/profile", label: t("Profile") },
+  { href: "/student/returns", label: t("Money I return") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") },
+];
 
-/** The menu for each role. Admins deliberately have no claims, money or reports (plan section 1). */
+/**
+ * The menu for each role, in the order it is shown; `group` is the sidebar section. A sponsor (and the owner, who is
+ * always a sponsor) starts with Money. An approver starts with their claims. Admins deliberately have no claims,
+ * money or reports (plan section 1). The first four items are the phone's bottom tabs.
+ */
 export function staffNav(roles: Role[]): NavItem[] {
-  const items: NavItem[] = [{ href: "/staff", label: t("Home") }, { href: "/staff/approvals", label: t("Waiting for you") }];
-  if (roles.includes("approver")) items.push({ href: "/staff/approver", label: t("My claims") });
-  if (roles.includes("owner")) items.push({ href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
-  if (roles.includes("sponsor")) items.push({ href: "/staff/sponsor/claims", label: t("Claims to decide") }, { href: "/staff/sponsor/categories", label: t("Categories") }, { href: "/staff/sponsor/tickets", label: t("Help requests") }, { href: "/staff/sponsor/post-checks", label: t("Post-checks") });
-  if (roles.includes("admin")) items.push(
+  const sponsor = roles.includes("sponsor"), approver = roles.includes("approver"), admin = roles.includes("admin"), owner = roles.includes("owner");
+  const items: NavItem[] = [];
+  const add = (group: string, ...xs: Omit<NavItem, "group">[]) => items.push(...xs.map((x) => ({ ...x, group })));
+  if (sponsor) add(t("Money"), { href: "/staff/sponsor/money", label: t("Money") });
+  if (approver) add(t("Claims"), { href: "/staff/approver", label: t("My claims") });
+  if (admin || (!sponsor && !approver)) add(t("Start"), { href: "/staff", label: t("Home") });
+  add(t("Claims"), { href: "/staff/approvals", label: t("Waiting for you") });
+  if (sponsor) {
+    add(t("Claims"), { href: "/staff/sponsor/claims", label: t("Claims to decide") }, { href: "/staff/sponsor/post-checks", label: t("Post-checks") }, { href: "/staff/sponsor/tickets", label: t("Help requests") });
+    add(t("People and rules"), { href: "/staff/sponsor/approvers", label: t("Approvers") }, { href: "/staff/sponsor/categories", label: t("Categories") }, { href: "/staff/sponsor/rules", label: t("Fund rules") });
+  }
+  if (admin) add(t("Students"),
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
-    { href: "/staff/admin/rolllist", label: t("Roll list") }, { href: "/staff/admin/fallback", label: t("Sign-up proofs") }, { href: "/staff/admin/recovery", label: t("Lost access") },
+    { href: "/staff/admin/fallback", label: t("ID cards") }, { href: "/staff/admin/recovery", label: t("Lost access") },
   );
-  if (canTrace(roles)) items.push({ href: "/staff/trace", label: t("Trace") });
-  if (reportAccess(roles)) items.push({ href: "/staff/reports", label: t("Reports") });
-  items.push({ href: "/staff/audit", label: roles.includes("owner") || roles.includes("sponsor") ? t("Audit log") : t("My actions") });
+  if (owner) add(t("Fund setup"), { href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
+  if (canTrace(roles)) add(t("Records"), { href: "/staff/trace", label: t("Trace") });
+  if (reportAccess(roles)) add(t("Records"), { href: "/staff/reports", label: t("Reports") });
+  add(t("Records"), { href: "/staff/audit", label: owner || sponsor ? t("Audit log") : t("My actions") });
   return items;
+}
+
+/**
+ * Where a staff member starts: Money for a sponsor (and the owner), their claims for an approver, the home page for the rest.
+ * An admin always starts at home: their counts (sign-up proofs, lost access, graduation) are only there.
+ */
+export function staffStart(roles: Role[]): string {
+  if (roles.includes("admin")) return "/staff";
+  if (roles.includes("sponsor")) return "/staff/sponsor/money";
+  if (roles.includes("approver")) return "/staff/approver";
+  return "/staff";
 }

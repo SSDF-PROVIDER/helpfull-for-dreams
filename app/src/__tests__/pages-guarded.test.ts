@@ -36,6 +36,20 @@ describe("pages check who is signed in", () => {
     expect(staffNav(["owner"]).some((i) => i.href === "/staff/owner/team")).toBe(true);
     expect(staffNav(["sponsor"]).some((i) => i.href === "/staff/sponsor/categories")).toBe(true);
     expect(staffNav(["admin", "approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
-    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff", "/staff/approvals", "/staff/approver", "/staff/reports", "/staff/audit"]); // reports: their own activity only
+    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff/approver", "/staff/approvals", "/staff/reports", "/staff/audit"]); // reports: their own activity only
+  });
+  it("a sponsor, and the owner who is always a sponsor, start on Money; an approver on their claims; an admin at home", async () => {
+    const { roleLabel, staffNav, staffStart } = await import("../components/shell");
+    expect(staffNav(["sponsor"])[0]!.href).toBe("/staff/sponsor/money");
+    expect(staffNav(["owner", "sponsor"])[0]!.href).toBe("/staff/sponsor/money");
+    expect(staffNav(["owner", "sponsor"]).some((i) => i.href === "/staff/owner/settings")).toBe(true);
+    expect(staffStart(["owner", "sponsor"])).toBe("/staff/sponsor/money");
+    expect(staffStart(["approver"])).toBe("/staff/approver");
+    expect(staffStart(["admin"])).toBe("/staff");
+    expect(staffStart(["admin", "approver"])).toBe("/staff"); // their admin counts are only on the home page
+    expect(staffNav(["admin", "sponsor"]).some((i) => i.href === "/staff")).toBe(true);
+    expect(staffNav(["approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
+    expect(roleLabel(["owner", "sponsor"])).toBe("Owner");
+    expect(roleLabel(["sponsor", "approver"])).toBe("Sponsor, Approver");
   });
 });

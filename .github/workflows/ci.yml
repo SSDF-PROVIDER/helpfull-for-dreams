@@ -31,3 +31,13 @@ jobs:
       - run: npm run migrate
       - run: npm test
       - run: npm run build
+  # Backs up a real database, loses it and restores it (issue #81).
+  backups:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+        working-directory: app
+      - run: ops/backup/test.sh

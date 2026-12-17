@@ -1,5 +1,6 @@
 import { t, tr } from "@/i18n";
 import { Alert, Card, DataTable, PageHeader, Stat } from "@/components/ui";
+import { DownloadButton } from "@/components/client/download-button";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { notFound } from "next/navigation";
 import { getPool } from "@/lib/db";
@@ -118,7 +119,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 </select></div>
             ) : null}
             <button className="btn" type="submit" style={{ alignSelf: "end" }}>{t("Show")}</button>
-            {csvHref ? <a className="btn btn-secondary" href={csvHref} style={{ alignSelf: "end" }}>{t("Download CSV")}</a> : null}
+            {csvHref ? <span style={{ alignSelf: "end" }}><DownloadButton href={csvHref} label={t("Download CSV")} filename="report.csv" /></span> : null}
           </form>
         </Card>
         {problem ? <Alert kind="error" title={t("Cannot show this report")}>{problem}</Alert> : null}
