@@ -1,3 +1,4 @@
+import { APPROVING_STATUSES } from "./claim-status";
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { getClaim, transition } from "./claims";
@@ -165,12 +166,12 @@ export async function openBillsOf(db: Db, studentPersonId: string): Promise<{ id
     `SELECT c.id, c.ref,
             (SELECT array_agg(DISTINCT e.actor_person_id) FROM claim_events e
               WHERE e.claim_id = c.id AND e.kind = 'status' AND e.actor_role IN ('approver', 'sponsor')
-                AND e.to_status IN ('approved', 'partly_approved', 'awaiting_second_approval')) AS approvers
+                AND e.to_status = ANY($2)) AS approvers
        FROM claims c
       WHERE c.student_person_id = $1
         AND ((c.claim_type = 'advance' AND c.status IN ('paid', 'bill_overdue', 'bill_submitted'))
           OR (c.claim_type = 'staged' AND c.status IN ('awaiting_completion_proof', 'proof_submitted', 'proof_overdue')))
-      ORDER BY c.created_at`, [studentPersonId],
+      ORDER BY c.created_at`, [studentPersonId, APPROVING_STATUSES],
   );
   return rows.map((r) => ({ id: r.id, ref: r.ref, approvers: r.approvers ?? [] }));
 }

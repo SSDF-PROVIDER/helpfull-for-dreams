@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { t, tr } from "@/i18n";
 import type { Role } from "@/lib/permissions";
+import { reportAccess } from "@/lib/report-access";
 import { canTrace } from "@/lib/trace-access";
 import { NavLinks } from "./client/nav-links";
 import type { NavItem } from "./client/nav-links";
@@ -70,6 +71,7 @@ export function staffNav(roles: Role[]): NavItem[] {
   );
   if (owner) add(t("Fund setup"), { href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
   if (canTrace(roles)) add(t("Records"), { href: "/staff/trace", label: t("Trace") });
+  if (reportAccess(roles)) add(t("Records"), { href: "/staff/reports", label: t("Reports") });
   add(t("Records"), { href: "/staff/audit", label: owner || sponsor ? t("Audit log") : t("My actions") });
   return items;
 }

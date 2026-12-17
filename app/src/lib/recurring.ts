@@ -15,7 +15,7 @@ import { rupeesText } from "./money";
 import { notify } from "./notifications";
 import type { RequestCtx } from "./request-context";
 import { currentRuleSet } from "./settings";
-import { istDate } from "./time";
+import { istDate, istMonth } from "./time";
 import { withTransaction } from "./tx";
 import type { Scanner } from "./virus-scan";
 import { isCourseCategory } from "./domain";
@@ -37,9 +37,6 @@ export class RecurringError extends DomainError {
     super(code, message, { invalid: 400, not_found: 404, not_allowed: 409, already_on: 409, stopped: 409, already_confirmed: 409 }[code]);
   }
 }
-
-/** India-time month of `d`, YYYY-MM. */
-export const istMonth = (d: Date): string => istDate(d).slice(0, 7);
 
 /** A first month counts once it is approved: approved automatically or by a person, and on its way to being paid or paid. */
 const APPROVED: readonly ClaimStatus[] = ["auto_approved", "approved", "waiting_for_funds", "ready_to_pay", "paid_unconfirmed", "paid", "settled"];

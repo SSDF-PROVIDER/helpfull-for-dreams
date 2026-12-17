@@ -22,3 +22,6 @@ export function parseRupees(value: unknown): number | null {
   const paise = Math.round(value * 100);
   return Math.abs(value * 100 - paise) < 1e-6 ? paise : null;
 }
+
+/** Rupees with two decimals and no separators, as CSV files want them: 150000 paise is "1500.00". */
+export const rupeesDecimal = (paise: number): string => (paise / 100).toFixed(2);

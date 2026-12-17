@@ -1,5 +1,6 @@
 import { withPermission } from "@/lib/authz";
 import { getPool } from "@/lib/db";
+import { attachment } from "@/lib/http";
 import { myData, myDataPdf } from "@/lib/privacy";
 import { domainErrorResponse } from "@/lib/route-errors";
 
@@ -10,9 +11,9 @@ export const GET = withPermission("claim.submit_and_follow", async (req, { princ
   try {
     const d = await myData(getPool(), principal.personId);
     const day = d.generatedAt.slice(0, 10);
-    const headers = { "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="my-data-${day}.${format}"` };
-    if (format === "pdf") return new Response(Buffer.from(await myDataPdf(d)), { headers: { ...headers, "Content-Type": "application/pdf" } });
-    return new Response(JSON.stringify(d, null, 2), { headers: { ...headers, "Content-Type": "application/json; charset=utf-8" } });
+    const filename = `my-data-${day}.${format}`;
+    if (format === "pdf") return attachment(Buffer.from(await myDataPdf(d)), "application/pdf", filename);
+    return attachment(JSON.stringify(d, null, 2), "application/json; charset=utf-8", filename);
   } catch (e) {
     return domainErrorResponse(e);
   }

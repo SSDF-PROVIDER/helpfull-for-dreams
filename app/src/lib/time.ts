@@ -18,6 +18,9 @@ export function pastDateProblem(label: string, value: string, now: Date): string
   return value > istDate(now) ? `${label}: cannot be in the future` : null;
 }
 
+/** India-time month of `d`, YYYY-MM. */
+export const istMonth = (d: Date): string => istDate(d).slice(0, 7);
+
 /** The Indian date and time, as yyyy-mm-dd hh:mm (for messages; minutes are enough). */
 export const istDateTime = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ");
 

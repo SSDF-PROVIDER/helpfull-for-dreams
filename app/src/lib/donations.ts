@@ -175,7 +175,8 @@ export interface Donation {
   canConfirm: boolean;
 }
 
-async function donorName(db: Db, personId: string, keys: Keys): Promise<string | null> {
+/** A donor's name; null once they asked to be erased. */
+export async function donorName(db: Db, personId: string, keys: Keys): Promise<string | null> {
   try {
     return (await getFields(db, personId, ["donor_name"], keys)).donor_name ?? null;
   } catch (e) {
