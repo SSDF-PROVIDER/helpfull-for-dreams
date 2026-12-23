@@ -227,6 +227,22 @@ const text = (s: string | undefined, what: string, min = 3, max = 1000): string 
 export type Decided = { status: ClaimStatus; amountApprovedPaise: number | null; funded?: "ready_to_pay" | "waiting_for_funds" };
 
 /**
+ * The student accepts the part of their claim that was approved: it is approved for that amount and funded at once (or
+ * queued for funds), like any approval. Not replying in time cancels it (the timer); cancelling is their other choice.
+ */
+export async function acceptPartial(pool: Pool, p: { claimId: string; studentPersonId: string }, now = new Date(), keys: Keys = getKeys()): Promise<Decided> {
+  return withTransaction(pool, async (db) => {
+    const c = await getClaim(db, p.claimId, { lock: true });
+    if (!c || c.studentPersonId !== p.studentPersonId) throw new ReviewError("not_found", "Unknown claim", 404);
+    if (c.status !== "partly_approved") throw new ReviewError("not_waiting", "This claim is not waiting for your reply", 409);
+    const actor = { kind: "student" as const, personId: p.studentPersonId };
+    await transition(db, { claimId: c.id, to: "approved", actor, reason: "accepted the part approved" }, now, keys);
+    const funded = await fundApprovedClaim(db, { claimId: c.id, actor }, now, keys);
+    return { status: "approved", amountApprovedPaise: c.amountApprovedPaise, funded };
+  });
+}
+
+/**
  * A decision on a claim, by its approver or a sponsor (see `accessOf`). Approving checks an approver's limit and
  * today's cap. Above the second-approval threshold, or whenever a sponsor approves, the claim waits for a second person;
  * the second person confirms or rejects (and never is the first). A conflict of interest is an approver's: it is

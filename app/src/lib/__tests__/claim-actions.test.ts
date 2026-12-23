@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILT_ACTIONS, CLAIM_ACTIONS, actionsFor } from "../claim-actions";
+import { CLAIM_ACTIONS, actionsFor } from "../claim-actions";
 import type { ClaimAction } from "../claim-actions";
 import { CANCELLABLE, CLAIM_STATUSES } from "../claim-status";
 import type { ClaimStatus } from "../claim-status";
@@ -43,5 +43,4 @@ describe("actions by status (plan 13.1): each appears only in its own status", (
     expect(actionsFor(c)).not.toContain("return_money");
     expect(actionsFor({ ...c, returnAsked: true })).toContain("return_money");
   });
-  it("only the actions that work today are offered as buttons", () => expect([...BUILT_ACTIONS]).toEqual(["cancel", "appeal", "not_received", "upload_bill", "upload_proof", "return_money", "repeat_monthly", "help"]));
 });

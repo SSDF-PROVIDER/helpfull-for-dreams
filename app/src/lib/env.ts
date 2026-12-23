@@ -24,6 +24,8 @@ const schema = z.object({
   SMTP_URL: z.string().url().optional(),
   EMAIL_FROM: z.string().max(200).optional(),
   DLT_TEMPLATE_IDS: z.string().optional(),
+  // Optional. Where students email their questions, shown at the foot of public and student pages. Change it any time.
+  SUPPORT_EMAIL: z.string().email().max(200).optional(),
   // Optional. The trust as printed on donation receipts. TRUST_80G_REGISTRATION (the 80G approval number)
   // adds the tax-deduction wording; leave it unset until the trust is registered.
   TRUST_NAME: z.string().max(200).optional(),
@@ -37,6 +39,9 @@ const schema = z.object({
 });
 
 export type Env = z.infer<typeof schema>;
+/** Where students email their questions, or undefined. Reads only this setting, so it also works where the others are absent (a page built ahead). */
+export const supportEmail = (source: Record<string, string | undefined> = process.env): string | undefined => schema.shape.SUPPORT_EMAIL.safeParse(source.SUPPORT_EMAIL).data;
+
 /** Every setting the app reads, so a test can check that each one is documented. */
 export const ENV_KEYS = Object.keys(schema.shape);
 

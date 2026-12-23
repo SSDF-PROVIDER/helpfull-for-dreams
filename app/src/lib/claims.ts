@@ -117,10 +117,13 @@ export async function transition(
   let ruleVersion = c.ruleVersion;
   const sets: string[] = ["status = $2", "status_changed_at = $3"];
   const vals: unknown[] = [c.id, p.to, now];
+  // A student's step out of a timed status (submitting a draft, answering a question, accepting a part approval) is refused once its
+  // time is up, even before the timer job has moved the claim on. Cancelling stays possible.
+  if (p.actor.kind === "student" && p.to !== "cancelled" && isTimed(c.status) && c.timerDueAt && c.timerDueAt <= now) {
+    throw new ClaimError("illegal_move", c.status === "draft" ? "This draft has expired. Please start a new claim." : "The time for this has passed.");
+  }
   if (p.to === "submitted") {
     if (c.amountRequestedPaise === null) throw new ClaimError("incomplete", "Enter the amount before submitting");
-    // Whatever was true when the draft was started is checked again now: the draft may have waited a long time.
-    if (c.timerDueAt && c.timerDueAt <= now) throw new ClaimError("illegal_move", "This draft has expired. Please start a new claim.");
     const state = await studentClaimState(db, c.studentPersonId, now);
     if (!state.eligible) throw new ClaimError("not_eligible", `You cannot claim now: ${state.reason}`);
     await versionForNewClaim(db, (await getCategoryVersion(db, c.categoryVersionId))!.categoryId, c.claimType); // the category may have been retired, or stopped allowing this kind of claim
@@ -142,8 +145,9 @@ export async function transition(
   }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
   await (await import("./assignment")).afterTransition(db, c.id, c.status, p.to, now);
-  // An appealed claim is back in review: whatever it matches by now (its bill may have been used on a newer claim) is recorded for the approver.
-  if (p.to === "appealed") await (await import("./fraud")).recordHitsOnAppeal(db, c.id, now);
+  // Back in review after an appeal or an answer: whatever it matches by now (its bill may have been used on a newer claim, or a
+  // document came with the answer) is recorded for the approver.
+  if (p.to === "appealed" || (c.status === "info_requested" && p.to === "awaiting_approver")) await (await import("./fraud")).recordHitsForReview(db, c.id, now);
   return { claim: toClaim(r), from: c.status };
 }
 

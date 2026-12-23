@@ -43,6 +43,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   // ---- approver
   { to: "approver", event: "New claim assigned", templates: ["claim.assigned"], sms: false },
   { to: "approver", event: "Emergency claim", templates: ["emergency.claim_to_approvers"], sms: true },
+  { to: "approver", event: "Student answered a question", templates: ["claim.info_answered"], sms: false },
   { to: "approver", event: "Response time near", templates: ["claim.response_time_near"], sms: false },
   { to: "approver", event: "Second approval needed", templates: ["claim.second_approval"], sms: false },
   { to: "approver", event: "Bill to verify", templates: ["bill.to_verify"], sms: false },

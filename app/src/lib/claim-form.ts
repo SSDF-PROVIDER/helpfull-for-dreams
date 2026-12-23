@@ -8,6 +8,7 @@ import { overspentAdvance } from "./bill-checks";
 import { uniqueViolation } from "./pg-errors";
 import { blockFacts, blocksFor, lockStudentClaims } from "./claim-checks";
 import { ClaimError, createDraft, getClaim, transition } from "./claims";
+import { TAKES_DOCUMENTS } from "./claim-status";
 import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
 import { CLAIM_FORM } from "./claim-form-limits";
 import { openEmergency } from "./emergency";
@@ -255,7 +256,7 @@ export async function listMyClaims(db: Db, studentPersonId: string, limit = 20):
 }
 
 /**
- * Attaches a bill or proof to the student's own DRAFT. Each file is a new document; give `documentId` to send a new
+ * Attaches a bill or proof to the student's own DRAFT, or to a claim the approver asked a question about (to send with the answer). Each file is a new document; give `documentId` to send a new
  * version of one already attached (the earlier version is kept). The file is checked and virus-scanned by the upload
  * service; if the scanner is down it waits in quarantine and the claim can still be submitted.
  */
@@ -268,7 +269,9 @@ export async function attachDocument(
   const guard = async (db: Db) => {
     const claim = await getClaim(db, p.claimId, { lock: true });
     if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
-    if (claim.status !== "draft") throw new ClaimError("illegal_move", "This claim is no longer a draft, so documents cannot be added");
+    if (!TAKES_DOCUMENTS.includes(claim.status)) throw new ClaimError("illegal_move", "Documents can no longer be added to this claim");
+    // After submitting, what was sent stays as it was: a new document may be added, an old one is not replaced.
+    if (p.documentId && claim.status !== "draft") throw new ClaimError("illegal_move", "A document already sent cannot be replaced. Add a new one instead");
     const attached = await documentsFor(db, "claim", p.claimId);
     if (p.documentId) {
       if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");

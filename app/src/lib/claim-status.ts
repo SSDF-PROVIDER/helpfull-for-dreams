@@ -53,6 +53,9 @@ export const canMove = (from: ClaimStatus, to: ClaimStatus): boolean => TRANSITI
 /** Nothing more is expected (only a bank returning a settled payment can reopen it). */
 export const isClosed = (s: ClaimStatus): boolean => TRANSITIONS[s].every((to) => to === "payment_returned");
 
+/** A student may add documents to a draft, and to a claim the approver asked a question about (the details stay as submitted). */
+export const TAKES_DOCUMENTS: readonly ClaimStatus[] = ["draft", "info_requested"];
+
 /** "Student can CANCEL any time before a payment is recorded." */
 export const CANCELLABLE: readonly ClaimStatus[] = CLAIM_STATUSES.filter((s) => canMove(s, "cancelled"));
 

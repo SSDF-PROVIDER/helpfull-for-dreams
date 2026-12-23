@@ -8,7 +8,7 @@ import { ApiForm } from "@/components/client/api-form";
 import { EmergencyProofForm } from "@/components/client/emergency-proof";
 import { MessageList } from "@/components/message-list";
 import { ClaimWizard } from "@/components/client/claim-wizard";
-import { BUILT_ACTIONS, actionsFor } from "@/lib/claim-actions";
+import { actionsFor } from "@/lib/claim-actions";
 import { ClaimError, claimTimeline } from "@/lib/claims";
 import type { TimelineItem } from "@/lib/claims";
 import { getDraftView } from "@/lib/claim-form";
@@ -62,8 +62,10 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const appeal = await appealState(db, claim, new Date());
   const notReceived = await notReceivedState(db, claim, new Date()); // #63
   // A rejection can be appealed once, within the appeal time (#51).
-  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => BUILT_ACTIONS.has(a) && (a !== "appeal" || appeal.canAppeal));
+  const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => a !== "appeal" || appeal.canAppeal);
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
+  // The approver's question is the reason on the latest move to "More information needed".
+  const question = actions.includes("edit_resubmit") ? [...timeline].reverse().find((i) => i.to === "info_requested")?.reason ?? null : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (
     <AppShell home="/student" nav={nav} roleLabel={t("Student")}>
@@ -92,10 +94,28 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
         ) : null}
         {actions.length > 0 ? (
           <Card title={t("What you can do")}>
+            {actions.includes("edit_resubmit") ? (
+              <div className="stack">
+                <Alert kind="warning" title={t("The approver asked a question")}>{question ? <p>{question}</p> : null}</Alert>
+                <p>{t("If they asked for a document, add it first. Then send your answer: the claim goes back to the approver, and documents can no longer be added. A message below does not send it back.")}</p>
+                <ApiForm endpoint={`/api/student/claims/${claim.id}/documents`} submitLabel={t("Add the document")} success={t("Added.")} then="refresh" fields={[
+                  { name: "kind", label: "", type: "hidden", value: "claim_proof" },
+                  { name: "file", label: t("Photo or PDF of the document"), type: "file", required: true },
+                ]} />
+                <ApiForm endpoint={`/api/student/claims/${claim.id}/answer`} submitLabel={t("Send my answer")} success={t("Sent back to the approver.")} then="refresh"
+                  fields={[{ name: "body", label: t("Your answer"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
+              </div>
+            ) : null}
             {actions.includes("appeal") && appeal.canAppeal ? (
               <div className="stack">
                 <p>{t("You may appeal this rejection once, until {date}. Someone who did not decide it before reviews it, and their decision is final.", { date: lastDayBefore(appeal.until) })}</p>
                 <ActionButton endpoint={`/api/student/claims/${claim.id}/appeal`} label={t("Appeal this decision")} askReason reasonLabel={t("Why should it be approved? Add anything the approver did not have.")} successText={t("Your appeal was sent.")} />
+              </div>
+            ) : null}
+            {actions.includes("accept_partial") ? (
+              <div className="stack">
+                <p>{t("{amount} of the {asked} you asked for was approved. Accept it to be paid that amount, or cancel the claim. If you do not reply in time, it is cancelled.", { amount: formatRupees(claim.amountApprovedPaise ?? 0), asked: formatRupees(claim.amountRequestedPaise ?? 0) })}</p>
+                <ActionButton endpoint={`/api/student/claims/${claim.id}/accept`} label={t("Accept {amount}", { amount: formatRupees(claim.amountApprovedPaise ?? 0) })} successText={t("Accepted. It will be paid soon.")} />
               </div>
             ) : null}
             {actions.includes("cancel") ? (
