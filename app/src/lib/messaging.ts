@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import type { Db } from "./db-types";
 import { logView } from "./audit";
-import { getClaim } from "./claims";
+import { getClaim, transition } from "./claims";
 import type { Claim } from "./claims";
 import { decryptValue, encryptValue, getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -106,8 +106,12 @@ export async function postToThread(pool: Pool, p: { claimId: string; from: Speak
   return withTransaction(pool, async (db) => {
     const claim = await usableClaim(db, p.claimId, p.from, { lock: true });
     const id = await store(db, { claim, ticketId: null, from: p.from, body }, now, keys);
+    // The student's message on a claim the approver asked about IS the answer: the claim goes back to the same approver,
+    // who is told by the move itself (afterTransition), so they get no second "new message".
+    const answered = p.from.role === "student" && claim.status === "info_requested";
+    if (answered) await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: { kind: "student", personId: p.from.personId }, reason: "answered the question", expectFrom: "info_requested" }, now, keys);
     // Everyone in the conversation except the writer is told that a message is waiting: the student, and the claim's approver if there is one who is still active.
-    const approver = (await db.query<{ a: string }>("SELECT c.assigned_approver_id AS a FROM claims c JOIN approvers x ON x.person_id = c.assigned_approver_id WHERE c.id = $1 AND x.status = 'active'", [claim.id])).rows[0]?.a;
+    const approver = answered ? undefined : (await db.query<{ a: string }>("SELECT c.assigned_approver_id AS a FROM claims c JOIN approvers x ON x.person_id = c.assigned_approver_id WHERE c.id = $1 AND x.status = 'active'", [claim.id])).rows[0]?.a;
     const to = [claim.studentPersonId, approver].filter((x): x is string => !!x && x !== p.from.personId);
     for (const personId of to) await notify(db, { personId, template: "message.received", vars: { claim: claim.ref }, dedupeKey: `message:${id}:${personId}` }, now);
     return { id };

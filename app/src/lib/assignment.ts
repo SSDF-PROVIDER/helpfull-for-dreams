@@ -167,7 +167,10 @@ export async function afterTransition(db: Db, claimId: string, from: ClaimStatus
   if (from === "flagged" && to === "awaiting_approver") return; // the approver opened a flagged claim to decide it (#49)
   if (from === "info_requested" && to === "awaiting_approver") {
     const emergency = (await db.query<{ emergency: boolean }>("SELECT v.emergency FROM claims c JOIN category_versions v ON v.id = c.category_version_id WHERE c.id = $1", [claimId])).rows[0]!.emergency;
-    await db.query("UPDATE claim_assignments SET due_at = $2 WHERE claim_id = $1 AND ended_at IS NULL", [claimId, responseDue(emergency, now)]);
+    const dueAt = responseDue(emergency, now);
+    const a = (await db.query<{ approver_person_id: string; ref: string }>(
+      "UPDATE claim_assignments a SET due_at = $2 FROM claims c WHERE a.claim_id = $1 AND a.ended_at IS NULL AND c.id = a.claim_id RETURNING a.approver_person_id, c.ref", [claimId, dueAt])).rows[0]!;
+    await notify(db, { personId: a.approver_person_id, template: "claim.info_answered", vars: { claim: a.ref, due: dueWords(dueAt) }, dedupeKey: `answered:${claimId}:${now.getTime()}` }, now);
     return;
   }
   // Anything else (approved, partly approved, rejected, sent for a second approval, bill checked...) is the approver's decision.

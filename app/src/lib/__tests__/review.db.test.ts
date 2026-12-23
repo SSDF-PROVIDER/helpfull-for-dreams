@@ -1,9 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { hasConflict } from "../approvers";
-import { getClaim, moveClaim } from "../claims";
+import { attachDocument, saveDraft } from "../claim-form";
+import { postToThread } from "../messaging";
+import { getClaim } from "../claims";
+import { FakeScanner } from "../virus-scan";
+import { png } from "./files";
 import { flagStudent } from "../fraud";
 import { rupees } from "../money";
-import { approverDashboard, decideClaim, reviewClaim } from "../review";
+import { acceptPartial, approverDashboard, decideClaim, reviewClaim } from "../review";
 import type { Decision } from "../review";
 import { ruleSetVersion } from "../settings";
 import { makeApprover } from "./approvers-helper";
@@ -94,14 +98,38 @@ describe.skipIf(!hasDb)("approver dashboard and claim review (#49)", () => {
     expect((await db.query("SELECT reason FROM claim_events WHERE claim_id = $1 AND to_status = 'rejected'", [c.id])).rows[0]!.reason).toContain("The bill is unreadable");
   });
 
-  it("asking for information keeps the claim with the approver until the student answers", async () => {
+  it("asking for information keeps the claim with the approver; the student's answer (and any document) sends it back to them", async () => {
     const ap = await makeApprover(db);
     const c = await claimFor();
+    const student = { studentPersonId: c.studentPersonId, claimId: c.id };
     expect(await decide(c.id, ap, { kind: "ask_info", question: "Please send the receipt" })).toMatchObject({ status: "info_requested" });
     expect((await inbox(c.studentPersonId, "claim.info_requested"))[0]!.vars.question).toBe("Please send the receipt");
-    await moveClaim(db, { claimId: c.id, to: "awaiting_approver", actor: { kind: "student", personId: c.studentPersonId } }, new Date(), k);
+    // The submitted details stay a record; a document can be added for the answer.
+    await expect(saveDraft(db, { ...student, purpose: "changed" }, new Date(), k)).rejects.toMatchObject({ code: "illegal_move" });
+    await attachDocument(db, { ...student, file: png(), kind: "claim_proof" }, {}, new Date(), { scanner: new FakeScanner() }, k);
+    await postToThread(db, { claimId: c.id, from: { personId: c.studentPersonId, role: "student" }, body: "Receipt attached." }, new Date(), k);
+    expect((await getClaim(db, c.id))!.status).toBe("awaiting_approver");
     expect(await assignee(c.id)).toBe(ap);
+    expect((await inbox(ap, "claim.info_answered"))[0]!.vars.claim).toBe(c.ref);
+    expect(await inbox(ap, "message.received")).toHaveLength(0); // told once, by the answer
+    await expect(attachDocument(db, { ...student, file: png() }, {}, new Date(), { scanner: new FakeScanner() }, k)).rejects.toMatchObject({ code: "illegal_move" });
+    // A later message is only a message.
+    await postToThread(db, { claimId: c.id, from: { personId: c.studentPersonId, role: "student" }, body: "Thanks." }, new Date(), k);
+    expect(await inbox(ap, "message.received")).toHaveLength(1);
     expect(await decide(c.id, ap, { kind: "approve" })).toMatchObject({ status: "approved" });
+  });
+
+  it("a part approval waits for the student: they accept it and it is funded for the part, nobody else can", async () => {
+    const ap = await makeApprover(db);
+    const c = await claimFor(800);
+    const mine = { claimId: c.id, studentPersonId: c.studentPersonId };
+    await expect(acceptPartial(db, mine, new Date(), k)).rejects.toMatchObject({ code: "not_waiting" }); // nothing to accept yet
+    expect(await decide(c.id, ap, { kind: "approve_part", amountPaise: rupees(300), note: "only the books are covered" })).toMatchObject({ status: "partly_approved" });
+    await expect(acceptPartial(db, { claimId: c.id, studentPersonId: await student(db) }, new Date(), k)).rejects.toMatchObject({ code: "not_found" });
+    const r = await acceptPartial(db, mine, new Date(), k);
+    expect(r).toMatchObject({ status: "approved", amountApprovedPaise: rupees(300) });
+    expect((await getClaim(db, c.id))!).toMatchObject({ status: r.funded, amountApprovedPaise: rupees(300) });
+    await expect(acceptPartial(db, mine, new Date(), k)).rejects.toMatchObject({ code: "not_waiting" });
   });
 
   it("a flagged claim is decided like any other, and its flags are shown; the review shows the student, documents and history", async () => {
