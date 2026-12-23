@@ -33,7 +33,7 @@ export interface Speaker { personId: string; role: MessageRole }
 const FIELD = "message"; // what the words are encrypted as (the key's context)
 
 export class MessageError extends DomainError {
-  declare code: "not_found" | "no_text" | "message_too_long" | "ticket_closed" | "already_open" | "erased";
+  declare code: "not_found" | "no_text" | "message_too_long" | "ticket_closed" | "already_open" | "erased" | "not_waiting";
   constructor(code: MessageError["code"], message: string, status = 400, extra: Record<string, unknown> = {}) { super(code, message, status, extra); }
 }
 
@@ -106,15 +106,27 @@ export async function postToThread(pool: Pool, p: { claimId: string; from: Speak
   return withTransaction(pool, async (db) => {
     const claim = await usableClaim(db, p.claimId, p.from, { lock: true });
     const id = await store(db, { claim, ticketId: null, from: p.from, body }, now, keys);
-    // The student's message on a claim the approver asked about IS the answer: the claim goes back to the same approver,
-    // who is told by the move itself (afterTransition), so they get no second "new message".
-    const answered = p.from.role === "student" && claim.status === "info_requested";
-    if (answered) await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: { kind: "student", personId: p.from.personId }, reason: "answered the question", expectFrom: "info_requested" }, now, keys);
     // Everyone in the conversation except the writer is told that a message is waiting: the student, and the claim's approver if there is one who is still active.
-    const approver = answered ? undefined : (await db.query<{ a: string }>("SELECT c.assigned_approver_id AS a FROM claims c JOIN approvers x ON x.person_id = c.assigned_approver_id WHERE c.id = $1 AND x.status = 'active'", [claim.id])).rows[0]?.a;
+    const approver = (await db.query<{ a: string }>("SELECT c.assigned_approver_id AS a FROM claims c JOIN approvers x ON x.person_id = c.assigned_approver_id WHERE c.id = $1 AND x.status = 'active'", [claim.id])).rows[0]?.a;
     const to = [claim.studentPersonId, approver].filter((x): x is string => !!x && x !== p.from.personId);
     for (const personId of to) await notify(db, { personId, template: "message.received", vars: { claim: claim.ref }, dedupeKey: `message:${id}:${personId}` }, now);
     return { id };
+  });
+}
+
+/**
+ * The student answers the approver's question: the answer is kept in the claim's conversation and the claim goes back into
+ * review. The move itself returns it to the same approver and tells them (afterTransition), checks it again (fraud), and refuses
+ * an answer after the deadline. Add any document first: after this, documents can no longer be added.
+ */
+export async function answerQuestion(pool: Pool, p: { claimId: string; studentPersonId: string; body: unknown }, now = new Date(), keys: Keys = getKeys()): Promise<{ id: string }> {
+  const body = clean(p.body);
+  return withTransaction(pool, async (db) => {
+    const from: Speaker = { personId: p.studentPersonId, role: "student" };
+    const claim = await usableClaim(db, p.claimId, from, { lock: true });
+    if (claim.status !== "info_requested") throw new MessageError("not_waiting", "This claim is not waiting for an answer from you", 409);
+    await transition(db, { claimId: claim.id, to: "awaiting_approver", actor: { kind: "student", personId: p.studentPersonId }, reason: "answered the question", expectFrom: "info_requested" }, now, keys);
+    return { id: await store(db, { claim, ticketId: null, from, body }, now, keys) };
   });
 }
 

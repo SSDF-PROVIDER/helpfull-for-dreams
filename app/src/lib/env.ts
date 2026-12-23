@@ -39,6 +39,9 @@ const schema = z.object({
 });
 
 export type Env = z.infer<typeof schema>;
+/** Where students email their questions, or undefined. Reads only this setting, so it also works where the others are absent (a page built ahead). */
+export const supportEmail = (source: Record<string, string | undefined> = process.env): string | undefined => schema.shape.SUPPORT_EMAIL.safeParse(source.SUPPORT_EMAIL).data;
+
 /** Every setting the app reads, so a test can check that each one is documented. */
 export const ENV_KEYS = Object.keys(schema.shape);
 

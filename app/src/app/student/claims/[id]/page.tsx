@@ -97,12 +97,12 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
             {actions.includes("edit_resubmit") ? (
               <div className="stack">
                 <Alert kind="warning" title={t("The approver asked a question")}>{question ? <p>{question}</p> : null}</Alert>
-                <p>{t("If they asked for a document, add it first. Then write your answer: it goes back to the same approver.")}</p>
+                <p>{t("If they asked for a document, add it first. Then send your answer: the claim goes back to the approver, and documents can no longer be added. A message below does not send it back.")}</p>
                 <ApiForm endpoint={`/api/student/claims/${claim.id}/documents`} submitLabel={t("Add the document")} success={t("Added.")} then="refresh" fields={[
                   { name: "kind", label: "", type: "hidden", value: "claim_proof" },
                   { name: "file", label: t("Photo or PDF of the document"), type: "file", required: true },
                 ]} />
-                <ApiForm endpoint={`/api/student/claims/${claim.id}/messages`} submitLabel={t("Send my answer")} success={t("Sent back to the approver.")} then="refresh"
+                <ApiForm endpoint={`/api/student/claims/${claim.id}/answer`} submitLabel={t("Send my answer")} success={t("Sent back to the approver.")} then="refresh"
                   fields={[{ name: "body", label: t("Your answer"), type: "textarea", required: true, maxLength: MESSAGE_LIMITS.bodyMax }]} />
               </div>
             ) : null}

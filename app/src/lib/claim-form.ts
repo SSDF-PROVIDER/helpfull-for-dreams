@@ -270,6 +270,8 @@ export async function attachDocument(
     const claim = await getClaim(db, p.claimId, { lock: true });
     if (!claim || claim.studentPersonId !== p.studentPersonId) throw new ClaimError("not_found", "Unknown claim");
     if (!TAKES_DOCUMENTS.includes(claim.status)) throw new ClaimError("illegal_move", "Documents can no longer be added to this claim");
+    // After submitting, what was sent stays as it was: a new document may be added, an old one is not replaced.
+    if (p.documentId && claim.status !== "draft") throw new ClaimError("illegal_move", "A document already sent cannot be replaced. Add a new one instead");
     const attached = await documentsFor(db, "claim", p.claimId);
     if (p.documentId) {
       if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");

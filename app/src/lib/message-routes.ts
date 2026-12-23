@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AuthorizedContext } from "./authz";
 import { getPool } from "./db";
 import { json, requestCtx } from "./http";
-import { MESSAGE_LIMITS, closeTicket, openTicket, postToThread, replyToTicket, threadFor, ticketThread, ticketsOfStudent, waitingTickets } from "./messaging";
+import { MESSAGE_LIMITS, answerQuestion, closeTicket, openTicket, postToThread, replyToTicket, threadFor, ticketThread, ticketsOfStudent, waitingTickets } from "./messaging";
 import type { MessageRole } from "./messaging";
 import { domainErrorResponse } from "./route-errors";
 
@@ -37,6 +37,10 @@ export const threadGet = (role: MessageRole): Handler => guarded(async (req, ctx
   json({ messages: await threadFor(getPool(), { claimId: id, viewer: speaker(ctx, role) }, requestCtx(req)) }), { body: false });
 export const threadPost = (role: MessageRole): Handler => guarded(async (_req, ctx, id, body) =>
   json(await postToThread(getPool(), { claimId: id, from: speaker(ctx, role), body })), { body: true });
+
+/** The student answers the approver's question, which sends the claim back into review. */
+export const answerPost: Handler = guarded(async (_req, ctx, id, body) =>
+  json(await answerQuestion(getPool(), { claimId: id, studentPersonId: ctx.principal.personId, body })), { body: true });
 
 /** A student opens a help request on one of their claims. (Reporting a payment not received is opened by its own button, not here.) */
 export const helpPost: Handler = guarded(async (_req, ctx, id, body) =>

@@ -113,11 +113,12 @@ export async function checkAndFlag(db: Db, claimId: string, now = new Date(), ke
 }
 
 /**
- * A rejected claim does not count in the checks, so its bill can be used again; but a rejected claim can be APPEALED and come back
- * into review beside the new one. So when a claim is appealed, whatever it matches is recorded on it for the approver. (It cannot
- * move to FLAGGED from "appealed": the flags are what the approver sees.) Matches already recorded are not repeated.
+ * A claim coming back into review is checked again, and whatever it matches is recorded on it for the approver: an APPEALED claim
+ * (a rejected claim does not count in the checks, so its bill may have been used again meanwhile), and one ANSWERED after a question
+ * (a document may have come with the answer). It does not move to FLAGGED: the flags are what the approver sees. Matches already
+ * recorded are not repeated.
  */
-export async function recordHitsOnAppeal(db: Db, claimId: string, now = new Date()): Promise<FraudHit[]> {
+export async function recordHitsForReview(db: Db, claimId: string, now = new Date()): Promise<FraudHit[]> {
   const claim = await getClaim(db, claimId);
   if (!claim) throw new ClaimError("not_found", "Unknown claim");
   const hits = await findHits(db, claim);
