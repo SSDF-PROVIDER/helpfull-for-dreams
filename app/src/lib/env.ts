@@ -24,6 +24,8 @@ const schema = z.object({
   SMTP_URL: z.string().url().optional(),
   EMAIL_FROM: z.string().max(200).optional(),
   DLT_TEMPLATE_IDS: z.string().optional(),
+  // Optional. Where students email their questions, shown at the foot of public and student pages. Change it any time.
+  SUPPORT_EMAIL: z.string().email().max(200).optional(),
   // Optional. The trust as printed on donation receipts. TRUST_80G_REGISTRATION (the 80G approval number)
   // adds the tax-deduction wording; leave it unset until the trust is registered.
   TRUST_NAME: z.string().max(200).optional(),

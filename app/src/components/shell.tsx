@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { t, tr } from "@/i18n";
 import type { Role } from "@/lib/permissions";
+import { parseEnv } from "@/lib/env";
 import { reportAccess } from "@/lib/report-access";
 import { canTrace } from "@/lib/trace-access";
 import { NavLinks } from "./client/nav-links";
@@ -24,6 +25,7 @@ export function AppShell({ home, nav, roleLabel, children }: { home: string; nav
       </header>
       <NavLinks items={nav} label={t("Main menu")} />
       <main id="main" className="page" tabIndex={-1}>{children}</main>
+      {home === "/student" ? <ContactLine /> : null}
     </div>
   );
 }
@@ -33,7 +35,19 @@ export function PublicFrame({ children, narrow = true }: { children: ReactNode; 
     <>
       <header className="shell-header"><div className="shell-bar"><Link href="/" className="brand">SSDF</Link></div></header>
       <main id="main" className={narrow ? "page-narrow" : "page"} tabIndex={-1}>{children}</main>
+      <ContactLine />
     </>
+  );
+}
+
+/** Where students email their questions (SUPPORT_EMAIL), at the foot of public and student pages. Nothing when it is not set. */
+export function ContactLine() {
+  const email = parseEnv().SUPPORT_EMAIL;
+  if (!email) return null;
+  return (
+    <footer className="contact-line">
+      {t("Questions? Email")} <a href={`mailto:${email}`}>{email}</a>
+    </footer>
   );
 }
 
