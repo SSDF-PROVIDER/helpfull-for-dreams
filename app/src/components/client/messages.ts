@@ -57,7 +57,9 @@ const BY_CODE: Record<string, string> = {
   corrupt: tr("This file does not match its fingerprint and cannot be shown."),
   unknown_document: tr("We could not find that document."),
   not_allowed: tr("You are not allowed to open that."),
-  "Sign-in failed": tr("Sign-in failed. Check your email, password and code, then try again."),
+  // Each sign-in page has its own code, so the message names the boxes on that page (#153).
+  staff_sign_in_failed: tr("Sign-in failed. Check your email, password and code, then try again."),
+  student_sign_in_failed: tr("Sign-in failed. Check your student ID and password, then try again."),
 };
 
 export function errorText(code: string | undefined, serverMessage?: string): string {
