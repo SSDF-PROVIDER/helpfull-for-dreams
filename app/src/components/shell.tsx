@@ -78,9 +78,10 @@ export function staffNav(roles: Role[]): NavItem[] {
   const items: NavItem[] = [];
   const add = (group: string, ...xs: Omit<NavItem, "group">[]) => items.push(...xs.map((x) => ({ ...x, group })));
   if (sponsor) add(t("Money"), { href: "/staff/sponsor/money", label: t("Money") });
-  if (approver) add(t("Claims"), { href: "/staff/approver", label: t("My claims") });
+  if (approver) add(t("Claims"), { href: "/staff/approver", label: t("My claims") }, { href: "/staff/approver/history", label: t("All my claims") });
   if (admin || (!sponsor && !approver)) add(t("Start"), { href: "/staff", label: t("Home") });
   add(t("Claims"), { href: "/staff/approvals", label: t("Waiting for you") });
+  if (canTrace(roles)) add(t("Claims"), { href: "/staff/claims", label: t("All claims") });
   if (sponsor) {
     add(t("Claims"), { href: "/staff/sponsor/claims", label: t("Claims to decide") }, { href: "/staff/sponsor/post-checks", label: t("Post-checks") }, { href: "/staff/sponsor/tickets", label: t("Help requests") });
     add(t("People and rules"), { href: "/staff/sponsor/approvers", label: t("Approvers") }, { href: "/staff/sponsor/categories", label: t("Categories") }, { href: "/staff/sponsor/rules", label: t("Fund rules") });

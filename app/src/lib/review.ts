@@ -12,6 +12,8 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { documentsFor } from "./documents";
+import { claimRequest } from "./claim-lists";
+import type { ClaimRequest } from "./claim-lists";
 import { claimFlags } from "./fraud";
 import type { ClaimFlag } from "./fraud";
 import { priorDeciders } from "./appeals";
@@ -103,7 +105,7 @@ export interface ReviewView {
   claim: Claim; emergency: boolean; health: boolean; categoryName: string; categoryMaxPaise: number; typicalPaise: number;
   student: { personId: string; name: string | null; studentId: string | null; bankLast4: string | null; flagged: boolean };
   flags: ClaimFlag[];
-  details: { purpose: string; billNumber: string; vendor: string; billDate: string | null; emergencyKind: string | null; items: { description: string; amountPaise: number }[] };
+  details: ClaimRequest;
   documents: { documentId: string; versionId: string; kind: string; version: number; scanStatus: string }[];
   allowanceLeftPaise: number;
   pastClaims: { ref: string; categoryName: string; amountPaise: number | null; status: ClaimStatus; submittedAt: Date | null }[];
@@ -186,8 +188,7 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
     const bank = (await db.query<{ account_last4: string }>(
       "SELECT account_last4 FROM bank_account_versions WHERE student_person_id = $1 AND status = 'verified' ORDER BY version DESC LIMIT 1", [c.studentPersonId])).rows[0];
     const flaggedStudent = (await db.query("SELECT 1 FROM student_flags WHERE person_id = $1 LIMIT 1", [c.studentPersonId])).rows.length > 0;
-    const d = (await db.query<{ purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; emergency_kind: string | null; items: { description: string; amountPaise: number }[] }>(
-      "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, emergency_kind, items FROM claim_details WHERE claim_id = $1", [c.id])).rows[0];
+    const d = await claimRequest(db, c.id);
     const docs = (await documentsFor(db, "claim", c.id)).map((x) => ({ documentId: x.documentId, versionId: x.id, kind: x.kind, version: x.version, scanStatus: x.scanStatus }));
     const allowance = await allowanceFor(db, c.studentPersonId, category, c.submittedAt ?? now, { exceptClaimId: c.id });
     const past = (await db.query<{ ref: string; name: string; amount: string | null; status: ClaimStatus; submitted_at: Date | null }>(
@@ -206,13 +207,13 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
       as, claim: c, emergency: category.emergency, health: category.health, categoryName: category.name, categoryMaxPaise: category.maxPaise, typicalPaise: category.typicalPaise,
       student: { personId: c.studentPersonId, name: f.name, studentId: f.student_id, bankLast4: bank?.account_last4 ?? null, flagged: flaggedStudent },
       flags: await claimFlags(db, c.id),
-      details: { purpose: d?.purpose ?? "", billNumber: d?.bill_number ?? "", vendor: d?.vendor ?? "", billDate: d?.bill_date ?? null, emergencyKind: d?.emergency_kind ?? null, items: d?.items ?? [] },
+      details: d,
       documents: docs,
       allowanceLeftPaise: allowance.leftPaise,
       pastClaims: past.map((r) => ({ ref: r.ref, categoryName: r.name, amountPaise: r.amount === null ? null : Number(r.amount), status: r.status, submittedAt: r.submitted_at })),
       openBills: bills.map((b) => ({ ref: b.ref, status: b.status, dueAt: b.bill_due_at, overdue: b.status === "bill_overdue" || (b.status === "paid" && b.bill_due_at !== null && b.bill_due_at <= now) })),
       dueAt: due,
-      course: await courseTerms(db, c, category, d?.course_end_date ?? null),
+      course: await courseTerms(db, c, category, d.courseEndDate),
     };
   });
 }

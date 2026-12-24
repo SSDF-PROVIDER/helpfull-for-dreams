@@ -3,6 +3,7 @@ import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
+import { ClaimRequestCard } from "@/components/claim-views";
 import { MessageList } from "@/components/message-list";
 import { netPaid } from "@/lib/bill-checks";
 import { claimNotes, isClaimId } from "@/lib/claims";
@@ -58,12 +59,9 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           <p>{v.student.name ?? "?"} - {v.student.studentId ?? "?"}</p>
           <p className="muted">{t("Bank")}: {v.student.bankLast4 ? `••••${v.student.bankLast4}` : t("not verified")}</p>
         </Card>
-        <Card title={t("Claim")}>
-          <p>{v.details.purpose || "-"}</p>
-          {v.details.vendor || v.details.billNumber ? <p className="muted">{[v.details.vendor, v.details.billNumber, v.details.billDate].filter(Boolean).join(" - ")}</p> : null}
-          {v.details.items.length > 0 ? <ul>{v.details.items.map((x, i) => <li key={i}>{x.description}: {formatRupees(x.amountPaise)}</li>)}</ul> : null}
+        <ClaimRequestCard request={v.details} showEmergencyKind={false}>
           <p className="muted">{t("Typical")} {formatRupees(v.typicalPaise)} - {t("Max")} {formatRupees(v.categoryMaxPaise)} - {t("allowance left")} {formatRupees(v.allowanceLeftPaise)}</p>
-        </Card>
+        </ClaimRequestCard>
         <Card title={t("Documents")}>
           {v.documents.length === 0 ? <p className="muted">{t("None attached.")}</p> : <ul>{v.documents.map((d) => <li key={d.versionId}>{d.scanStatus === "clean" ? <a href={`/staff/approver/claims/${c.id}/documents/${d.versionId}`}>{t(d.kind)} (v{d.version})</a> : <>{t(d.kind)} (v{d.version}) <Badge tone="warn">{t(d.scanStatus)}</Badge></>}</li>)}</ul>}
           <p className="muted">{t("Opened in the watermarked viewer: your name and the time are on every page, and each opening is recorded.")}</p>
