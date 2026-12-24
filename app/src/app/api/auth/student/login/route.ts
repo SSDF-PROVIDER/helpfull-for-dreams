@@ -13,6 +13,6 @@ export async function POST(req: Request) {
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
   const r = await studentLogin(getPool(), parsed.data, requestCtx(req));
-  if (!r.ok) return json({ error: "Sign-in failed" }, 401);
+  if (!r.ok) return json({ error: "student_sign_in_failed" }, 401);
   return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(r.token, env.APP_ENV === "production") });
 }
