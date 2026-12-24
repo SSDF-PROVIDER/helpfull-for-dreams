@@ -11,6 +11,9 @@ export interface NavItem { href: string; label: string; group?: string }
 export const TAB_COUNT = 4;
 
 const isHere = (path: string, href: string) => (href === "/staff" || href === "/student" ? path === href : path === href || path.startsWith(`${href}/`));
+/** The entry for this page: the most specific one that matches (on /staff/approver/history, "All my claims", not "My claims"). */
+export const currentHref = (path: string, items: NavItem[]): string | undefined =>
+  items.filter((i) => isHere(path, i.href)).sort((x, y) => y.href.length - x.href.length)[0]?.href;
 
 /**
  * The menu. A single list, laid out by screen width in globals.css: a sidebar grouped by section on a desktop, a
@@ -34,10 +37,11 @@ export function NavLinks({ items, label }: { items: NavItem[]; label: string }) 
     const g = groups.find((x) => x.name === name);
     if (g) g.items.push(i); else groups.push({ name, items: [i] });
   }
-  const link = (i: NavItem) => <Link href={i.href} aria-current={isHere(path, i.href) ? "page" : undefined}>{i.label}</Link>;
+  const here = currentHref(path, items);
+  const link = (i: NavItem) => <Link href={i.href} aria-current={i.href === here ? "page" : undefined}>{i.label}</Link>;
   const needsMore = items.length > TAB_COUNT + 1;
   const tabs = needsMore ? items.slice(0, TAB_COUNT) : items;
-  const moreHere = needsMore && items.slice(TAB_COUNT).some((i) => isHere(path, i.href));
+  const moreHere = needsMore && items.slice(TAB_COUNT).some((i) => i.href === here);
 
   return (
     <div className="nav-wrap" data-open={open ? "true" : "false"}>
