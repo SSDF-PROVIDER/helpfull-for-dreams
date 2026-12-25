@@ -7,7 +7,7 @@ import type { WizardCategory } from "../client/claim-wizard";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/student" }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const books: WizardCategory = { id: "c1", name: "Books", group: "Education", description: "", period: "each year", maxText: "₹3,000", leftText: "₹3,000 left.", claimTypes: ["reimbursement", "advance"], emergency: false, course: false, blocked: {} };
+const books: WizardCategory = { id: "c1", name: "Books", group: "Education", description: "", period: "each year", maxText: "₹3,000", leftText: "₹3,000 left.", leftPaise: 300000, perIncident: false, claimTypes: ["reimbursement", "advance"], emergency: false, course: false, blocked: {} };
 const declaration = { version: "v", paragraphs: ["I declare it is true."] };
 const terms = { firstPartPct: 60, proofDays: 30, emergencyProofDays: 7 };
 const render1 = (categories: WizardCategory[] = [books]) => render(<ClaimWizard categories={categories} declaration={declaration} terms={terms} />);
@@ -33,6 +33,52 @@ describe("the claim form screen", () => {
     heading("The details");
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull(); // nothing earlier to go back to
     expect(screen.queryByRole("radio")).toBeNull();
+    // The counter does not jump to "1 of 3" (#152), and the fixed choices are shown with why.
+    expect(screen.getByText(/^Step 3 of 5/)).toBeTruthy();
+    expect(screen.getByText(/These are fixed once the draft is saved/)).toBeTruthy();
+    expect(screen.getByText(/I have already paid/)).toBeTruthy();
+  });
+  it("the step counter counts the same before and after the draft is saved (#152)", async () => {
+    saves();
+    render1();
+    toDetails(/I have not paid yet/);
+    expect(screen.getByText(/^Step 3 of 4/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^What is this claim for/), { target: { value: "Hostel" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "100" } });
+    next();
+    await waitFor(() => heading("Check and send"));
+    expect(screen.getByText(/^Step 4 of 4/)).toBeTruthy();
+  });
+  it("an amount above what is left in the category stops Next with how much is left, and saves nothing (#152)", () => {
+    saves();
+    render1([{ ...books, leftPaise: 100000, leftText: "₹1,000 left." }]);
+    toDetails(/I have already paid/);
+    fireEvent.change(screen.getByLabelText(/^What is this claim for/), { target: { value: "Books" } });
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "999999" } });
+    next();
+    expect(screen.getByRole("alert").textContent).toContain("You have ₹1,000 left in Books each year. Lower the amount to continue.");
+    heading("The details");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("in a per-incident category it says the most one claim can be", () => {
+    render1([{ ...books, perIncident: true, leftText: "", period: "each time" }]);
+    toDetails(/I have already paid/);
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "3000.01" } });
+    next();
+    expect(screen.getByRole("alert").textContent).toContain("The most you can ask for in Books is ₹3,000.");
+  });
+  it("the amount and prices are text boxes a mouse wheel cannot change, and words in them are caught before saving (#152)", () => {
+    saves();
+    render1();
+    toDetails(/I have not paid yet/);
+    expect(screen.getByLabelText(/^Amount/).getAttribute("type")).not.toBe("number");
+    fireEvent.click(screen.getByRole("button", { name: "Add an item" }));
+    expect(screen.getByLabelText(/^Price 1/).getAttribute("type")).not.toBe("number");
+    fireEvent.change(screen.getByLabelText("Item 1"), { target: { value: "Pen" } });
+    fireEvent.change(screen.getByLabelText(/^Price 1/), { target: { value: "ten" } });
+    next();
+    expect(screen.getByRole("alert").textContent).toContain("Write the amount in rupees");
+    expect(fetch).not.toHaveBeenCalled();
   });
   it("before the first save, going back to change the category is fine", () => {
     render1();

@@ -15,7 +15,7 @@ const allowance = (left: number): Allowance => ({ maxPaise: rupees(3000), usedPa
 describe("a category as the claim form shows it", () => {
   it("shows how much is left, and nothing is blocked for a student with nothing outstanding", () => {
     const c = toWizardCategory(category(), clear, allowance(1200));
-    expect(c).toMatchObject({ name: "Books", maxText: "₹3,000", leftText: "₹1,200 left.", blocked: {}, course: false, emergency: false });
+    expect(c).toMatchObject({ name: "Books", maxText: "₹3,000", leftText: "₹1,200 left.", leftPaise: rupees(1200), perIncident: false, blocked: {}, course: false, emergency: false });
   });
   it("a per-incident category shows no 'left': every claim has the whole Max", () => {
     expect(toWizardCategory(category({ supportPeriod: "per_incident" }), clear, allowance(3000)).leftText).toBe("");

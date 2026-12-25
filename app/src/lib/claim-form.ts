@@ -23,7 +23,7 @@ import { documentsFor, uploadDocument } from "./documents";
 import type { Uploaded } from "./documents";
 import type { RequestCtx } from "./request-context";
 import type { Scanner } from "./virus-scan";
-import { formatRupees } from "./money";
+import { AMOUNT_PROBLEM, formatRupees } from "./money";
 import { ruleSetVersion } from "./settings";
 import { deadlineAfterDays, istDate } from "./time";
 import { withTransaction } from "./tx";
@@ -66,7 +66,11 @@ export function draftProblems(i: DraftInput, now = new Date()): string[] {
   const F = CLAIM_FORM, out: string[] = [];
   const text = (v: string | undefined, label: string, max: number) => { if (v !== undefined && v.trim().length > max) out.push(`${label}: at most ${max} characters`); };
   text(i.purpose, "purpose", F.purpose); text(i.billNumber, "bill number", F.billNumber); text(i.vendor, "seller", F.vendor);
-  if (i.amountPaise != null && (!Number.isSafeInteger(i.amountPaise) || i.amountPaise <= 0 || i.amountPaise > CATEGORY_LIMITS.maxPaiseCeiling)) out.push("amount: more than zero, and not more than the largest the fund pays");
+  if (i.amountPaise != null) {
+    if (!Number.isSafeInteger(i.amountPaise)) out.push(`amount: ${AMOUNT_PROBLEM.format}`);
+    else if (i.amountPaise <= 0) out.push(`amount: ${AMOUNT_PROBLEM.notPositive}`);
+    else if (i.amountPaise > CATEGORY_LIMITS.maxPaiseCeiling) out.push(`amount: at most ${formatRupees(CATEGORY_LIMITS.maxPaiseCeiling)}, the largest the fund pays`);
+  }
   if (i.billDate !== undefined && i.billDate !== "") {
     if (!isDate(i.billDate)) out.push("bill date: use the date on the bill");
     else if (i.billDate > istDate(now)) out.push("bill date: cannot be in the future");
@@ -82,7 +86,7 @@ export function draftProblems(i: DraftInput, now = new Date()): string[] {
     if (i.items.length > F.maxItems) out.push(`items: at most ${F.maxItems}`);
     i.items.forEach((item, n) => {
       if (!item.description.trim() || item.description.trim().length > F.itemDescription) out.push(`item ${n + 1}: describe it in 1 to ${F.itemDescription} characters`);
-      if (!Number.isSafeInteger(item.amountPaise) || item.amountPaise <= 0) out.push(`item ${n + 1}: the price must be more than zero`);
+      if (!Number.isSafeInteger(item.amountPaise) || item.amountPaise <= 0) out.push(`item ${n + 1} price: ${AMOUNT_PROBLEM.notPositive}`);
     });
     if (out.length === 0 && i.items.length > 0 && i.amountPaise != null && i.amountPaise !== total(i.items)) out.push(`amount: it must equal the total of the items (${formatRupees(total(i.items))})`);
   }

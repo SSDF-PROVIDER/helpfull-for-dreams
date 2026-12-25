@@ -18,6 +18,8 @@ describe("what the claim form accepts", () => {
     for (const bad of [0, -100, 150.5, Number.NaN, CATEGORY_LIMITS.maxPaiseCeiling + 1]) expect(draftProblems({ amountPaise: bad }, now), String(bad)).toHaveLength(1);
     for (const good of [1, rupees(1500), CATEGORY_LIMITS.maxPaiseCeiling]) expect(draftProblems({ amountPaise: good }, now), String(good)).toEqual([]);
     expect(draftProblems({ amountPaise: null }, now)).toEqual([]); // cleared
+    expect(draftProblems({ amountPaise: -100 }, now)).toEqual(["amount: must be more than ₹0"]); // not "two decimals" (#152)
+    expect(draftProblems({ amountPaise: 150.5 }, now)).toEqual(["amount: enter an amount in rupees, at most two decimals"]);
   });
   it("text has a length limit counted without spaces at the ends", () => {
     expect(draftProblems({ purpose: "p".repeat(F.purpose + 1) }, now)).toHaveLength(1);
@@ -48,7 +50,7 @@ describe("what the claim form accepts", () => {
   it("each item needs a description and a price above zero, and there is a limit on how many", () => {
     expect(draftProblems({ items: [item("", 100)] }, now)).toEqual(["item 1: describe it in 1 to 100 characters"]);
     expect(draftProblems({ items: [item("x".repeat(F.itemDescription + 1), 100)] }, now)).toHaveLength(1);
-    expect(draftProblems({ items: [item("ok", 100), { description: "free", amountPaise: 0 }] }, now)).toEqual(["item 2: the price must be more than zero"]);
+    expect(draftProblems({ items: [item("ok", 100), { description: "free", amountPaise: 0 }] }, now)).toEqual(["item 2 price: must be more than ₹0"]);
     expect(draftProblems({ items: Array.from({ length: F.maxItems + 1 }, () => item()) }, now)).toContain(`items: at most ${F.maxItems}`);
     expect(draftProblems({ items: Array.from({ length: F.maxItems }, () => item()) }, now)).toEqual([]);
   });

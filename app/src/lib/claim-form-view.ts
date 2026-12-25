@@ -26,6 +26,7 @@ export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowanc
     id: c.categoryId, name: c.name, group: c.group, description: c.description, period: periodPhrase(c.supportPeriod), maxText: formatRupees(c.maxPaise),
     // A per-incident category shares nothing between claims, so there is no "left" to show.
     leftText: c.supportPeriod === "per_incident" ? "" : t("{left} left.", { left: formatRupees(allowance.leftPaise) }),
+    leftPaise: allowance.leftPaise, perIncident: c.supportPeriod === "per_incident",
     claimTypes: c.claimTypes, emergency: c.emergency, course: isCourseCategory(c), blocked,
   };
 }

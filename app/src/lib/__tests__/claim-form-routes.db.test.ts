@@ -61,11 +61,12 @@ describe.skipIf(!hasDb)("student claim routes (#35)", () => {
     expect(second).toMatchObject({ id: first.id, ref: first.ref });
     expect(second.details).toMatchObject({ purpose: "New purpose", billNumber: expect.stringMatching(/^INV-/) });
   });
-  it("an amount with more than two decimals, or a negative one, says which field", async () => {
+  it("an amount with more than two decimals, or a negative one, says which field and what is wrong (#152)", async () => {
     await signedInAs();
-    const res = await save(await form({ amount: 12.345, items: [{ description: "x", price: -1 }] }));
+    const res = await save(await form({ amount: 12.345, items: [{ description: "x", price: -1 }, { description: "y", price: 0 }] }));
     expect(res.status).toBe(400);
-    expect((await res.json()).problems).toEqual(["amount, item 1 price: enter an amount in rupees, at most two decimals"]);
+    expect((await res.json()).problems).toEqual(["item 1 price, item 2 price: must be more than ₹0", "amount: enter an amount in rupees, at most two decimals"]);
+    expect((await (await save(await form({ amount: -100 }))).json()).problems).toEqual(["amount: must be more than ₹0"]);
   });
   it("form mistakes are 400 in words, another student's claim is 404, an unknown category is 404, garbage is 400", async () => {
     await signedInAs();

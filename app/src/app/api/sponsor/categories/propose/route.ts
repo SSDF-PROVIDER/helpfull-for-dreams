@@ -5,7 +5,7 @@ import type { CategoryData } from "@/lib/categories";
 import { getPool } from "@/lib/db";
 import { CLAIM_TYPES, SUPPORT_PERIODS } from "@/lib/domain";
 import { json } from "@/lib/http";
-import { parseRupees } from "@/lib/money";
+import { AMOUNT_PROBLEM, parseRupees } from "@/lib/money";
 import { domainErrorResponse } from "@/lib/route-errors";
 
 // The form speaks rupees and tick boxes; the function speaks paise and a list of claim types.
@@ -33,7 +33,7 @@ export const POST = withPermission("rules.manage", async (req, { principal }) =>
     const paise = parseRupees(rupees);
     if (paise === null) bad.push(field); else data[key] = paise;
   }
-  if (bad.length > 0) return json({ error: "invalid", problems: [`${bad.join(", ")}: enter an amount in rupees, at most two decimals`] }, 400);
+  if (bad.length > 0) return json({ error: "invalid", problems: [`${bad.join(", ")}: ${AMOUNT_PROBLEM.format}`] }, 400);
   if (allowAdvance !== undefined || allowStaged !== undefined) data.claimTypes = CLAIM_TYPES.filter((t) => t === "reimbursement" || (t === "advance" && allowAdvance) || (t === "staged" && allowStaged));
   try {
     return json({ id: await proposeCategoryChange(getPool(), { proposedBy: principal.personId, op, categoryId, reason, data }) });
