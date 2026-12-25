@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { actionsFor } from "./claim-actions";
+import { NOT_RECEIVED_FOR_A_WHILE, actionsFor } from "./claim-actions";
 import { getCategoryVersion } from "./categories";
 import { getClaim } from "./claims";
 import type { Claim } from "./claims";
@@ -15,15 +15,17 @@ import { DAY_MS } from "./time";
 /**
  * "Not received" (issue #63, plan sections 8 and 13.1): a student whose payment was recorded but has not reached their bank
  * reports it. The button shows on a claim that is paid (confirmed or not) once the rule `not_received_after_days` (3 by
- * default) has passed since the payment was recorded: bank transfers can take a day or two. It opens a ticket of kind
+ * default) has passed since the payment was recorded: bank transfers can take a day or two. Once the claim has moved on from
+ * paid (settled, waiting for a course certificate, bill overdue) it stays until the rule `not_received_window_days` (30 by
+ * default) has passed since the payment; after that the student uses "Ask for help" on the claim. It opens a ticket of kind
  * not_received that names the payment, so the sponsors see its reference, UTR, amount, date, mode and the account it went
  * to (last 4 digits) beside the student's words; the student's message carries the same reference and UTR. One open
  * report per claim (the tickets' rule): a second press finds the open one.
  */
 export class NotReceivedError extends DomainError {
-  declare code: "not_found" | "not_paid" | "too_early";
+  declare code: "not_found" | "not_paid" | "too_early" | "too_late";
   constructor(code: NotReceivedError["code"], message: string, extra?: Record<string, unknown>) {
-    super(code, message, { not_found: 404, not_paid: 409, too_early: 409 }[code], extra);
+    super(code, message, { not_found: 404, not_paid: 409, too_early: 409, too_late: 409 }[code], extra);
   }
 }
 
@@ -56,7 +58,12 @@ export interface NotReceivedState {
   payment: PaymentFacts;
   /** When the button appears; it shows only from then on. */
   availableFrom: Date;
+  /** When it goes again, for a claim that has moved on from paid (null while the claim is paid: no end). */
+  closesAt: Date | null;
+  /** Between the two. */
   available: boolean;
+  /** Past `closesAt`: too late for this button (an open report is still shown). */
+  closed: boolean;
   /** An open "not received" ticket on the claim, if there is one (the button then leads to it). */
   openTicketId: string | null;
 }
@@ -67,10 +74,12 @@ export async function notReceivedState(db: Db, claim: Claim, now = new Date()): 
   if (!actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod }).includes("not_received")) return null;
   const payment = await latestPayment(db, claim.id);
   if (!payment) return null;
-  const days = (await currentRuleSet(db)).values.not_received_after_days;
-  const availableFrom = new Date(payment.recordedAt.getTime() + days * DAY_MS);
+  const rules = (await currentRuleSet(db)).values;
+  const availableFrom = new Date(payment.recordedAt.getTime() + rules.not_received_after_days * DAY_MS);
+  const closesAt = NOT_RECEIVED_FOR_A_WHILE.includes(claim.status) ? new Date(payment.recordedAt.getTime() + rules.not_received_window_days * DAY_MS) : null;
+  const closed = closesAt !== null && now >= closesAt;
   const open = (await db.query<{ id: string }>("SELECT id FROM tickets WHERE claim_id = $1 AND kind = 'not_received' AND status <> 'closed'", [claim.id])).rows[0];
-  return { payment, availableFrom, available: now >= availableFrom, openTicketId: open?.id ?? null };
+  return { payment, availableFrom, closesAt, available: now >= availableFrom && !closed, closed, openTicketId: open?.id ?? null };
 }
 
 /**
@@ -84,6 +93,7 @@ export async function reportNotReceived(
   if (!claim || claim.studentPersonId !== p.studentPersonId) throw new NotReceivedError("not_found", "Unknown claim");
   const state = await notReceivedState(pool, claim, now);
   if (!state) throw new NotReceivedError("not_paid", "No payment on this claim can be reported as not received");
+  if (state.closed) throw new NotReceivedError("too_late", `This payment was made more than ${Math.round((state.closesAt!.getTime() - state.payment.recordedAt.getTime()) / DAY_MS)} days ago. Use "Ask for help" on the claim and a sponsor will check it.`);
   if (!state.available) throw new NotReceivedError("too_early", `Bank transfers can take a few days. If it has still not arrived, you can report it from ${state.availableFrom.toISOString().slice(0, 10)}.`, { availableFrom: state.availableFrom });
   const f = state.payment;
   const facts = `Payment ${f.ref} of Rs ${rupeesText(f.amountPaise)} (UTR ${f.utr}, paid on ${f.paidOn}${f.accountLast4 ? ` to the account ending ${f.accountLast4}` : ""}) has not reached me.`;

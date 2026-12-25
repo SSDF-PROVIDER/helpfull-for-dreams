@@ -24,7 +24,10 @@ describe("actions by status (plan 13.1): each appears only in its own status", (
     expect(where("upload_bill", "staged")).toEqual([]);
   });
   it("send the completion proof: only while it is awaited or overdue", () => expect(where("upload_proof", "staged")).toEqual(["awaiting_completion_proof", "proof_overdue"]));
-  it("'not received': only once a payment is recorded", () => expect(where("not_received")).toEqual(["paid", "paid_unconfirmed"]));
+  it("'not received': once a payment is recorded, while paid and after it moved on (the time limit is in not-received.ts)", () => {
+    expect(where("not_received")).toEqual(["awaiting_completion_proof", "bill_overdue", "paid", "paid_unconfirmed", "proof_overdue", "settled"]);
+    for (const s of ["ready_to_pay", "payment_returned", "bill_submitted", "bill_verified", "proof_submitted"] as const) expect(where("not_received"), s).not.toContain(s);
+  });
   it("return money: when money is owed back (a bill or proof overdue, or an advance with a bill in)", () => {
     expect(where("return_money", "advance")).toEqual(["bill_overdue", "bill_submitted", "proof_overdue"]);
     expect(where("return_money", "reimbursement")).toEqual(["bill_overdue", "proof_overdue"]);
@@ -34,9 +37,12 @@ describe("actions by status (plan 13.1): each appears only in its own status", (
     expect(where("repeat_monthly", "reimbursement", "per_year")).toEqual([]);
   });
   it("help: always, in every status", () => expect(where("help")).toEqual([...CLAIM_STATUSES].sort()));
-  it("every action is known, and a closed claim offers nothing but help", () => {
+  it("every action is known, and a closed claim offers nothing but help (a settled one also 'not received', for a while after its payment)", () => {
     for (const s of CLAIM_STATUSES) for (const a of of(s)) expect(CLAIM_ACTIONS).toContain(a);
-    for (const s of ["settled", "cancelled", "expired", "returned", "written_off", "adjusted"] as const) expect(of(s, "advance", "monthly").filter((a) => a !== "help" && a !== "repeat_monthly"), s).toEqual([]);
+    for (const s of ["settled", "cancelled", "expired", "returned", "written_off", "adjusted"] as const) {
+      const allowed = ["help", "repeat_monthly", ...(s === "settled" ? ["not_received"] : [])];
+      expect(of(s, "advance", "monthly").filter((a) => !allowed.includes(a)), s).toEqual([]);
+    }
   });
   it("a verified bill that was less than paid offers 'return money' only once a sponsor asked for the rest back", () => {
     const c = { status: "bill_verified" as const, claimType: "advance" as const, supportPeriod: "one_time" as never };
