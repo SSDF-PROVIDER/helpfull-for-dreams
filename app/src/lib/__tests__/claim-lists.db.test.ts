@@ -39,7 +39,7 @@ describe.skipIf(!hasDb)("all claims for sponsors, and an approver's own history"
     expect(ids(await approverHistory(db, ap))).not.toContain(theirs.id);
 
     await resume(ap);
-    await decideClaim(db, { claimId: mine.id, personId: ap, roles: ["approver"], decision: { kind: "approve" } }, new Date(), k);
+    await decideClaim(db, { claimId: mine.id, personId: ap, roles: ["approver"], decision: { kind: "reject", reason: "other", note: "not covered by this fund" } }, new Date(), k); // a rejection takes no money from the shared fund
     expect(ids(await approverHistory(db, ap))).toContain(mine.id); // the assignment ended; it is still theirs to look back on
     expect(ids(await approverHistory(db, other))).toContain(theirs.id);
     expect(ids(await approverHistory(db, other))).not.toContain(mine.id);
