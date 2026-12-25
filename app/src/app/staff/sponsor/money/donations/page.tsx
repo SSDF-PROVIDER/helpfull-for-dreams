@@ -15,7 +15,7 @@ export const metadata = { title: "Donations" };
 
 const TONE: Record<string, "warn" | "ok" | "neutral" | "danger"> = { unconfirmed: "warn", confirmed: "ok", cancelled: "neutral", reversed: "danger" };
 
-/** Donations to the trust account: record, a second person confirms, receipts, and refunds to donors. */
+/** Donations to the fund's bank account: record, a second person confirms, receipts, and refunds to donors. */
 export default async function Donations() {
   const p = await requireStaff({ roles: ["sponsor"] });
   const db = getPool();
@@ -23,7 +23,7 @@ export default async function Donations() {
   const toConfirm = unconfirmed.filter((d) => d.canConfirm);
   const toPay = refunds.filter((r) => r.status === "approved");
   return (
-    <MoneyFrame p={p} current="/staff/sponsor/money/donations" title={t("Donations")} subtitle={t("Money that reached the trust bank account. It joins the pool only when a different person confirms it, or the bank statement shows it.")}>
+    <MoneyFrame p={p} current="/staff/sponsor/money/donations" title={t("Donations")} subtitle={t("Money that reached the fund's bank account. It joins the pool only when a different person confirms it, or the bank statement shows it.")}>
       {toConfirm.length > 0 ? (
         <Card title={t("For you to confirm ({n})", { n: toConfirm.length })}>
           <ul className="stack" style={{ listStyle: "none", padding: 0 }}>

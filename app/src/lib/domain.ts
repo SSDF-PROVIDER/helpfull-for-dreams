@@ -46,14 +46,15 @@ export const FLAG_KINDS = ["same_file", "same_bill", "student_flagged", "failed_
 export type FlagKind = (typeof FLAG_KINDS)[number];
 
 /** Why a student is flagged: all their later claims then need manual approval. */
-export const STUDENT_FLAG_REASONS = ["write_off", "failed_post_check"] as const;
+export const STUDENT_FLAG_REASONS = ["write_off", "failed_post_check", "second_signup"] as const;
 export type StudentFlagReason = (typeof STUDENT_FLAG_REASONS)[number];
 
 /** What an emergency is (plan section 3: defined in the Fund Rules). The student says which kind; the approver sees it. */
-export const EMERGENCY_KINDS = ["medical", "accident", "death_in_family", "disaster"] as const;
+export const EMERGENCY_KINDS = ["medical", "accident", "death_in_family", "disaster", "urgent_travel", "family_crisis"] as const;
 export type EmergencyKind = (typeof EMERGENCY_KINDS)[number];
 export const EMERGENCY_KIND_WORDS: Record<EmergencyKind, string> = {
   medical: tr("Medical"), accident: tr("Accident"), death_in_family: tr("Death in the family"), disaster: tr("Disaster (fire, flood, storm...)"),
+  urgent_travel: tr("Urgent travel"), family_crisis: tr("Sudden family crisis"),
 };
 
 /** Who decides a claim: nobody (automatic), an approver, or a sponsor (courses). */

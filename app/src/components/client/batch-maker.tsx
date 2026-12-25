@@ -60,7 +60,7 @@ export function BatchMaker({ claims, modes, formats }: { claims: BatchCandidate[
       <p><strong>{t("{n} chosen, {amount} in all", { n: picked.size, amount: formatRupees(total) })}</strong></p>
       <SelectField label={t("Transfer mode")} name="mode" options={modes.map((m) => ({ value: m, label: m.toUpperCase() }))} required />
       {formats.length > 1 ? <SelectField label={t("File layout")} name="format" options={formats.map((f) => ({ value: f.id, label: f.description }))} /> : null}
-      <TextField label={t("Paid from (trust account)")} name="fromAccount" required minLength={2} maxLength={60} hint={t("For example the bank and the last 4 digits of the trust account.")} />
+      <TextField label={t("Paid from (the fund's account)")} name="fromAccount" required minLength={2} maxLength={60} hint={t("For example the bank and the last 4 digits of the fund's account.")} />
       <div><Button type="submit" disabled={state.kind === "busy"}>{state.kind === "busy" ? t("Please wait...") : t("Make the batch file")}</Button></div>
       </>}
     </form>

@@ -173,7 +173,7 @@ async function check(front: Buffer, back: Buffer, typed: TypedDetails): Promise<
   const backText = isFront(frontText) ? await readText(back, isBack, isBack) : "";
   const problems = cardProblems({ front: frontText, back: backText, barcodes });
   if (problems.length > 0) return { problems, flags: [], look: null };
-  return { problems, flags: [...typedFlags(frontText, barcodes, typed), ...textFlags(frontText, barcodes), ...((await savedByEditor(front)) ? ["editor" as const] : [])], look: await pictureLook(front), batchEnds: [...new Set(batchEnds(frontText))] };
+  return { problems, flags: [...typedFlags(frontText, barcodes, typed), ...textFlags(frontText, barcodes), ...((await savedByEditor(front)) ? ["editor" as const] : [])], look: await pictureLook(front), batchEnds: [...new Set(batchEnds(frontText))], rollNumbers: [...new Set(barcodes.map(cardId).filter(Boolean))] };
 }
 
 export class CardReaderBusy extends Error { constructor() { super("Too many ID cards are being read"); this.name = "CardReaderBusy"; } }
@@ -182,7 +182,8 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /** `problems` refuse the sign-up; `flags` and `look` (pictureLook) are kept for the sponsor. */
 /** `batchEnds`: the last year of each batch printed on the front ("2023 - 2027"), so a student whose typed year differs can be asked to check it. */
-export interface CardCheck { problems: CardProblem[]; flags: CardFlag[]; look: Buffer | null; batchEnds?: number[] }
+/** `rollNumbers`: the roll numbers in the barcode (as `cardId`). The account's student ID is taken from here, never from what was typed. */
+export interface CardCheck { problems: CardProblem[]; flags: CardFlag[]; look: Buffer | null; batchEnds?: number[]; rollNumbers?: string[] }
 
 /** Reads both sides and says whether it is the college's card, and what a sponsor should look at. One card at a time, so a rush of sign-ups cannot take all the memory. */
 export async function checkIdCard(front: Buffer, back: Buffer, typed: TypedDetails): Promise<CardCheck> {

@@ -71,7 +71,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
     <AppShell home="/student" nav={nav} roleLabel={t("Student")}>
       <PageHeader title={`${t("Claim")} ${claim.ref}`} subtitle={category.name} />
       <div className="stack">
-        {await paymentsDelayedFor(db, claim.status) ? <Alert kind="warning" title={t("Payments are delayed")}><p>{t("The trust has paused payments for a check. Your claim keeps its place and will be paid once they resume.")}</p></Alert> : null}
+        {await paymentsDelayedFor(db, claim.status) ? <Alert kind="warning" title={t("Payments are delayed")}><p>{t("The fund has paused payments for a check. Your claim keeps its place and will be paid once they resume.")}</p></Alert> : null}
         <Card title={t("Status")}>
           <p><Badge tone={bad ? "danger" : "info"}>{t(STATUS_LABELS[claim.status])}</Badge></p>
           <p>{formatRupees(claim.amountRequestedPaise ?? 0)}{claim.amountApprovedPaise !== null ? ` · ${t("approved {amount}", { amount: formatRupees(claim.amountApprovedPaise) })}` : ""} · {details.purpose}</p>
@@ -161,7 +161,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
             {actions.includes("return_money") ? (
               <details>
                 <summary>{t("I paid money back to the fund")}</summary>
-                <p className="muted">{t("Pay into the trust's bank account, then enter the transfer here. A sponsor, or the bank statement, confirms it.")}</p>
+                <p className="muted">{t("Pay into the fund's bank account, then enter the transfer here. A sponsor, or the bank statement, confirms it.")}</p>
                 <ApiForm endpoint="/api/student/returns" submitLabel={t("Record my return")} success={t("Recorded. It is confirmed once the fund sees it in the bank.")} fields={[
                   { name: "claimId", label: "", type: "hidden", value: claim.id },
                   { name: "amountPaise", label: t("Amount paid back (₹)"), type: "number", rupees: true, required: true },

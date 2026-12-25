@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimWizard } from "../client/claim-wizard";
 import type { WizardCategory } from "../client/claim-wizard";
+import { EMERGENCY_KINDS } from "@/lib/domain";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/student" }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -153,7 +154,7 @@ describe("an emergency claim on the form", () => {
     render1([emergency]);
     toEmergencyDetails();
     expect(screen.getByText("What kind of emergency is it?")).toBeTruthy();
-    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(screen.getAllByRole("radio")).toHaveLength(EMERGENCY_KINDS.length);
     expect(screen.getByText(/up to 7 days after you submit/)).toBeTruthy();
     expect(screen.queryByLabelText(/Bill number/)).toBeNull();
     expect(screen.queryByLabelText(/Seller/)).toBeNull();

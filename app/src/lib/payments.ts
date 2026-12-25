@@ -174,7 +174,7 @@ export function paymentProblems(p: Omit<RecordInput, "claimId" | "paidBy">, now 
   if (date) problems.push(date);
   if (!Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0) problems.push("amount: a positive amount in paise");
   const from = p.fromAccount?.trim() ?? "";
-  if (from.length < 2 || from.length > 60) problems.push("from account: which trust account it was paid from");
+  if (from.length < 2 || from.length > 60) problems.push("from account: which of the fund's accounts it was paid from");
   return problems;
 }
 
@@ -280,7 +280,7 @@ async function markConfirmed(db: Db, pay: PaymentRow, via: { by: string | null; 
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "payment.confirmed", entityType: "payment", entityId: pay.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : pay.ref }, keys);
 }
 
-/** A second person confirms the payment left the trust account. The person who paid cannot. */
+/** A second person confirms the payment left the fund's bank account. The person who paid cannot. */
 export async function confirmPayment(pool: Pool, p: { paymentId: string; confirmedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await withTransaction(pool, async (db) => {
     const pay = await lockUnconfirmed(db, p.paymentId);

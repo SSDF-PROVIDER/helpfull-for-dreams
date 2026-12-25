@@ -65,17 +65,17 @@ How the sheet maps to the app (my choices, for the sponsors to change):
 
 | Group | Category | What it covers | Period | Min ₹ | Typical ₹ | Max ₹ | Advance allowed? | Course (two parts)? | Health? | Emergency? | Sponsors approved |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Education | Academic Fees | Tuition, exam fees, re-exam fees, enrollment charges | per semester | 5,000 | 12,000 | 25,000 | Yes | No | No | No | Not yet |
-| Education | Study Materials | Textbooks, notebooks, lab equipment cost, stationery | per semester | 1,000 | 2,000 | 4,000 | No | No | No | No | Not yet |
-| Education | Tools | Calculator, lab coat/shirt & pant, shoes and socks, drafter | one time | 3,000 | 3,500 | 5,000 | No | No | No | No | Not yet |
-| Digital | Digital Access | Entry-level laptop or tablet, internet recharge, USB drive | one time | 10,000 | 18,000 | 28,000 | No | No | No | No | Not yet |
-| Living | Meals & Nutrition | Canteen subsidies, hostel meal plan, daily meal support | monthly | 1,200 | 2,000 | 3,500 | No | No | No | No | Not yet |
-| Living | Transport | Monthly bus pass, fuel reimbursement, commuter fare | monthly | 400 | 900 | 1,800 | No | No | No | No | Not yet |
-| Living | Hostel & Accommodation | Hostel fees, PG rent, advance deposit | monthly | 2,000 | 4,000 | 7,000 | Yes | No | No | No | Not yet |
-| Health | Health & Wellness | Doctor consultation, pharmacy, counseling co-pay | per incident | 300 | 1,500 | 4,000 | No | No | Yes | No | Not yet |
-| Education | Exam-Related Costs | UPSC/CAT/GATE/NEET application fees, exam travel, documentation | per incident | 500 | 1,500 | 3,500 | No | No | No | No | Not yet |
-| Education | Skill Development | Online course fees (Coursera, NPTEL, Udemy), certification, workshops | per semester | 500 | 3,000 | 8,000 | No | Yes | No | No | Not yet |
-| Emergency | Emergency Relief | Sudden family crisis, medical emergency, urgent travel | per incident | 2,000 | 7,000 | 15,000 | Yes | No | No | Yes | Not yet |
+| Education | Academic Fees | Tuition, exam fees, re-exam fees, enrollment charges | per semester | 5,000 | 12,000 | 25,000 | Yes | No | No | No | Yes (2026-12-25) |
+| Education | Study Materials | Textbooks, notebooks, lab equipment cost, stationery | per semester | 1,000 | 2,000 | 4,000 | No | No | No | No | Yes (2026-12-25) |
+| Education | Tools | Calculator, lab coat/shirt & pant, shoes and socks, drafter | one time | 3,000 | 3,500 | 5,000 | No | No | No | No | Yes (2026-12-25) |
+| Digital | Digital Access | Entry-level laptop or tablet, internet recharge, USB drive | one time | 10,000 | 18,000 | 28,000 | No | No | No | No | Yes (2026-12-25) |
+| Living | Meals & Nutrition | Canteen subsidies, hostel meal plan, daily meal support | monthly | 1,200 | 2,000 | 3,500 | No | No | No | No | Yes (2026-12-25) |
+| Living | Transport | Monthly bus pass, fuel reimbursement, commuter fare | monthly | 400 | 900 | 1,800 | No | No | No | No | Yes (2026-12-25) |
+| Living | Hostel & Accommodation | Hostel fees, PG rent, advance deposit | monthly | 2,000 | 4,000 | 7,000 | Yes | No | No | No | Yes (2026-12-25) |
+| Health | Health & Wellness | Doctor consultation, pharmacy, counseling co-pay | per incident | 300 | 1,500 | 4,000 | No | No | Yes | No | Yes (2026-12-25) |
+| Education | Exam-Related Costs | UPSC/CAT/GATE/NEET application fees, exam travel, documentation | per incident | 500 | 1,500 | 3,500 | No | No | No | No | Yes (2026-12-25) |
+| Education | Skill Development | Online course fees (Coursera, NPTEL, Udemy), certification, workshops | per semester | 500 | 3,000 | 8,000 | No | Yes | No | No | Yes (2026-12-25) |
+| Emergency | Emergency Relief | Sudden family crisis, medical emergency, urgent travel | per incident | 2,000 | 7,000 | 15,000 | Yes | No | No | Yes | Yes (2026-12-25) |
 
 ### Things the sponsors should look at before approving
 1. **Only one student has answered so far** (on Academic Fees, Study Materials and Digital Access). The method above needs at least 30 answers per department before the medians mean anything, so treat these amounts as a starting point to run the survey against, not a result.
@@ -83,7 +83,7 @@ How the sheet maps to the app (my choices, for the sponsors to change):
    - Academic Fees: "Partially" realistic, suggested **₹8,450** (the sheet proposes ₹12,000 typical). Not applied: it is one answer, and the sheet does not say whether it is per semester.
    - Study Materials: there is no lab manual; say "lab equipment cost" and include calculator (one time), lab coat (girls), shirt and pant, shoes. (The sheet's wording already shows this; the calculator and clothing sit in Tools.)
    - Digital Access: a tablet may not be needed and a USB drive is not needed; add an AI subscription. Not applied: sponsors decide the wording.
-3. **Emergency Relief is wider than the Fund Rules definition.** The sheet says "sudden family crisis, medical emergency, urgent travel"; the app and the Fund Rules draft define an Emergency as medical, accident, death in the family or disaster, and the student picks one of those four. "Urgent travel" and "sudden family crisis" do not fit them. Decide which is meant (#10).
+3. **Emergency Relief (decided 2026-12-25):** the client chose to cover all of it, so the app's emergency kinds are now medical, accident, death in the family, disaster, urgent travel and sudden family crisis.
 4. **Max is a total over the period**, not a per-claim limit, except "per incident", where each claim has its own Max. Meals & Nutrition at ₹3,500 a month means that much in total in a calendar month.
 5. **How Min and Typical affect automatic approval:** a reimbursement up to its Typical (and ₹10,000) is approved automatically; an advance up to its Min is. Digital Access has Typical ₹18,000, over the ₹10,000 limit, so it is always decided by a person; Emergency is never automatic.
 6. **The sheet's own total** is ₹1,55,675 a year at typical amounts, for one student claiming every category. That is a ceiling for planning the budget, not a forecast: actual payments are need-based.

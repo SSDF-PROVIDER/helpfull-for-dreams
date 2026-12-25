@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CategoryData } from "../categories";
 import { categoryProblems } from "../categories";
 import { rupees } from "../money";
+import { STARTING_CATEGORIES } from "../starting-categories";
 import type { ClaimType, SupportPeriod } from "../domain";
 
 /** The sponsors' starting categories (Phase 0, #12) must be enterable in the app exactly as written. */
@@ -40,6 +41,9 @@ describe.skipIf(!existsSync(docPath) && !process.env.CI)("the starting categorie
   });
   it("every row passes the app's own category rules (what the Categories screen would refuse is caught here)", () => {
     for (const r of rows) expect(categoryProblems(r.data), r.data.name).toEqual([]);
+  });
+  it("the list the load-categories command proposes is this table, row for row", () => {
+    expect(STARTING_CATEGORIES).toEqual(rows.map((r) => r.data));
   });
   it("no two categories share a name", () => {
     const names = rows.map((r) => r.data.name.toLowerCase());

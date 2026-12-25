@@ -93,7 +93,7 @@ export async function findHits(db: Db, claim: Pick<Claim, "id" | "studentPersonI
   }
 
   const flag = (await db.query<{ reason: StudentFlagReason }>("SELECT reason FROM student_flags WHERE person_id = $1 ORDER BY id DESC LIMIT 1", [claim.studentPersonId])).rows[0];
-  if (flag) add({ kind: "student_flagged", matchedClaimId: null, matchedRef: null, detail: `The student is flagged after ${flag.reason === "write_off" ? "a write-off" : "a failed post-check"}: every claim needs manual approval` });
+  if (flag) add({ kind: "student_flagged", matchedClaimId: null, matchedRef: null, detail: `The student is flagged after ${FLAG_REASON_TEXT[flag.reason]}: every claim needs manual approval` });
   return hits;
 }
 
@@ -142,6 +142,8 @@ export async function claimFlags(db: Db, claimId: string): Promise<ClaimFlag[]> 
  * Flags a student: from now on every claim they submit is flagged for manual approval. Called when a write-off is recorded or a
  * post-check fails (those issues call this; it exists here so the check and the flag live together).
  */
+const FLAG_REASON_TEXT: Record<StudentFlagReason, string> = { write_off: "a write-off", failed_post_check: "a failed post-check", second_signup: "someone else tried to sign up with their student ID" };
+
 export async function flagStudent(db: Db, p: { personId: string; reason: StudentFlagReason; claimId?: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await db.query("INSERT INTO student_flags (person_id, reason, claim_id, created_at) VALUES ($1,$2,$3,$4)", [p.personId, p.reason, p.claimId ?? null, now]);
   await appendAudit(db, { action: "student.flagged", entityType: "student", entityId: p.personId, subjectPersonId: p.personId, reason: p.reason }, keys);

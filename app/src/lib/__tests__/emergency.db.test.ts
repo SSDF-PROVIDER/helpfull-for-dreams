@@ -52,7 +52,7 @@ describe.skipIf(!hasDb)("emergency claims (#41)", () => {
       const d = await draft({ claimType: "advance" });
       expect(await missingForSubmit(db, await getDraftView(db, d.id, d.studentId))).toEqual([]);
     });
-    it("all four kinds are accepted, and the choice is kept and frozen after submitting", async () => {
+    it("every kind is accepted, and the choice is kept and frozen after submitting", async () => {
       for (const kind of EMERGENCY_KINDS) {
         const c = await submitted({ kind });
         expect((await getDraftView(db, c.id, c.studentId)).details.emergencyKind).toBe(kind);

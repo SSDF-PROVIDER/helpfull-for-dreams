@@ -32,7 +32,7 @@ export default async function Statements() {
     ) },
   ];
   return (
-    <MoneyFrame p={p} current="/staff/sponsor/money/statements" title={t("Bank statements")} subtitle={t("Upload the trust account statement (the CSV from net banking). Payments, donations and returns it shows are confirmed by it.")}>
+    <MoneyFrame p={p} current="/staff/sponsor/money/statements" title={t("Bank statements")} subtitle={t("Upload the fund's bank account statement (the CSV from net banking). Payments, donations and returns it shows are confirmed by it.")}>
       <div className="cols-2">
         <Card title={t("Upload a statement")}>
           {s.latest ? <p className="muted">{t("Latest: up to {date}, uploaded {when} ({n} days old).", { date: s.latest.periodTo, when: fmtDate(s.latest.uploadedAt), n: s.latest.daysOld })}</p> : <p className="muted">{t("No statement uploaded yet.")}</p>}
