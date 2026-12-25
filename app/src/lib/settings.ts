@@ -55,6 +55,7 @@ export const SETTINGS = {
   unconfirmed_alert_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Alert when a payment is unconfirmed this long" },
   unmatched_line_alert_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "Remind sponsors of bank statement lines still unmatched after" },
   not_received_after_days: { kind: "int", default: 3, min: 1, max: 30, unit: "days", description: "The student 'Not received' button appears after" },
+  not_received_window_days: { kind: "int", default: 30, min: 7, max: 365, unit: "days", description: "Once a paid claim has moved on (settled, waiting for a course certificate, bill overdue), the 'Not received' button stays this long after the payment" },
   inactive_approver_pause_days: { kind: "int", default: 14, min: 1, max: 180, unit: "days", description: "An approver with no activity and an empty queue is paused after" },
   approver_term_months: { kind: "int", default: 12, min: 1, max: 60, unit: "months", description: "Approver term" },
   statement_upload_frequency: { kind: "enum", default: "weekly", options: ["weekly", "daily"], description: "How often the bank statement is uploaded" },

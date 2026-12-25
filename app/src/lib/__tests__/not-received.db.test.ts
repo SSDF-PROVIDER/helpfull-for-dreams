@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getClaim } from "../claims";
 import { ticketThread } from "../messaging";
 import { latestPayment, notReceivedState, paymentOfTicket, reportNotReceived } from "../not-received";
-import { recordPayment } from "../payments";
+import { confirmPayment, recordPayment } from "../payments";
 import { currentRuleSet } from "../settings";
 import { DAY_MS, istDate } from "../time";
 import { paidAdvance } from "./bills-helper";
@@ -58,6 +58,34 @@ describe.skipIf(!hasDb)("'Not received' (#63)", () => {
     await expect(reportNotReceived(db, { studentPersonId: other.s.personId, claimId: r.claim.id }, later, k)).rejects.toMatchObject({ code: "not_found" });
     const { ticketId } = await reportNotReceived(db, { studentPersonId: r.s.personId, claimId: r.claim.id }, later, k);
     expect(await paymentOfTicket(db, ticketId)).toMatchObject({ status: "unconfirmed" });
+  });
+
+  it("a reimbursement is settled as soon as its payment is confirmed: the button stays from the set days until the time limit, then the student asks for help", async () => {
+    const r = await readyClaim(db, { amountRupees: 100, claimType: "reimbursement" }); // small: the suite shares one day's payment limit
+    const payer = await makeStaff(db, "sponsor");
+    const p = await recordPayment(db, { claimId: r.claim.id, paidBy: payer, utr: utr(), mode: "neft", paidOn: istDate(new Date()), amountPaise: r.due, fromAccount: "Trust SB" }, {}, new Date(), { scanner }, k);
+    await confirmPayment(db, { paymentId: p.paymentId, confirmedBy: await makeStaff(db, "sponsor") }, new Date(), k);
+    const claim = (await getClaim(db, r.claim.id))!;
+    expect(claim.status).toBe("settled");
+    const pay = (await latestPayment(db, claim.id))!;
+    const rules = (await currentRuleSet(db)).values;
+    const closesAt = new Date(pay.recordedAt.getTime() + rules.not_received_window_days * DAY_MS);
+    const inside = new Date(pay.recordedAt.getTime() + (rules.not_received_after_days + 1) * DAY_MS), after = new Date(closesAt.getTime() + 60_000);
+
+    expect(await notReceivedState(db, claim, inside)).toMatchObject({ available: true, closed: false, closesAt });
+    expect(await notReceivedState(db, claim, after)).toMatchObject({ available: false, closed: true });
+    await expect(reportNotReceived(db, { studentPersonId: r.s.personId, claimId: claim.id }, after, k)).rejects.toMatchObject({ code: "too_late", message: expect.stringContaining("Ask for help") });
+    const { ticketId } = await reportNotReceived(db, { studentPersonId: r.s.personId, claimId: claim.id }, inside, k);
+    expect(await paymentOfTicket(db, ticketId)).toMatchObject({ paymentId: p.paymentId, status: "confirmed" });
+    // A report made in time stays reachable after the limit.
+    expect((await notReceivedState(db, claim, after))!.openTicketId).toBe(ticketId);
+  });
+
+  it("a paid claim has no time limit", async () => {
+    const a = await paidAdvance(db, { amountRupees: 100 });
+    const claim = (await getClaim(db, a.claim.id))!;
+    expect(claim.status).toBe("paid");
+    expect(await notReceivedState(db, claim, new Date(Date.now() + 400 * DAY_MS))).toMatchObject({ closesAt: null, closed: false, available: true });
   });
 
   it("only a 'not received' ticket can name a payment", async () => {

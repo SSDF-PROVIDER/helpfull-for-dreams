@@ -121,7 +121,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
             {actions.includes("cancel") ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
             ) : null}
-            {actions.includes("not_received") && notReceived ? (
+            {actions.includes("not_received") && notReceived && (notReceived.openTicketId || !notReceived.closed) ? (
               notReceived.openTicketId ? (
                 <p><LinkButton href={`/student/tickets/${notReceived.openTicketId}`} variant="secondary">{t("See your 'not received' report")}</LinkButton></p>
               ) : notReceived.available ? (
@@ -130,6 +130,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
                   <p className="muted">{t("Payment {ref} of {amount}, UTR {utr}, paid on {date}{account}. Check your bank account first; if it is not there, tell the fund and a sponsor will check it with the bank.", { ref: notReceived.payment.ref, amount: formatRupees(notReceived.payment.amountPaise), utr: notReceived.payment.utr, date: notReceived.payment.paidOn, account: notReceived.payment.accountLast4 ? ` ${t("to the account ending {last4}", { last4: notReceived.payment.accountLast4 })}` : "" })}</p>
                   <ApiForm endpoint={`/api/student/claims/${claim.id}/not-received`} submitLabel={t("Report: not received")} success={t("Reported. A sponsor will check it with the bank.")} then="refresh"
                     fields={[{ name: "note", label: t("Anything to add (optional)"), type: "textarea", maxLength: 1500 }]} />
+                  {notReceived.closesAt ? <p className="muted">{t("You can report this here until {date}. After that, use \"Ask for help\".", { date: fmtDate(notReceived.closesAt) })}</p> : null}
                 </details>
               ) : (
                 <p className="muted">{t("Bank transfers can take a few days. If the money has not reached you by {date}, you can report it here.", { date: fmtDate(notReceived.availableFrom) })}</p>
