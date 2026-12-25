@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const form = await readFallbackForm(req, ["studentId"]);
   if (!form?.back) { refused(["form incomplete"]); return json({ error: "invalid" }, 400); }
   try {
-    return json(await cardSignupStart(getPool(), { ...form.fields, studentId: form.extra.studentId!, file: form.file, back: form.back }, requestCtx(req)));
+    return json(await cardSignupStart(getPool(), { ...form.fields, studentId: form.extra.studentId!, file: form.file, back: form.back, yearConfirmed: form.yearConfirmed }, requestCtx(req)));
   } catch (e) {
     if (e instanceof StudentAuthError) {
       refused([e.code, ...(e.details ?? [])]);

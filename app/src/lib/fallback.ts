@@ -10,10 +10,12 @@ import { signupContact } from "./identity";
 import { StudentAuthError, auditCtx, checkOtp, issueOtp } from "./otp";
 import type { Ctx, Deps } from "./otp";
 import { getDelivery } from "./delivery";
+import { academicYearEnd } from "./lifecycle";
 import { passwordProblems, hashPassword } from "./password";
 import { createPerson, dataKey, findPersonByLookup, getField, getFields, setField } from "./personal-data";
 import { samePicture } from "./picture-look";
 import { allowRate, ipSubject } from "./rate-limit";
+import { currentRuleSet } from "./settings";
 import { notify, notifyRole } from "./notifications";
 import { createSession, hashToken, newToken } from "./sessions";
 import { activateStudent } from "./student-auth";
@@ -48,12 +50,26 @@ export interface FallbackInput {
   studentId: string; name: string; passingYear: number; mobile: string; email: string; password: string; proofType: string; file: Buffer;
 }
 
-export function validateSignup(i: FallbackInput, now: Date): { mobile: string; email: string; mime: string } {
+/** The passing years a sign-up accepts, as a range of whole years. */
+export interface SignupYears { min: number; max: number }
+/**
+ * From the oldest passing year whose graduates can still claim (one year older would open an account that is already expired: the
+ * lifecycle's own rule, `desiredStatus`) to `FALLBACK.maxYearsAhead` calendar years ahead, as before.
+ */
+export async function signupYears(db: Db, now: Date): Promise<SignupYears> {
+  const r = (await currentRuleSet(db)).values;
+  const end = academicYearEnd(now, r.academic_year_start_month);
+  return { min: end - r.graduate_claim_window_years, max: now.getUTCFullYear() + FALLBACK.maxYearsAhead };
+}
+/** The problem said when the passing year is outside `signupYears` (the sign-up form names the box from it). */
+export const yearProblem = (y: SignupYears): string => `passing year must be from ${y.min} to ${y.max}`;
+
+export function validateSignup(i: FallbackInput, years: SignupYears): { mobile: string; email: string; mime: string } {
   const { mobile, email, problems: contact } = signupContact(i);
   const problems = [...passwordProblems(i.password), ...contact];
   const mime = detectMime(i.file);
   if (!(PROOF_TYPES as readonly string[]).includes(i.proofType)) problems.push("choose a proof type");
-  if (!Number.isInteger(i.passingYear) || i.passingYear < 2000 || i.passingYear > now.getUTCFullYear() + FALLBACK.maxYearsAhead) problems.push("passing year is not valid");
+  if (!Number.isInteger(i.passingYear) || i.passingYear < years.min || i.passingYear > years.max) problems.push(yearProblem(years));
   if (!i.name.trim()) problems.push("name is required");
   const bad = fileProblem(i.file);
   if (bad) problems.push(bad);
@@ -94,7 +110,7 @@ export async function fallbackStart(
   pool: Pool, i: FallbackInput, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
   card: { flags: string[]; look: Buffer | null } = { flags: [], look: null },
 ): Promise<FallbackStart> {
-  const v = validateSignup(i, now);
+  const v = validateSignup(i, await signupYears(pool, now));
   if (!(await allowRate(pool, "fallbackStartPerIp", ipSubject(ctx), now))) return { status: "rate_limited" };
   const scan = await scanProof(pool, deps, i.file, ctx, keys);
   const hash = await hashPassword(i.password);
@@ -218,7 +234,7 @@ function resubmitBlock(a: ResubmitRow | undefined): Resubmit | null {
 export async function fallbackResubmit(
   pool: Pool, p: { applicationToken: string } & Omit<FallbackInput, "studentId">, ctx: Ctx = {}, now = new Date(), deps: Deps = { delivery: getDelivery() }, keys: Keys = getKeys(),
 ): Promise<Resubmit> {
-  const v = validateSignup({ ...p, studentId: "-" }, now);
+  const v = validateSignup({ ...p, studentId: "-" }, await signupYears(pool, now));
   // Before spending a virus scan and a password hash on the upload, make sure the token is real and the application may be resubmitted.
   const tokenHash = hashToken(p.applicationToken);
   const early = (await pool.query<ResubmitRow>("SELECT id, person_id, status, attempt_no, mobile_verified FROM fallback_applications WHERE token_hash = $1", [tokenHash])).rows[0];
