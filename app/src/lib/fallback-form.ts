@@ -6,6 +6,9 @@ const fields = z.object({
   email: z.string().max(200).default(""), password: z.string().max(200), proofType: z.string().max(20),
 });
 
+/** The value of the sign-up form's "Yes, this is my passing year" box. */
+export const YEAR_CONFIRMED = "yes";
+
 /** Reads the multipart form for the fallback routes. Returns null when it is malformed. */
 export async function readFallbackForm(req: Request, extraNames: string[]) {
   let form: FormData;
@@ -19,5 +22,6 @@ export async function readFallbackForm(req: Request, extraNames: string[]) {
   const extra: Record<string, string | undefined> = {};
   for (const n of extraNames) extra[n] = raw[n];
   if (extraNames.some((n) => !extra[n])) return null;
-  return { fields: parsed.data as Omit<FallbackInput, "studentId" | "file">, extra, file: Buffer.from(await file.arrayBuffer()), back: back instanceof File ? Buffer.from(await back.arrayBuffer()) : null };
+  // yearConfirmed: the student ticked that the passing year they typed is right, though the card shows another (card-signup.ts).
+  return { fields: parsed.data as Omit<FallbackInput, "studentId" | "file">, extra, yearConfirmed: raw.yearConfirmed === YEAR_CONFIRMED, file: Buffer.from(await file.arrayBuffer()), back: back instanceof File ? Buffer.from(await back.arrayBuffer()) : null };
 }

@@ -9,8 +9,12 @@ import { useApi } from "./api";
 import { cardProblemText, detailToFix, errorText } from "./messages";
 import { UPLOAD_MAX_MB } from "@/lib/upload-limits";
 import { MOBILE_PATTERN } from "@/lib/identity";
+import { YEAR_CONFIRMED } from "@/lib/fallback-form";
 
 /** Moves keyboard and screen-reader focus to a message when it appears. */
+/** The passing year: a 4-digit text box, not type="number", so a mouse wheel over it cannot change the year unseen (#151). */
+const yearRule = { inputMode: "numeric" as const, pattern: "[0-9]{4}", maxLength: 4, autoComplete: "off" };
+
 function useFocusOnChange(dep: unknown) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (dep) ref.current?.focus(); }, [dep]);
@@ -82,16 +86,23 @@ export function StudentSignup() {
   const [sent, setSent] = useState<{ token: string; email: string } | null>(null);
   const [note, setNote] = useState<{ kind: "error" | "warning"; text: string; list?: string[]; link?: { href: string; label: string } } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The card shows another batch end than the typed year: the student fixes the year or ticks that it is right (card-signup.ts).
+  const [yearCheck, setYearCheck] = useState<{ typed: number; onCard: number[] } | null>(null);
   const ref = useFocusOnChange(note);
 
   async function start(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setNote(null);
     const f = new FormData(e.currentTarget);
     f.set("proofType", "id_card");
-    const r = await call<{ status?: string; applicationToken?: string; problems?: string[] }>("/api/auth/student/fallback/start", { form: f });
+    const r = await call<{ status?: string; applicationToken?: string; problems?: string[]; typed?: number; onCard?: number[] }>("/api/auth/student/fallback/start", { form: f });
     setBusy(false);
     if (!r.ok) setNote(r.data.details?.length ? { kind: "error", text: t("Please change this and try again:"), list: r.data.details.map(detailToFix) } : { kind: "error", text: errorText(r.data.error, r.data.message) });
     else if (r.data.status === "otp_sent" && r.data.applicationToken) setSent({ token: r.data.applicationToken, email: String(f.get("email")) });
+    else if (r.data.status === "check_year" && r.data.typed && r.data.onCard) {
+      setYearCheck({ typed: r.data.typed, onCard: r.data.onCard });
+      setNote({ kind: "warning", text: t("Please check your passing year. Your ID card shows a batch ending in {years}, but you typed {typed}.", { years: r.data.onCard.join(", "), typed: String(r.data.typed) }),
+        list: [t("Your passing year cannot be changed later, and it decides how long you can make claims."), t("Fix the passing year, or tick the box under it to confirm it, then press the button again.")] });
+    }
     else if (r.data.status === "card_refused") setNote({ kind: "error", text: t("We could not read this as your college ID card."), list: (r.data.problems ?? []).map(cardProblemText) });
     else if (r.data.status === "busy") setNote({ kind: "warning", text: t("Many students are signing up right now. Please try again in a minute.") });
     else if (r.data.status === "not_available") setNote({ kind: "warning", text: t("That student ID already has an account. Please sign in, or use 'Forgot password'."), link: { href: "/student/login", label: t("Sign in") } });
@@ -115,7 +126,8 @@ export function StudentSignup() {
       <form method="post" onSubmit={start} className="stack" hidden={sent !== null}>
         <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} hint={t("As printed on your ID card.")} />
         <TextField label={t("Full name")} name="name" required autoComplete="name" maxLength={120} hint={t("As printed on your ID card.")} />
-        <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required hint={t("The year you finish, for example 2027.")} />
+        <TextField label={t("Passing year")} name="passingYear" required {...yearRule} hint={t("The year you finish, for example 2027.")} />
+        {yearCheck ? <CheckboxField name="yearConfirmed" value={YEAR_CONFIRMED} label={t("Yes, {typed} is my passing year, even though the card shows {years}.", { typed: String(yearCheck.typed), years: yearCheck.onCard.join(", ") })} /> : null}
         <FileField label={t("ID card: front")} name="file" required camera={false} accept="image/jpeg,image/png" hint={t("A sharp, straight photo of the whole card, with the barcode clear. JPEG or PNG, up to {mb} MB.", { mb: UPLOAD_MAX_MB })} />
         <FileField label={t("ID card: back")} name="back" required camera={false} accept="image/jpeg,image/png" hint={t("Only checked, never kept: it shows your address.")} />
         <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required autoComplete="tel" {...mobileRule()} />
@@ -219,7 +231,7 @@ export function ApplicationStatus() {
           <h2>{t("Fix it and send again")}</h2>
           <p className="muted">{t("You can send again {n} more times.", { n: status.resubmissionsLeft })}</p>
           <TextField label={t("Full name")} name="name" required />
-          <TextField label={t("Passing year")} name="passingYear" type="number" inputMode="numeric" required />
+          <TextField label={t("Passing year")} name="passingYear" required {...yearRule} />
           <TextField label={t("Mobile number")} name="mobile" type="tel" inputMode="tel" required {...mobileRule()} />
           <TextField label={t("Choose a password")} name="password" type="password" required minLength={12} autoComplete="new-password" />
           <SelectField label={t("What are you sending?")} name="proofType" options={PROOFS()} required />

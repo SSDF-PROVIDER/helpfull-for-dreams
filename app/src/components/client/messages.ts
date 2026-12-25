@@ -75,11 +75,16 @@ const DETAIL_TO_FIX: Record<string, string> = {
   "mobile number is not a valid Indian mobile number": tr("Mobile number: 10 digits, starting with 6, 7, 8 or 9."),
   "email is required": tr("Email: please enter it."),
   "email is not valid": tr("Email: it does not look right, please check it."),
-  "passing year is not valid": tr("Passing year: the full year you finish, for example 2027."),
   "name is required": tr("Full name: please enter it."),
   "the file must be a JPEG, PNG or PDF": tr("ID card front: that photo is not a JPEG or PNG. Photos named .jpg can still be of another kind (HEIC, WEBP). Take it again, or save it as JPG."),
 };
-export const detailToFix = (detail: string): string => t(DETAIL_TO_FIX[detail] ?? detail);
+/** The passing year outside the years a sign-up accepts (`yearProblem` in src/lib/fallback.ts). */
+const YEAR_RANGE = /^passing year must be from (\d{4}) to (\d{4})$/;
+export function detailToFix(detail: string): string {
+  const years = YEAR_RANGE.exec(detail);
+  if (years) return t("Passing year: the full year you finish, from {min} to {max}.", { min: years[1]!, max: years[2]! });
+  return t(DETAIL_TO_FIX[detail] ?? detail);
+}
 
 /** What was wrong with an ID card (the codes are CARD_PROBLEMS in src/lib/id-card.ts), and what to do about it. */
 export const CARD_PROBLEM: Record<string, string> = {

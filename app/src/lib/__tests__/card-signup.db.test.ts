@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { cardSignupStart } from "../card-signup";
-import { proofSignupVerify } from "../fallback";
+import { proofSignupVerify, signupYears } from "../fallback";
+import { statusFor } from "../lifecycle";
 import { CardReaderBusy } from "../id-card";
 import type { CardCheck } from "../id-card";
 import { findPersonByLookup, getField } from "../personal-data";
@@ -45,6 +46,32 @@ describe.skipIf(!hasDb)("signing up with an ID card that is read first (8e)", ()
     if (!v.ok || !v.joined) throw new Error("not joined");
     expect(await getField(db, v.personId, "student_id", k)).toBe(id);
     expect(await cardSignupStart(db, input({ studentId: `${id.slice(0, 2)}.${id.slice(2)}` }), { ip: ip() }, now, deps, k)).toEqual({ status: "not_available" });
+  });
+  it("a passing year whose account would already be expired is refused before the card is read, naming the years allowed (#151)", async () => {
+    const now = new Date(), years = await signupYears(db, now);
+    expect(await statusFor(db, years.min, now)).not.toBe("expired"); // the oldest year allowed can still claim...
+    expect(await statusFor(db, years.min - 1, now)).toBe("expired"); // ...and one year older could not
+    let read = 0;
+    const deps = { delivery: new Capture(), scanner: new FakeScanner(), readCard: async () => { read++; return FITS; } };
+    await expect(cardSignupStart(db, input({ passingYear: years.min - 1 }), { ip: ip() }, now, deps, k))
+      .rejects.toMatchObject({ code: "invalid_input", details: [`passing year must be from ${years.min} to ${years.max}`] });
+    await expect(cardSignupStart(db, input({ passingYear: years.max + 1 }), { ip: ip() }, now, deps, k)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(read).toBe(0);
+    expect((await cardSignupStart(db, input({ passingYear: years.min }), { ip: ip() }, now, deps, k)).status).toBe("otp_sent");
+  });
+  it("a typed year that is not the batch end on the card is asked about first; confirmed, it goes ahead and the sponsor still sees it (#151)", async () => {
+    const i = input({ passingYear: 2028 }), d = new Capture(), now = new Date();
+    const deps = { delivery: d, scanner: new FakeScanner(), readCard: async () => ({ ...FITS, flags: ["typed_year" as const], batchEnds: [2027] }) };
+    expect(await cardSignupStart(db, i, { ip: ip() }, now, deps, k)).toEqual({ status: "check_year", typed: 2028, onCard: [2027] });
+    expect(d.messages).toHaveLength(0); // no code sent, nothing kept
+    expect(await db.query("SELECT 1 FROM fallback_applications WHERE image_sha256 = encode(sha256($1), 'hex')", [i.file])).toMatchObject({ rows: [] });
+    const r = await cardSignupStart(db, { ...i, yearConfirmed: true }, { ip: ip() }, now, deps, k);
+    if (r.status !== "otp_sent") throw new Error(r.status);
+    const flags = (await db.query<{ card_flags: string[] }>("SELECT card_flags FROM fallback_applications WHERE image_sha256 = encode(sha256($1), 'hex')", [i.file])).rows[0]!.card_flags;
+    expect(flags).toContain("typed_year");
+    // A card whose years could not be read asks nothing: the difference is only noted, as before.
+    const unread = await cardSignupStart(db, input({ passingYear: 2028 }), { ip: ip() }, now, { ...deps, readCard: async () => ({ ...FITS, flags: ["typed_year" as const] }) }, k);
+    expect(unread.status).toBe("otp_sent");
   });
   it("an infected back is refused before the card is read; a full queue says try again", async () => {
     let read = 0;

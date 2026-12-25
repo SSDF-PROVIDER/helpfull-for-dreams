@@ -6,7 +6,7 @@ import { sha256Hex } from "../file-check";
 import { destroyPersonData } from "../personal-data";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
-import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, joinedWithCard, ownCard, proofSignupVerify, signupRecord, purgeExpiredProofs, rescanPendingProofs } from "../fallback";
+import { FALLBACK, FallbackError, fallbackDecide, fallbackImage, fallbackQueue, fallbackResubmit, fallbackStart, fallbackStatus, fallbackVerify, joinedWithCard, ownCard, proofSignupVerify, signupRecord, signupYears, purgeExpiredProofs, rescanPendingProofs, yearProblem } from "../fallback";
 import type { FallbackInput } from "../fallback";
 import { findPersonByLookup, getField } from "../personal-data";
 import { resolveSession } from "../sessions";
@@ -273,7 +273,7 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
       expect((await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, mins(now, 1), k)).ok).toBe(true);
     });
     it("a passing year far in the future is refused: nobody checks it, and it decides how long someone can claim", async () => {
-      await expect(begin({ passingYear: new Date().getUTCFullYear() + FALLBACK.maxYearsAhead + 1 })).rejects.toMatchObject({ code: "invalid_input", details: ["passing year is not valid"] });
+      await expect(begin({ passingYear: new Date().getUTCFullYear() + FALLBACK.maxYearsAhead + 1 })).rejects.toMatchObject({ code: "invalid_input", details: [yearProblem(await signupYears(db, new Date()))] });
     });
   });
 
