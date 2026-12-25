@@ -13,6 +13,8 @@ import { toast } from "./toast";
 
 export interface WizardCategory {
   id: string; name: string; group: string; description: string; period: string; maxText: string; leftText: string; claimTypes: ClaimType[]; emergency: boolean;
+  /** What this student can still ask for in it now (the whole Max for a per-incident category), so Next can stop an amount above it; submitting checks it again. */
+  leftPaise: number; perIncident: boolean;
   /** A course category can also be paid back in one payment, which needs the completion certificate. */
   course: boolean;
   /** Kinds of claim that are blocked for this student right now, with the reason in words. */
@@ -30,6 +32,9 @@ export interface WizardTerms { firstPartPct: number; proofDays: number; emergenc
 type Step = "category" | "type" | "details" | "documents" | "review";
 /** Amounts in the form are rupees. */
 const rupeesText = (n: number) => formatRupees(rupees(n));
+/** Rupees as typed in a text box (not type="number", so a mouse wheel cannot change it: #152), or null when it is not a number at all. */
+const typedRupees = (s: string): number | null => { const v = s.trim() === "" ? Number.NaN : Number(s.trim()); return Number.isFinite(v) ? v : null; };
+const STEPS_BEFORE_DRAFT: Step[] = ["category", "type"];
 
 /**
  * The claim form: category, kind of claim, details, documents, then the declaration and submit. The draft is saved as the
@@ -59,11 +64,14 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
   const category = categories.find((c) => c.id === categoryId);
   const isReimbursement = claimType === "reimbursement";
   const isCourse = claimType === "staged";
-  // A draft keeps the category and kind it was started with: they are chosen only until the first save, and cannot be gone back to after it.
-  const steps: Step[] = [...(claimId ? [] : (["category", "type"] as Step[])), "details", ...(isReimbursement ? (["documents"] as Step[]) : []), "review"];
-  // Coming from a category on the home page, the category is already chosen.
-  const [step, setStep] = useState<Step>(!draft && startCategoryId && categories.some((c) => c.id === startCategoryId) ? "type" : steps[0]!);
+  // A draft keeps the category and kind it was started with: they are chosen only until the first save. The steps stay counted, so the
+  // counter does not jump when the draft is saved (#152); they just cannot be gone back to, and the details say why.
+  const locked = Boolean(claimId);
+  const steps: Step[] = [...STEPS_BEFORE_DRAFT, "details", ...(isReimbursement ? (["documents"] as Step[]) : []), "review"];
+  // A saved draft opens at its details; coming from a category on the home page, the category is already chosen.
+  const [step, setStep] = useState<Step>(draft ? "details" : startCategoryId && categories.some((c) => c.id === startCategoryId) ? "type" : "category");
   const index = steps.indexOf(step);
+  const canGoBack = index > 0 && !(locked && STEPS_BEFORE_DRAFT.includes(steps[index - 1]!));
   useEffect(() => { heading.current?.focus(); }, [step]);
 
   const filledItems = items.filter((i) => i.description.trim() || i.price.trim());
@@ -71,11 +79,18 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
   const itemsTotal = filledItems.reduce((sum, i) => sum + Math.round((Number(i.price) || 0) * 100), 0) / 100;
   const fail = (r: { data: { error?: string; message?: string; problems?: string[] } }) => setError({ text: errorText(r.data.error, r.data.message), problems: r.data.problems });
 
+  const amountRupees = filledItems.length > 0 ? itemsTotal : typedRupees(amount);
+  const kindWords = isReimbursement ? t("I have already paid") : isCourse ? t("Course, paid in two parts") : t("Advance");
+
   /** Saves the draft (creating it the first time). Returns whether it worked. */
   async function save(): Promise<boolean> {
-    setBusy(true); setError(null);
+    setError(null);
+    const notNumbers = [...(filledItems.length === 0 && amount.trim() !== "" && amountRupees === null ? [t("Amount")] : []),
+      ...filledItems.flatMap((i, n) => (typedRupees(i.price) === null ? [t("Price {n} (₹)", { n: n + 1 })] : []))];
+    if (notNumbers.length > 0) { setError({ text: t("Write the amount in rupees, for example 1500 or 1500.50."), problems: notNumbers }); return false; }
+    setBusy(true);
     const r = await call<{ id: string; expiresAt: string | null }>("/api/student/claims", { body: {
-      claimId, categoryId, claimType, amount: filledItems.length > 0 ? undefined : amount.trim() === "" ? null : Number(amount),
+      claimId, categoryId, claimType, amount: filledItems.length > 0 ? undefined : amountRupees,
       purpose, billNumber, vendor, billDate, ...(isCourse ? { courseEndDate } : {}), ...(category?.emergency && emergencyKind ? { emergencyKind } : {}), items: filledItems.map((i) => ({ description: i.description, price: Number(i.price) })),
     } });
     setBusy(false);
@@ -89,6 +104,12 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
     setError(null);
     if (step === "category" && !categoryId) return setError({ text: t("Choose what you are claiming for.") });
     if (step === "type" && !claimType) return setError({ text: t("Choose the kind of claim.") });
+    // More than the student can still claim here: stopped now, before bills are uploaded for it (#152). Saving the draft and leaving stays allowed.
+    if (step === "details" && category && amountRupees !== null && rupees(amountRupees) > category.leftPaise) {
+      return setError({ text: category.perIncident
+        ? t("The most you can ask for in {name} is {max}. Lower the amount to continue.", { name: category.name, max: category.maxText })
+        : t("You have {left} left in {name} {period}. Lower the amount to continue.", { left: formatRupees(category.leftPaise), name: category.name, period: category.period }) });
+    }
     if (step === "details" && !(await save())) return;
     setStep(steps[index + 1]!);
   }
@@ -168,8 +189,14 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
 
       {step === "details" ? (
         <div className="stack">
+          {locked && category ? (
+            <div className="card">
+              <p><strong>{t("Category")}:</strong> {category.name} · <strong>{t("Kind of claim")}:</strong> {kindWords}</p>
+              <p className="hint">{t("These are fixed once the draft is saved. To change them, start a new claim.")}</p>
+            </div>
+          ) : null}
           <TextAreaField label={t("What is this claim for?")} name="purpose" required maxLength={500} value={purpose} onChange={(e) => setPurpose(e.target.value)} />
-          <TextField label={filledItems.length > 0 ? t("Amount (the total of your items)") : t("Amount (₹)")} name="amount" type="number" step="0.01" min="0" inputMode="decimal" required
+          <TextField label={filledItems.length > 0 ? t("Amount (the total of your items)") : t("Amount (₹)")} name="amount" inputMode="decimal" autoComplete="off" required
             hint={category ? t("You can ask for up to {max} {period} in this category.", { max: category.maxText, period: category.period }) : undefined}
             value={filledItems.length > 0 ? String(itemsTotal) : amount} readOnly={filledItems.length > 0} onChange={(e) => setAmount(e.target.value)} />
           {isCourse ? <TextField label={t("Date the course ends")} name="courseEndDate" type="date" required hint={t("Your completion certificate is due {days} days after this date.", { days: terms.proofDays })} value={courseEndDate} onChange={(e) => setCourseEndDate(e.target.value)} /> : null}
@@ -198,7 +225,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
             {items.map((item, n) => (
               <div className="row" key={n}>
                 <TextField label={t("Item {n}", { n: n + 1 })} name={`item-${n}`} maxLength={100} value={item.description} onChange={(e) => setItems(items.map((x, i) => (i === n ? { ...x, description: e.target.value } : x)))} />
-                <TextField label={t("Price {n} (₹)", { n: n + 1 })} name={`price-${n}`} type="number" step="0.01" min="0" inputMode="decimal" value={item.price} onChange={(e) => setItems(items.map((x, i) => (i === n ? { ...x, price: e.target.value } : x)))} />
+                <TextField label={t("Price {n} (₹)", { n: n + 1 })} name={`price-${n}`} inputMode="decimal" autoComplete="off" value={item.price} onChange={(e) => setItems(items.map((x, i) => (i === n ? { ...x, price: e.target.value } : x)))} />
                 <Button variant="secondary" onClick={() => setItems(items.filter((_, i) => i !== n))}>{t("Remove item {n}", { n: n + 1 })}</Button>
               </div>
             ))}
@@ -236,8 +263,8 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
         <div className="stack">
           <dl className="stack">
             <div><dt className="muted">{t("Category")}</dt><dd>{category?.name}</dd></div>
-            <div><dt className="muted">{t("Kind of claim")}</dt><dd>{isReimbursement ? t("I have already paid") : isCourse ? t("Course, paid in two parts") : t("Advance")}</dd></div>
-            <div><dt className="muted">{t("Amount")}</dt><dd>{filledItems.length > 0 ? rupeesText(itemsTotal) : amount ? rupeesText(Number(amount)) : "-"}</dd></div>
+            <div><dt className="muted">{t("Kind of claim")}</dt><dd>{kindWords}</dd></div>
+            <div><dt className="muted">{t("Amount")}</dt><dd>{amountRupees !== null ? rupeesText(amountRupees) : "-"}</dd></div>
             <div><dt className="muted">{t("What it is for")}</dt><dd>{purpose || "-"}</dd></div>
             {category?.emergency && emergencyKind ? <div><dt className="muted">{t("Kind of emergency")}</dt><dd>{t(EMERGENCY_KIND_WORDS[emergencyKind])}</dd></div> : null}
             {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: terms.firstPartPct, days: terms.proofDays })}</dd></div> : null}
@@ -254,7 +281,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
       ) : null}
 
       <div className="row">
-        {index > 0 ? <Button variant="secondary" onClick={() => { setError(null); setStep(steps[index - 1]!); }} disabled={busy}>{t("Back")}</Button> : null}
+        {canGoBack ? <Button variant="secondary" onClick={() => { setError(null); setStep(steps[index - 1]!); }} disabled={busy}>{t("Back")}</Button> : null}
         {step === "review"
           ? <Button onClick={submit} disabled={busy || !accepted || needsBill || needsCertificate}>{busy ? t("Please wait...") : t("Submit the claim")}</Button>
           : <Button onClick={next} disabled={busy}>{busy ? t("Please wait...") : t("Next")}</Button>}

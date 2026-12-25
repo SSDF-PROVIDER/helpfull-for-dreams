@@ -16,6 +16,9 @@ export const rsText = (paise: number): string => `Rs ${rupeesText(paise)}`;
 export const TRANSFER_MODES = ["neft", "rtgs", "imps", "upi", "cheque"] as const;
 export type TransferMode = (typeof TRANSFER_MODES)[number];
 
+/** What a form says after the field's name when an amount cannot be used: not rupees with at most 2 decimals, or not above zero. */
+export const AMOUNT_PROBLEM = { format: "enter an amount in rupees, at most two decimals", notPositive: "must be more than ₹0" } as const;
+
 /** Rupees typed in a form (up to 2 decimals) to paise, or null when it is not a valid amount. */
 export function parseRupees(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
