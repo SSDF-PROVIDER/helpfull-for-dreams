@@ -273,7 +273,8 @@ describe.skipIf(!hasDb)("fallback sign-up (#93)", () => {
       expect((await studentLogin(db, { studentId: i.studentId, password: PASSWORD }, { ip: ip() }, mins(now, 1), k)).ok).toBe(true);
     });
     it("a passing year far in the future is refused: nobody checks it, and it decides how long someone can claim", async () => {
-      await expect(begin({ passingYear: new Date().getUTCFullYear() + FALLBACK.maxYearsAhead + 1 })).rejects.toMatchObject({ code: "invalid_input", details: [yearProblem(await signupYears(db, new Date()))] });
+      const years = await signupYears(db, new Date()); // read first: awaiting inside expect() would leave the refusal unwatched
+      await expect(begin({ passingYear: new Date().getUTCFullYear() + FALLBACK.maxYearsAhead + 1 })).rejects.toMatchObject({ code: "invalid_input", details: [yearProblem(years)] });
     });
   });
 
