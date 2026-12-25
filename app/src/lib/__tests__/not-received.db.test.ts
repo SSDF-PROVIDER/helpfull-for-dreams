@@ -61,7 +61,7 @@ describe.skipIf(!hasDb)("'Not received' (#63)", () => {
   });
 
   it("a reimbursement is settled as soon as its payment is confirmed: the button stays from the set days until the time limit, then the student asks for help", async () => {
-    const r = await readyClaim(db, { amountRupees: 800, claimType: "reimbursement" });
+    const r = await readyClaim(db, { amountRupees: 100, claimType: "reimbursement" }); // small: the suite shares one day's payment limit
     const payer = await makeStaff(db, "sponsor");
     const p = await recordPayment(db, { claimId: r.claim.id, paidBy: payer, utr: utr(), mode: "neft", paidOn: istDate(new Date()), amountPaise: r.due, fromAccount: "Trust SB" }, {}, new Date(), { scanner }, k);
     await confirmPayment(db, { paymentId: p.paymentId, confirmedBy: await makeStaff(db, "sponsor") }, new Date(), k);
@@ -82,7 +82,7 @@ describe.skipIf(!hasDb)("'Not received' (#63)", () => {
   });
 
   it("a paid claim has no time limit", async () => {
-    const a = await paidAdvance(db);
+    const a = await paidAdvance(db, { amountRupees: 100 });
     const claim = (await getClaim(db, a.claim.id))!;
     expect(claim.status).toBe("paid");
     expect(await notReceivedState(db, claim, new Date(Date.now() + 400 * DAY_MS))).toMatchObject({ closesAt: null, closed: false, available: true });

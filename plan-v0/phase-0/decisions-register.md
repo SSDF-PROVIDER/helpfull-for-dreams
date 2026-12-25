@@ -62,6 +62,7 @@ These are **every** value the app can be set to, with the starting value it ship
 | `unconfirmed_alert_days` | Alert when a payment is unconfirmed this long | 3 days | 1 to 30 days | | |
 | `unmatched_line_alert_days` | Remind sponsors of bank statement lines still unmatched after | 3 days | 1 to 30 days | | |
 | `not_received_after_days` | The student 'Not received' button appears after | 3 days | 1 to 30 days | | |
+| `not_received_window_days` | Once a paid claim has moved on (settled, waiting for a course certificate, bill overdue), the 'Not received' button stays this long after the payment | 30 days | 7 to 365 days | | |
 | `inactive_approver_pause_days` | An approver with no activity and an empty queue is paused after | 14 days | 1 to 180 days | | |
 | `approver_term_months` | Approver term | 12 months | 1 to 60 months | | |
 | `statement_upload_frequency` | How often the bank statement is uploaded | weekly | weekly or daily | | |
