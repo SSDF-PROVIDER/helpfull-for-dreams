@@ -15,6 +15,7 @@
     "test": "vitest run",
     "migrate": "node scripts/migrate.mjs",
     "bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
+    "load-categories": "tsx scripts/load-categories.ts",
     "jobs:once": "tsx scripts/run-due-jobs.ts",
     "worker": "tsx scripts/worker.ts",
     "restore-check": "tsx scripts/restore-check.ts",

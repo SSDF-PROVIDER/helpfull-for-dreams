@@ -233,7 +233,7 @@ export async function donationReceipt(db: Db, id: string, issuer: Issuer, keys: 
     { text: "Amount", bold: true, gapBefore: 12 },
     { text: `Rs ${rupeesText(amount)}` },
     { text: amountInWords(amount) },
-    { text: `Paid by ${MODE_NAMES[d.mode]}, bank reference ${d.bank_reference}, into the trust's bank account.`, gapBefore: 12 },
+    { text: `Paid by ${MODE_NAMES[d.mode]}, bank reference ${d.bank_reference}, into the fund's bank account.`, gapBefore: 12 },
     ...(issuer.registration80G
       ? [{ text: `This donation qualifies for deduction under section 80G of the Income-tax Act, 1961. 80G registration number: ${issuer.registration80G}.`, gapBefore: 12 }]
       : []),

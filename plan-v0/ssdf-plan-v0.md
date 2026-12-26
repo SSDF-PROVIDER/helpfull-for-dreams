@@ -199,7 +199,7 @@ Each category has:
   2. Each month the student **confirms**: a receipt for the month.
   3. The same amount is auto-approved. A different amount goes through normal approval.
   4. Recurring claims stop on any status change or when the category is retired.
-- **Emergency** is defined in the Fund Rules (medical, accident, death in family, disaster). Proof can be submitted within 7 days. 🟡 sponsors
+- **Emergency** is defined in the Fund Rules (medical, accident, death in family, disaster, urgent travel, sudden family crisis; the last two added by the client on 2026-12-25). Proof can be submitted within 7 days. 🟡 sponsors
 
 **Courses (paid in two parts)**
 - Course categories (certificate courses, coaching, training, online courses) use a special claim type: **Staged**.

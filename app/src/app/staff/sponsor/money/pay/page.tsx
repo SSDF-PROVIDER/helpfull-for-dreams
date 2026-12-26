@@ -56,7 +56,7 @@ export default async function ReadyToPay() {
                     { name: "utr", label: t("UTR / bank reference"), required: true, maxLength: 40, autoComplete: "off" },
                     { name: "mode", label: t("Transfer mode"), type: "select", required: true, options: modeOptions() },
                     { name: "paidOn", label: t("Paid on"), type: "date", required: true, defaultValue: todayIst() },
-                    { name: "fromAccount", label: t("Paid from (trust account)"), required: true, maxLength: 60 },
+                    { name: "fromAccount", label: t("Paid from (the fund's account)"), required: true, maxLength: 60 },
                     { name: "file", label: t("Bank screenshot (optional)"), type: "file", accept: "image/jpeg,image/png,application/pdf" },
                   ]} />
                 </details>

@@ -22,7 +22,7 @@ export default async function Payments() {
   const [payments, unconfirmed, returned] = await Promise.all([listPayments(db, p.personId, { limit: 200 }), listPayments(db, p.personId, { status: "unconfirmed", limit: 500 }), listReturned(db)]);
   const toConfirm = unconfirmed.filter((x) => x.canConfirm); // all unconfirmed, not only those among the newest
   return (
-    <MoneyFrame p={p} current="/staff/sponsor/money/payments" title={t("Payments")} subtitle={t("Confirm the payments another sponsor made, once you see the money left the trust account.")}>
+    <MoneyFrame p={p} current="/staff/sponsor/money/payments" title={t("Payments")} subtitle={t("Confirm the payments another sponsor made, once you see the money left the fund's bank account.")}>
       <Card title={t("For you to confirm ({n})", { n: toConfirm.length })}>
         {toConfirm.length === 0 ? <p className="muted">{t("Nothing for you to confirm.")}</p> : (
           <ul className="stack" style={{ listStyle: "none", padding: 0 }}>

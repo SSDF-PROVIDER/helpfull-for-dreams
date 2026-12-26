@@ -47,6 +47,41 @@ describe.skipIf(!hasDb)("signing up with an ID card that is read first (8e)", ()
     expect(await getField(db, v.personId, "student_id", k)).toBe(id);
     expect(await cardSignupStart(db, input({ studentId: `${id.slice(0, 2)}.${id.slice(2)}` }), { ip: ip() }, now, deps, k)).toEqual({ status: "not_available" });
   });
+  it("the student ID is the barcode's: a typed ID that differs is shown to fix, with no code sent and nothing kept", async () => {
+    const id = roll(), d = new Capture(), now = new Date();
+    const deps = { delivery: d, scanner: new FakeScanner(), readCard: async () => ({ ...FITS, rollNumbers: [id] }) };
+    expect(await cardSignupStart(db, input({ studentId: roll() }), { ip: ip() }, now, deps, k)).toEqual({ status: "check_id", onCard: id });
+    expect(d.messages).toHaveLength(0);
+    expect(await findPersonByLookup(db, "student_id", id, k)).toBeNull();
+    const i = input({ studentId: `${id.slice(0, 2)}-${id.slice(2).toLowerCase()}` }); // the same ID, typed with a dash and small letters
+    const r = await cardSignupStart(db, i, { ip: ip() }, now, deps, k);
+    if (r.status !== "otp_sent") throw new Error(r.status);
+    const v = await proofSignupVerify(db, { applicationToken: r.applicationToken, code: d.code("email", i.email) }, {}, now, k);
+    if (!v.ok || !v.joined) throw new Error("not joined");
+    expect(await getField(db, v.personId, "student_id", k)).toBe(id);
+    // Two different roll numbers on one card: not read as the college's card.
+    expect(await cardSignupStart(db, input({ studentId: id }), { ip: ip() }, now, { ...deps, readCard: async () => ({ ...FITS, rollNumbers: [id, roll()] }) }, k))
+      .toEqual({ status: "card_refused", problems: ["barcode"] });
+  });
+  it("a second sign-up with a card whose ID already has an account creates nothing, flags the holder and tells sponsors and admins once a day", async () => {
+    const id = roll(), d = new Capture(), now = new Date();
+    const deps = { delivery: d, scanner: new FakeScanner(), readCard: async () => ({ ...FITS, rollNumbers: [id] }) };
+    const first = input({ studentId: id });
+    const r = await cardSignupStart(db, first, { ip: ip() }, now, deps, k);
+    if (r.status !== "otp_sent") throw new Error(r.status);
+    const v = await proofSignupVerify(db, { applicationToken: r.applicationToken, code: d.code("email", first.email) }, {}, now, k);
+    if (!v.ok || !v.joined) throw new Error("not joined");
+    const alerts = async () => (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM notifications WHERE template = 'signup.second_attempt' AND dedupe_key = $1",
+      [`signup.second_attempt:${v.personId}:${now.toISOString().slice(0, 10)}`])).rows[0]!.n;
+    const staff = (await db.query<{ n: number }>("SELECT count(DISTINCT person_id)::int AS n FROM users WHERE role IN ('sponsor','admin') AND status = 'active'")).rows[0]!.n;
+    const second = input({ studentId: id });
+    expect(await cardSignupStart(db, second, { ip: ip() }, now, deps, k)).toEqual({ status: "not_available" });
+    expect(await cardSignupStart(db, input({ studentId: id }), { ip: ip() }, now, deps, k)).toEqual({ status: "not_available" });
+    expect(d.messages.filter((m) => m.to === second.email)).toHaveLength(0);
+    expect((await db.query("SELECT reason FROM student_flags WHERE person_id = $1", [v.personId])).rows).toEqual([{ reason: "second_signup" }]);
+    expect(await alerts()).toBe(staff);
+    expect((await db.query<{ n: number }>("SELECT count(*)::int AS n FROM audit_events WHERE action = 'signup.second_attempt' AND entity_id = $1", [v.personId])).rows[0]!.n).toBe(2);
+  });
   it("a passing year whose account would already be expired is refused before the card is read, naming the years allowed (#151)", async () => {
     const now = new Date(), years = await signupYears(db, now);
     expect(await statusFor(db, years.min, now)).not.toBe("expired"); // the oldest year allowed can still claim...

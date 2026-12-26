@@ -94,18 +94,24 @@ export function StudentSignup() {
     e.preventDefault(); setBusy(true); setNote(null);
     const f = new FormData(e.currentTarget);
     f.set("proofType", "id_card");
-    const r = await call<{ status?: string; applicationToken?: string; problems?: string[]; typed?: number; onCard?: number[] }>("/api/auth/student/fallback/start", { form: f });
+    const r = await call<{ status?: string; applicationToken?: string; problems?: string[]; typed?: number; onCard?: number[] | string }>("/api/auth/student/fallback/start", { form: f });
     setBusy(false);
     if (!r.ok) setNote(r.data.details?.length ? { kind: "error", text: t("Please change this and try again:"), list: r.data.details.map(detailToFix) } : { kind: "error", text: errorText(r.data.error, r.data.message) });
     else if (r.data.status === "otp_sent" && r.data.applicationToken) setSent({ token: r.data.applicationToken, email: String(f.get("email")) });
-    else if (r.data.status === "check_year" && r.data.typed && r.data.onCard) {
-      setYearCheck({ typed: r.data.typed, onCard: r.data.onCard });
-      setNote({ kind: "warning", text: t("Please check your passing year. Your ID card shows a batch ending in {years}, but you typed {typed}.", { years: r.data.onCard.join(", "), typed: String(r.data.typed) }),
+    else if (r.data.status === "check_id" && typeof r.data.onCard === "string") {
+      setNote({ kind: "warning", text: t("Please check your student ID. The barcode on your ID card says {id}.", { id: r.data.onCard }),
+        list: [t("Change the student ID to {id}, as on your card, then press the button again.", { id: r.data.onCard })] });
+    }
+    else if (r.data.status === "check_year" && r.data.typed && Array.isArray(r.data.onCard)) {
+      const years = r.data.onCard;
+      setYearCheck({ typed: r.data.typed, onCard: years });
+      setNote({ kind: "warning", text: t("Please check your passing year. Your ID card shows a batch ending in {years}, but you typed {typed}.", { years: years.join(", "), typed: String(r.data.typed) }),
         list: [t("Your passing year cannot be changed later, and it decides how long you can make claims."), t("Fix the passing year, or tick the box under it to confirm it, then press the button again.")] });
     }
     else if (r.data.status === "card_refused") setNote({ kind: "error", text: t("We could not read this as your college ID card."), list: (r.data.problems ?? []).map(cardProblemText) });
     else if (r.data.status === "busy") setNote({ kind: "warning", text: t("Many students are signing up right now. Please try again in a minute.") });
-    else if (r.data.status === "not_available") setNote({ kind: "warning", text: t("That student ID already has an account. Please sign in, or use 'Forgot password'."), link: { href: "/student/login", label: t("Sign in") } });
+    else if (r.data.status === "not_available") setNote({ kind: "warning", text: t("The student ID on this card already has an account. Please sign in, or use 'Forgot password'."),
+      list: [t("If you did not make that account, someone may be using your ID. Email the fund's support address shown below. The fund has been told.")], link: { href: "/student/login", label: t("Sign in") } });
     else if (r.data.status === "already_submitted") setNote({ kind: "warning", text: t("An admin is already checking an application for that student ID."), link: { href: "/student/signup/fallback", label: t("Check my application") } });
     else setNote({ kind: "error", text: errorText("rate_limited") });
   }
@@ -124,7 +130,7 @@ export function StudentSignup() {
       </div>
       {/* Hidden, not removed, while the code is asked for: going back keeps what was typed and the chosen photo. */}
       <form method="post" onSubmit={start} className="stack" hidden={sent !== null}>
-        <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} hint={t("As printed on your ID card.")} />
+        <TextField label={t("Student ID")} name="studentId" required autoComplete="off" maxLength={40} hint={t("As in your ID card's barcode (the roll number printed under it).")} />
         <TextField label={t("Full name")} name="name" required autoComplete="name" maxLength={120} hint={t("As printed on your ID card.")} />
         <TextField label={t("Passing year")} name="passingYear" required {...yearRule} hint={t("The year you finish, for example 2027.")} />
         {yearCheck ? <CheckboxField name="yearConfirmed" value={YEAR_CONFIRMED} label={t("Yes, {typed} is my passing year, even though the card shows {years}.", { typed: String(yearCheck.typed), years: yearCheck.onCard.join(", ") })} /> : null}

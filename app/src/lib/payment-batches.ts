@@ -48,7 +48,7 @@ interface BatchFormat { description: string; fileExtension: string; contentType:
 
 export const BATCH_FORMATS: Record<string, BatchFormat> = {
   generic_csv: {
-    description: "Generic CSV (until the trust's bank is chosen and its bulk-upload sample is added)",
+    description: "Generic CSV (until the fund's bank (HDFC) sends its bulk-upload sample)",
     fileExtension: "csv",
     contentType: CSV_TYPE,
     render: (lines) => toCsv(
@@ -94,7 +94,7 @@ export async function exportBatch(
   if (ids.length === 0 || ids.length > MAX_BATCH_ITEMS) throw new BatchError("invalid", `Select 1 to ${MAX_BATCH_ITEMS} claims`);
   if (!BATCH_MODES.includes(p.mode)) throw new BatchError("invalid", `mode: one of ${BATCH_MODES.join(", ")}`);
   if (!BATCH_FORMATS[format]) throw new BatchError("invalid", `format: one of ${Object.keys(BATCH_FORMATS).join(", ")}`);
-  if (fromAccount.length < 2 || fromAccount.length > 60) throw new BatchError("invalid", "from account: which trust account the batch is paid from");
+  if (fromAccount.length < 2 || fromAccount.length > 60) throw new BatchError("invalid", "from account: which of the fund's accounts the batch is paid from");
   try {
     return await withTransaction(pool, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);

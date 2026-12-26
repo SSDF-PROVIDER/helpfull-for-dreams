@@ -57,6 +57,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "sponsor", event: "\"Not received\" ticket", templates: ["ticket.not_received"], sms: false },
   { to: "sponsor", event: "Escalated or unassigned claim", templates: ["claim.no_approver", "claim.response_time_passed"], sms: false },
   { to: "sponsor", event: "Waiting for funds (in the daily digest)", templates: ["sponsor.daily_digest"], sms: false },
+  { to: "sponsor", event: "Second sign-up for one student ID", templates: ["signup.second_attempt"], sms: false },
   { to: "sponsor", event: "Pool low", templates: ["pool.low"], sms: false },
   { to: "sponsor", event: "Reconciliation mismatch (payments pause)", templates: ["payments.state_changed"], sms: false },
   { to: "sponsor", event: "Payments paused", templates: ["payments.state_changed"], sms: false },
@@ -65,6 +66,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "sponsor", event: "Monthly impact report", templates: ["report.monthly_impact", "report.monthly_impact_mismatch"], sms: false },
   // ---- admin
   { to: "admin", event: "Roll-list import mismatches", templates: [], sms: false, instead: "shown on the import screen to the admin who imports" },
+  { to: "admin", event: "Second sign-up for one student ID", templates: ["signup.second_attempt"], sms: false },
   { to: "admin", event: "Sign-up proofs to review", templates: ["admin.signup_proof"], sms: false },
   { to: "admin", event: "Graduation review list", templates: ["admin.graduation_review"], sms: false },
 ];

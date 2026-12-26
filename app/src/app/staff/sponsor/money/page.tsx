@@ -61,7 +61,7 @@ export default async function MoneyOverview() {
           <ul>
             <li>{t("Donations recorded, not confirmed")}: <strong>{formatRupees(pool.donationsUnconfirmedPaise)}</strong></li>
             <li>{t("Payments made, not confirmed")}: <strong>{formatRupees(pool.paymentsUnconfirmedPaise)}</strong></li>
-            <li>{t("The trust bank account should hold")}: <strong>{formatRupees(pool.expectedBankPaise)}</strong></li>
+            <li>{t("The fund's bank account should hold")}: <strong>{formatRupees(pool.expectedBankPaise)}</strong></li>
           </ul>
         </Card>
         <Card title={pause ? t("Resume payments") : t("Emergency stop")}>
