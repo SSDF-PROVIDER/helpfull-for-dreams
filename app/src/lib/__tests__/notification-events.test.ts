@@ -33,7 +33,7 @@ describe("the notifications of plan section 10 (#79)", () => {
   });
 
   it("covers every recipient in the plan's table, and no template is defined without being sent", () => {
-    expect(new Set(NOTIFICATION_EVENTS.map((e) => e.to))).toEqual(new Set(["student", "approver", "sponsor", "admin"]));
+    expect(new Set(NOTIFICATION_EVENTS.map((e) => e.to))).toEqual(new Set(["student", "approver", "sponsor", "admin", "owner"])); // owners: well-being requests (requirements v1.1)
     expect(TEMPLATE_KEYS.filter((key) => !sent(key))).toEqual([]);
   });
 });

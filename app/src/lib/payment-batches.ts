@@ -12,7 +12,7 @@ import { DomainError } from "./domain-error";
 import { ADVISORY_LOCKS } from "./locks";
 import { afterRefusal, assertGateOpen, payeeIndex, paymentGate } from "./payment-safety";
 import { PaymentError, confirmPaymentFromStatement, insertPayment, normaliseUtr, openBatchOf, payeeOrThrow, trancheFor, utrProblem } from "./payments";
-import { reservedFor } from "./ledger";
+import { payNowFor } from "./instalments";
 import { nextReference } from "./references";
 import type { RequestCtx } from "./request-context";
 import { auditCtx } from "./request-context";
@@ -63,7 +63,7 @@ export const DEFAULT_BATCH_FORMAT = "generic_csv";
 const sortLines = (lines: BatchLine[]) => [...lines].sort((a, b) => a.reference.localeCompare(b.reference));
 
 /** The line's reference: the claim reference in letters and digits (banks allow nothing else), and the part. */
-const lineReference = (claimRef: string, tranche: 1 | 2) => `${claimRef.replace(/[^A-Z0-9]/gi, "").toUpperCase()}P${tranche}`;
+const lineReference = (claimRef: string, tranche: number) => `${claimRef.replace(/[^A-Z0-9]/gi, "").toUpperCase()}P${tranche}`;
 
 async function render(db: Db, batchId: string, keys: Keys): Promise<{ ref: string; file: string; format: BatchFormat }> {
   const b = (await db.query<{ ref: string; format: string; mode: BatchMode }>("SELECT ref, format, mode FROM payment_batches WHERE id = $1", [batchId])).rows[0];
@@ -98,7 +98,7 @@ export async function exportBatch(
   try {
     return await withTransaction(pool, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCKS.payments]);
-      const items: { claimId: string; tranche: 1 | 2; amountPaise: number; versionId: string; index: string; line: BatchLine }[] = [];
+      const items: { claimId: string; tranche: number; amountPaise: number; versionId: string; index: string; line: BatchLine }[] = [];
       for (const id of ids) {
         const c = await getClaim(db, id, { lock: true });
         try {
@@ -108,7 +108,7 @@ export async function exportBatch(
           const opened = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1", [c.id])).rows[0];
           if (opened && opened.opened_by !== p.sponsorPersonId) throw new PaymentError("not_ready", "Another sponsor is paying it");
           const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
-          const amountPaise = await reservedFor(db, c.id);
+          const amountPaise = await payNowFor(db, c.id);
           const index = payeeIndex(payee, keys);
           const sameAccountInBatch = items.filter((i) => i.index === index).length;
           assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: index, amountPaise, sameAccountInBatch }, now));

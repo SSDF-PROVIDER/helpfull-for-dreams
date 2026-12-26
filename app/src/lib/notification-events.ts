@@ -9,7 +9,7 @@ import type { TemplateKey } from "./notification-templates";
  * One event is not sent as a message, and says why: the roll-list import mismatches are shown to the admin on the import screen
  * as they import.
  */
-export type Recipient = "student" | "approver" | "sponsor" | "admin";
+export type Recipient = "student" | "approver" | "sponsor" | "admin" | "owner";
 export interface NotificationEvent {
   to: Recipient;
   /** The event, in the plan's words. */
@@ -27,6 +27,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "student", event: "Claim submitted", templates: ["claim.submitted"], sms: false },
   { to: "student", event: "Information requested", templates: ["claim.info_requested"], sms: false },
   { to: "student", event: "Decision deferred", templates: ["claim.deferred"], sms: false },
+  { to: "student", event: "Possible later support noted, approved or not given (requirements v1.1)", templates: ["later_support.proposed", "later_support.approved", "later_support.declined"], sms: false },
   { to: "student", event: "Approved, partly approved or rejected (also automatic approval)", templates: ["claim.approved", "claim.partly_approved", "claim.rejected"], sms: false },
   { to: "student", event: "Flagged for review", templates: ["claim.flagged"], sms: false },
   { to: "student", event: "Payment sent, with the UTR", templates: ["payment.sent"], sms: true },
@@ -50,6 +51,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "approver", event: "Bill to verify", templates: ["bill.to_verify"], sms: false },
   { to: "approver", event: "Daily summary", templates: ["approver.daily_summary"], sms: false },
   // ---- sponsor
+  { to: "owner", event: "A student asked for well-being support (no details in the message)", templates: ["wellbeing.request"], sms: false },
   { to: "sponsor", event: "Ready to pay (daily digest, with what waits for their confirmation)", templates: ["sponsor.daily_digest"], sms: false },
   { to: "sponsor", event: "Emergency ready to pay (at once)", templates: ["emergency.ready_to_pay"], sms: true },
   { to: "sponsor", event: "Payment or donation waiting for your confirmation", templates: ["sponsor.daily_digest", "donation.to_confirm", "return.to_confirm"], sms: false },

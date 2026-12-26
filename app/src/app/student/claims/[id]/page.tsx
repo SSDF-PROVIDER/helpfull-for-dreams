@@ -23,6 +23,9 @@ import { getPool } from "@/lib/db";
 import type { DocumentKind } from "@/lib/domain";
 import { documentsFor } from "@/lib/documents";
 import { MESSAGE_LIMITS, threadFor, ticketsOfStudent } from "@/lib/messaging";
+import { PlanTable } from "@/components/claim-views";
+import { planOf } from "@/lib/instalments";
+import { laterSupportForStudent } from "@/lib/later-support";
 import { formatRupees } from "@/lib/money";
 import { paymentsDelayedFor } from "@/lib/payment-safety";
 import { requireStudent } from "@/lib/page-auth";
@@ -63,6 +66,11 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const appeal = await appealState(db, claim, new Date());
   const proof = await proofOptions(db, claim.id); // a course's second part: a certificate, a reflection, or both
   const notReceived = await notReceivedState(db, claim, new Date()); // #63
+  // Requirements v1.1: a course on the institute's dates, and later support noted on this claim (never a promise until approved).
+  const plan = await planOf(db, claim.id);
+  const later = (await laterSupportForStudent(db, p.personId)).filter((l) => l.claimId === claim.id);
+  // Part of it paid (a course): it can no longer be cancelled, so the button is not offered.
+  const partPaid = (await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND status <> 'returned'", [claim.id])).rows.length > 0;
   // A rejection can be appealed once, within the appeal time (#51).
   const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => a !== "appeal" || appeal.canAppeal);
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
@@ -78,9 +86,21 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
           <p><Badge tone={bad ? "danger" : "info"}>{t(STATUS_LABELS[claim.status])}</Badge></p>
           <p>{formatRupees(claim.amountRequestedPaise ?? 0)}{claim.amountApprovedPaise !== null ? ` · ${t("approved {amount}", { amount: formatRupees(claim.amountApprovedPaise) })}` : ""} · {details.purpose}</p>
           {claim.submittedAt ? <p className="muted">{t("Submitted on {when}", { when: fmtDate(claim.submittedAt) })}</p> : null}
-          {course ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate or your learning reflection, due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
+          {plan ? <p>{t("Paid on the institute's dates: the fund's share of each date is paid from 7 days before it, and the last part after your completion certificate or learning reflection.")}</p> : null}
+          {course && !plan ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate or your learning reflection, due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
           {details.billNumber ? <p className="muted">{t("Bill")} {details.billNumber} · {details.vendor} · {details.billDate}</p> : null}
         </Card>
+        {plan ? <Card title={t("The institute's dates")}><PlanTable plan={plan} decided={claim.amountApprovedPaise !== null} /></Card> : null}
+        {later.filter((l) => l.status !== "withdrawn").map((l) => (
+          <Card key={l.id} title={t("Possible later support")}>
+            <p><strong>{t("Up to {amount}", { amount: formatRupees(l.amountPaise) })}</strong> {t("in {category}, if {condition}", { category: l.categoryName, condition: l.condition })}</p>
+            {l.status === "proposed" ? <p className="muted">{t("This is not a promise, and no money is set aside for it. The fund decides later and will tell you.")}</p> : null}
+            {l.status === "declined" ? <p>{t("Not given")}{l.decisionNote ? `: ${l.decisionNote}` : "."}</p> : null}
+            {l.status === "approved" ? (l.usedBy
+              ? <p>{t("Approved, and claimed with {ref}.", { ref: l.usedBy.ref })}</p>
+              : <><p>{t("Approved. Send a claim for it when you are ready; it is decided like any other claim.")}</p><p><LinkButton href={`/student/claims/new?category=${l.categoryId}&later=${l.id}`}>{t("Claim it")}</LinkButton></p></>) : null}
+          </Card>
+        ))}
         {emergency && !NO_PROOF_STATUSES.includes(claim.status) ? (
           <Card title={t("Emergency proof")}>
             {emergency.kind ? <p>{t("Kind of emergency")}: <strong>{t(EMERGENCY_KIND_WORDS[emergency.kind])}</strong></p> : null}
@@ -120,7 +140,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
                 <ActionButton endpoint={`/api/student/claims/${claim.id}/accept`} label={t("Accept {amount}", { amount: formatRupees(claim.amountApprovedPaise ?? 0) })} successText={t("Accepted. It will be paid soon.")} />
               </div>
             ) : null}
-            {actions.includes("cancel") ? (
+            {actions.includes("cancel") && !partPaid ? (
               <ActionButton endpoint={`/api/student/claims/${claim.id}/cancel`} label={t("Cancel this claim")} variant="danger" askReason reasonLabel={t("Why are you cancelling? (optional)")} confirm={t("Cancel this claim? This cannot be undone.")} successText={t("The claim was cancelled.")} />
             ) : null}
             {actions.includes("not_received") && notReceived && (notReceived.openTicketId || !notReceived.closed) ? (

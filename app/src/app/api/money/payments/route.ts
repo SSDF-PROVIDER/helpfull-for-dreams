@@ -19,7 +19,8 @@ export const GET = withPermission("money.record_pay_confirm", async (req, { prin
 });
 
 // Record a payment made in net banking. Multipart form (fields above, optional "file": the bank's screenshot) or JSON.
-export const POST = withPermission("money.record_pay_confirm", async (req, { principal }) => {
+// A sponsor or a volunteer (requirements v1.1): the amount is the approved one, and a sponsor confirms it.
+export const POST = withPermission("payments.disburse", async (req, { principal }) => {
   let raw: Record<string, unknown>;
   let screenshot: Buffer | null = null;
   if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {

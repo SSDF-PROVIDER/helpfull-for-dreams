@@ -35,6 +35,17 @@ export const STARTING_CATEGORIES: readonly CategoryData[] = [
 ];
 
 /**
+ * The categories added by the client's Functional Requirements v1.1 (section 3), which named them but gave no amounts.
+ * The amounts are suggestions the user accepted on 2026-12-26; a sponsor still approves each one and can change it later.
+ */
+export const V1_1_CATEGORIES: readonly CategoryData[] = [
+  row("Projects", "Final-Year Project", "Components, fabrication, PCB, cloud credits, testing and the prototype demo", "per_year", 1000, 8000, 25000, { advance: true }),
+  row("Career", "Internship Support", "PG or hostel, travel, food and relocation during a low- or no-stipend internship", "monthly", 2000, 6000, 12000, { advance: true }),
+  row("Career", "Career Change", "Job-search stay, interview travel, relocating for a first job", "per_incident", 1000, 5000, 15000, { advance: true }),
+  row("Skills", "Industry Course", "Advanced industry courses (VLSI, embedded and similar), paid on the institute's dates", "one_time", 5000, 60000, 150000, { course: true }),
+];
+
+/**
  * Proposes every starting category that is neither in the app nor already waiting for a second sponsor, as `proposedBy`
  * (a sponsor). Running it again proposes nothing twice. Returns the names proposed and the names skipped.
  */
@@ -46,9 +57,13 @@ export async function proposeStartingCategories(pool: Pool, proposedBy: string, 
     "SELECT payload->'data'->>'name' AS name FROM two_person_actions WHERE kind = 'category.change' AND status = 'pending' AND expires_at > $1 AND payload->>'op' = 'create'", [now]);
   for (const r of waiting.rows) if (r.name) have.add(key(r.name));
   const proposed: string[] = [], skipped: string[] = [];
-  for (const data of STARTING_CATEGORIES) {
+  const lists = [
+    [STARTING_CATEGORIES, "Starting categories from the sponsors' calibration sheet, approved by the client"],
+    [V1_1_CATEGORIES, "Added by the requirements v1.1; suggested amounts, change them if needed"],
+  ] as const;
+  for (const [list, reason] of lists) for (const data of list) {
     if (have.has(key(data.name))) { skipped.push(data.name); continue; }
-    await proposeCategoryChange(pool, { proposedBy, op: "create", data, reason: "Starting categories from the sponsors' calibration sheet, approved by the client" }, now, keys);
+    await proposeCategoryChange(pool, { proposedBy, op: "create", data, reason }, now, keys);
     proposed.push(data.name);
   }
   return { proposed, skipped };

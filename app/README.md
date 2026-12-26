@@ -48,7 +48,7 @@ Tests that touch the database need `APP_ENV=test` and a migrated database (`npm 
 - **Sign in needs password AND authenticator code.** Every failure gets the same answer. 5 failures lock the account for 15 minutes; 20 failures from one address in 15 minutes blocks that address. A code cannot be used twice.
 - **Sessions:** HttpOnly, SameSite=Lax, Secure in production; 30 minutes idle, 12 hours absolute.
 - **Step-up:** signing in counts as a fresh check; after 10 minutes sensitive routes answer 403 `step_up_required` until `POST /api/auth/step-up` with a new code. Use `withPermission(action, handler, { stepUp: true })`.
-- **Starting categories:** `npm run load-categories -- sponsor@email` proposes the 11 categories the client approved (`src/lib/starting-categories.ts`, the same as the table in `plan-v0/phase-0/cost-survey.md`, which a test checks). A different sponsor approves each one under Waiting for you within 7 days. Running it again proposes nothing twice.
+- **Starting categories:** `npm run load-categories -- sponsor@email` proposes the 11 categories the client approved plus the 4 added by requirements v1.1, with suggested amounts (`src/lib/starting-categories.ts`, the same as the table in `plan-v0/phase-0/cost-survey.md`, which a test checks). A different sponsor approves each one under Waiting for you within 7 days. Running it again proposes nothing twice.
 - **First owner:** run once from a shell with the app's settings: `npm run bootstrap-owner -- "Full Name" email owner,sponsor`. It prints a one-time link (needs the dev tools, so run it from a checkout or the build stage, not the slim runtime image).
 - Not built yet: the sign-in screens and the owner's screen for inviting staff (#29), sending the invite by email, and student sign-in (#20).
 
@@ -249,6 +249,27 @@ See `../deploy/README.md`: one server with HTTPS, the app, worker, database, vir
 - **Balance at each decision** (FR-14): every move to approved, part approved, first of two approvals, rejected, deferred or automatically approved saves the money free in the pool then (`claim_events.pool_free_paise`). The claim trace shows it.
 - **Category dates** (FR-03, migration 0061): a category may take claims only from / until two India dates (both optional, both days included). Outside them no claim can be started or submitted, and the claim form shows the category as not available now; claims already made carry on. An Emergency category cannot have dates.
 - **Declaration 2026-2** (FR-18): adds "sending this claim does not guarantee any money; only the fund's approval is a promise to pay". Drafts started under 2026-1 accept the new wording when submitted.
+
+## Requirements v1.1, the rest: total cost, institute dates, later support, well-being, volunteers
+Migrations 0062 and 0063; `src/lib/instalments.ts`, `later-support.ts`, `wellbeing.ts`; tests in `requirements-v1-1-rest.db.test.ts`.
+- **Total cost and other funding** (FR-05): any claim may say what it costs in all, money from elsewhere (scholarship, family, a loan) and where it comes from. The amount asked can be at most the shortfall (checked on submit). The decider sees all three.
+- **Institute dates** (FR-07, FR-08): a course (staged) claim may copy the institute's own payment dates and amounts (2 to 12). Their sum is the total cost. The fund's share, the amount approved (in full, in part, or as a share of the total: `approve_part` takes `sharePct`, for example 60 for 60:40), is split over the dates in the same proportion: 60% of Rs 1,50,000 due as 30,000 + 40,000 + 40,000 + 40,000 pays 18,000 + 24,000 + 24,000 + 24,000.
+  - The **whole share is set aside when it is approved**: it is a promise. Each part is paid from it, from 7 days before its date. The Pay list holds a part until then (`not_due_yet`), and the daily digest leaves it out.
+  - After each confirmed part the claim is READY TO PAY again, a new move PAID → READY TO PAY. The **last part waits** for the completion certificate or the learning reflection, like part 2 of a normal course. It is then paid from what is already set aside.
+  - A sponsor records a date the institute moved (`POST /api/sponsor/claims/{id}/instalments`, with the reason; kept, never changed). Amounts never change: a different amount is a new claim. Money the student owes the fund comes off the first part.
+  - Closing a claim as returned, adjusted or written off now also releases what was still set aside for it.
+- **Possible later support** (FR-09): on a claim the fund approved (never a health one), a sponsor notes "up to Rs X more if ..." (`POST /api/sponsor/claims/{id}/later-support`).
+  - It is not a promise. Nothing is set aside, and the pool figures do not count it; the Money page shows it apart.
+  - A different sponsor approves or declines it, or the only sponsor in one-owner mode (`POST /api/sponsor/later-support/{id}`). The proposer may withdraw it.
+  - Once approved, the student sends one claim for it in its category, for no more than agreed (`laterSupportId` on the first save). That claim is decided and set aside like any other.
+- **Well-being** (section 7): the student page "Someone to talk to" gives the national line (Tele-MANAS 14416) and 112.
+  - A student may ask privately to be contacted (`POST /api/student/wellbeing`). The message is encrypted under the student's key, so erasure makes it unreadable.
+  - **Only owners** are told and can read it (`/staff/owner/wellbeing`, `wellbeing.handle`). They mark a request contacted, then closed. What was said is not stored.
+  - A request is not linked to any claim and never changes a decision.
+- **Volunteers** (section 2): a new staff role that owners invite (kind `staff.create_volunteer`).
+  - A volunteer sees only "Payments to make" (`/staff/volunteer/pay`): approved, set-aside amounts payable now, with the payee's bank details. They record each transfer with its screenshot (`payments.disburse`).
+  - They cannot open claims or documents (so no medical attachment), change any amount, or confirm a payment. A sponsor confirms it. The claim history records the payment as the volunteer's.
+- **New categories**: `npm run load-categories` also proposes Final-Year Project, Internship Support, Career Change and Industry Course (up to Rs 1,50,000). The amounts are suggestions; the sponsors change them before or after approving.
 
 ## Course completion proof (Phase 5, issue #74)
 - `src/lib/course-proof.ts`. After a course's first part is paid the claim is AWAITING COMPLETION PROOF until `proof_due_at` (course end + `course_proof_due_days` [30], India time). Reminders go 7 days before and on the last day (`proof-clocks` job, quiet hours respected).

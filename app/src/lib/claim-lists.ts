@@ -18,13 +18,16 @@ import { withTransaction } from "./tx";
 export interface ClaimRequest {
   purpose: string; billNumber: string; vendor: string; billDate: string | null; courseEndDate: string | null; emergencyKind: string | null;
   items: { description: string; amountPaise: number }[];
+  /** Requirements v1.1 FR-05: what it costs in all and money from elsewhere, when the student gave them. */
+  totalCostPaise?: number | null; otherFundingPaise?: number | null; otherFundingNote?: string;
 }
 export async function claimRequest(db: Db, claimId: string): Promise<ClaimRequest> {
-  const d = (await db.query<{ purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; emergency_kind: string | null; items: ClaimRequest["items"] }>(
-    "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, emergency_kind, items FROM claim_details WHERE claim_id = $1",
+  const d = (await db.query<{ purpose: string; bill_number: string; vendor: string; bill_date: string | null; course_end_date: string | null; emergency_kind: string | null; items: ClaimRequest["items"]; total_cost_paise: string | null; other_funding_paise: string | null; other_funding_note: string }>(
+    "SELECT purpose, bill_number, vendor, to_char(bill_date, 'YYYY-MM-DD') AS bill_date, to_char(course_end_date, 'YYYY-MM-DD') AS course_end_date, emergency_kind, items, total_cost_paise, other_funding_paise, other_funding_note FROM claim_details WHERE claim_id = $1",
     [claimId])).rows[0];
   return { purpose: d?.purpose ?? "", billNumber: d?.bill_number ?? "", vendor: d?.vendor ?? "", billDate: d?.bill_date ?? null, courseEndDate: d?.course_end_date ?? null,
-    emergencyKind: d?.emergency_kind ?? null, items: d?.items ?? [] };
+    emergencyKind: d?.emergency_kind ?? null, items: d?.items ?? [],
+    totalCostPaise: d?.total_cost_paise == null ? null : Number(d.total_cost_paise), otherFundingPaise: d?.other_funding_paise == null ? null : Number(d.other_funding_paise), otherFundingNote: d?.other_funding_note ?? "" };
 }
 
 export interface ClaimRow { id: string; ref: string; status: ClaimStatus; claimType: string; categoryName: string; emergency: boolean; health: boolean; amountPaise: number | null; submittedAt: Date | null }

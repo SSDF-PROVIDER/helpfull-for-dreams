@@ -28,7 +28,7 @@ export class ClaimError extends DomainError {
   }
 }
 
-export type StaffRole = "approver" | "sponsor" | "admin";
+export type StaffRole = "approver" | "sponsor" | "admin" | "volunteer";
 export type Actor = { kind: "student"; personId: string } | { kind: "staff"; personId: string; role: StaffRole } | { kind: "system" };
 const actorRole = (a: Actor) => (a.kind === "staff" ? a.role : a.kind);
 const actorPerson = (a: Actor) => (a.kind === "system" ? null : a.personId);
@@ -82,6 +82,11 @@ async function writeEvent(db: Db, claimId: string, from: ClaimStatus | null, to:
 
 /** Entering one of these gives any money set aside for the claim back to the pool (#61). */
 export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds"];
+/**
+ * Closing a claim that was paid in part (a course on institute dates whose proof never came, v1.1) gives back what was
+ * still set aside for it. Unlike the list above, a deduction already taken off its payment stays taken: that money was paid.
+ */
+const CLOSE_RELEASES_ONLY: readonly ClaimStatus[] = ["returned", "adjusted", "written_off"];
 
 /** A student starts a claim. It is a DRAFT (expires after the draft days) under the category's current version. */
 export async function createDraft(
@@ -147,6 +152,9 @@ export async function transition(
     const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
     if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}` }, now);
     await (await import("./recovery")).undoTakings(db, c.id, now); // a deduction taken from it is owed again (#73)
+  } else if (CLOSE_RELEASES_ONLY.includes(p.to)) {
+    const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
+    if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}: the part not paid` }, now);
   }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
   await (await import("./assignment")).afterTransition(db, c.id, c.status, p.to, now);
@@ -187,6 +195,9 @@ export async function cancelClaim(pool: Pool, p: { claimId: string; studentPerso
     // In a bank batch (#68) the money may already be on its way.
     const inBatch = await db.query("SELECT 1 FROM payment_batch_items WHERE claim_id = $1 AND status = 'exported'", [c.id]);
     if (inBatch.rows.length > 0) throw new ClaimError("illegal_move", "This claim is being paid and can no longer be cancelled");
+    // A course part already paid (a normal course's part 1, or an earlier institute date) means it is being paid: no cancelling.
+    const paid = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND status <> 'returned'", [c.id]);
+    if (paid.rows.length > 0) throw new ClaimError("illegal_move", "This claim can no longer be cancelled: part of it has been paid");
     return (await transition(db, { claimId: c.id, to: "cancelled", actor: { kind: "student", personId: p.studentPersonId }, reason: p.reason?.trim().slice(0, 500) || null }, now, keys)).claim;
   });
 }

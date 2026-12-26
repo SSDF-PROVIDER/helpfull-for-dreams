@@ -1,13 +1,19 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { approveCategoryChange, listCategories } from "../categories";
-import { STARTING_CATEGORIES, proposeStartingCategories } from "../starting-categories";
+import { STARTING_CATEGORIES, V1_1_CATEGORIES, proposeStartingCategories } from "../starting-categories";
+import { categoryProblems } from "../categories";
 import { hasDb, k, testPool } from "./helpers";
 import { makeStaff } from "./students-helper";
 
 describe.skipIf(!hasDb)("loading the starting categories on a new site", () => {
   const db = testPool();
   afterAll(() => db.end());
-  const names = STARTING_CATEGORIES.map((c) => c.name);
+  const names = [...STARTING_CATEGORIES, ...V1_1_CATEGORIES].map((c) => c.name);
+
+  it("the v1.1 categories are valid and named once", () => {
+    for (const c of V1_1_CATEGORIES) expect(categoryProblems(c), c.name).toEqual([]);
+    expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(names.length);
+  });
 
   it("proposes each category once for a second sponsor, and running it again proposes nothing", async () => {
     const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];

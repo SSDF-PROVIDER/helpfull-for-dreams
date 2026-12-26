@@ -1,4 +1,4 @@
-// Proposes the 11 starting categories on a new site, so nobody types them in. A second sponsor approves each one
+// Proposes the 15 starting categories (11 from the cost survey, 4 from requirements v1.1) on a new site, so nobody types them in. A second sponsor approves each one
 // under "Waiting for you" (within 7 days). Running it again proposes nothing twice.
 //   npm run load-categories -- sponsor@example.org
 import { getPool } from "../src/lib/db";

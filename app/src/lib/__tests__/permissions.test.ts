@@ -4,7 +4,7 @@ import type { Role } from "../permissions";
 
 describe("permission matrix (plan section 1)", () => {
   it("has one entry per row of the plan table", () => {
-    expect(ACTIONS.length).toBe(22);
+    expect(ACTIONS.length).toBe(24); // 22 from the plan, and 2 from requirements v1.1: payments.disburse (volunteers), wellbeing.handle (owners)
   });
 
   // One test per matrix row, checked against every role.

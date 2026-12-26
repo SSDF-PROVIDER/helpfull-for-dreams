@@ -38,7 +38,8 @@ export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> 
   waiting_for_funds: ["ready_to_pay", "cancelled", "expired"],
   ready_to_pay: ["paid_unconfirmed", "waiting_for_funds", "cancelled"],
   paid_unconfirmed: ["paid", "payment_returned"],
-  paid: ["payment_returned", "settled", "bill_submitted", "bill_overdue", "awaiting_completion_proof"],
+  // A course on the institute's dates (v1.1): once a part is confirmed the next one, already set aside, is ready to pay again.
+  paid: ["payment_returned", "settled", "bill_submitted", "bill_overdue", "awaiting_completion_proof", "ready_to_pay"],
   payment_returned: ["ready_to_pay"],
   bill_overdue: ["bill_submitted", "returned", "adjusted", "written_off"],
   bill_submitted: ["bill_verified", "bill_overdue"],
