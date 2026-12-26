@@ -29,6 +29,7 @@ import { requireStudent } from "@/lib/page-auth";
 import { lastDayBefore } from "@/lib/time";
 import { modeOptions, todayIst } from "@/components/money";
 import { returnAsked } from "@/lib/bill-checks";
+import { REFLECTION_KEYS, REFLECTION_LIMITS, REFLECTION_QUESTIONS, proofOptions } from "@/lib/course-proof";
 
 
 export const dynamic = "force-dynamic";
@@ -60,6 +61,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const [messages, helpOpen] = [await threadFor(db, { claimId: claim.id, viewer: { personId: p.personId, role: "student" } }), (await ticketsOfStudent(db, p.personId)).find((x) => x.claimId === claim.id && x.kind === "help" && x.status !== "closed")];
   const [timeline, documents] = [await claimTimeline(db, claim.id, { kind: "student", personId: p.personId }), await documentsFor(db, "claim", claim.id)];
   const appeal = await appealState(db, claim, new Date());
+  const proof = await proofOptions(db, claim.id); // a course's second part: a certificate, a reflection, or both
   const notReceived = await notReceivedState(db, claim, new Date()); // #63
   // A rejection can be appealed once, within the appeal time (#51).
   const actions = actionsFor({ status: claim.status, claimType: claim.claimType, supportPeriod: category.supportPeriod, returnAsked: claim.status === "bill_verified" && await returnAsked(db, claim.id) }).filter((a) => a !== "appeal" || appeal.canAppeal);
@@ -76,7 +78,7 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
           <p><Badge tone={bad ? "danger" : "info"}>{t(STATUS_LABELS[claim.status])}</Badge></p>
           <p>{formatRupees(claim.amountRequestedPaise ?? 0)}{claim.amountApprovedPaise !== null ? ` · ${t("approved {amount}", { amount: formatRupees(claim.amountApprovedPaise) })}` : ""} · {details.purpose}</p>
           {claim.submittedAt ? <p className="muted">{t("Submitted on {when}", { when: fmtDate(claim.submittedAt) })}</p> : null}
-          {course ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate, which is due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
+          {course ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate or your learning reflection, due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
           {details.billNumber ? <p className="muted">{t("Bill")} {details.billNumber} · {details.vendor} · {details.billDate}</p> : null}
         </Card>
         {emergency && !NO_PROOF_STATUSES.includes(claim.status) ? (
@@ -144,12 +146,24 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
                 ]} />
               </div>
             ) : null}
-            {actions.includes("upload_proof") ? (
+            {proof.certificate || proof.reflection ? (
               <div className="stack">
-                <p>{t("Send your completion certificate, result or letter. Once a sponsor checks it, the rest of the course fee is paid.")}</p>
-                <ApiForm endpoint={`/api/student/claims/${claim.id}/proof`} submitLabel={t("Send the completion proof")} success={t("Proof sent. A sponsor checks it next.")} fields={[
-                  { name: "file", label: t("Photo or PDF of the proof"), type: "file", required: true },
-                ]} />
+                {claim.status === "proof_submitted"
+                  ? <p>{t("A sponsor checks what you sent next. You can add the other one too if you like.")}</p>
+                  : <p>{t("For the rest of the course fee, send your completion certificate, write about what you learned, or both. Marks and certificates are not the only thing that counts: an honest try that did not work out is fine.")}</p>}
+                {proof.certificate ? (
+                  <ApiForm endpoint={`/api/student/claims/${claim.id}/proof`} submitLabel={t("Send the completion proof")} success={t("Proof sent. A sponsor checks it next.")} fields={[
+                    { name: "file", label: t("Photo or PDF of the certificate, result or letter"), type: "file", required: true },
+                  ]} />
+                ) : null}
+                {proof.reflection ? (
+                  <details>
+                    <summary>{t("Write about what you learned")}</summary>
+                    <ApiForm endpoint={`/api/student/claims/${claim.id}/reflection`} submitLabel={t("Send my reflection")} success={t("Reflection sent. A sponsor reads it next.")} fields={
+                      REFLECTION_KEYS.map((k) => ({ name: k, label: t(REFLECTION_QUESTIONS[k]), type: "textarea" as const, required: true, maxLength: REFLECTION_LIMITS.max }))
+                    } />
+                  </details>
+                ) : null}
               </div>
             ) : null}
             {actions.includes("repeat_monthly") ? (

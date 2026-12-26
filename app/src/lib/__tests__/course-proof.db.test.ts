@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { claimBlocks } from "../claim-checks";
 import { getClaim } from "../claims";
-import { reviewProof, runProofClocks, uploadProof } from "../course-proof";
+import { REFLECTION_KEYS, checkReflection, listReflections, proofOptions, reviewProof, runProofClocks, submitReflection, uploadProof } from "../course-proof";
+import { destroyPersonData } from "../personal-data";
 import { sourceBalances } from "../ledger";
 import { confirmPayment, recordPayment } from "../payments";
 import { addIstDays, istDate } from "../time";
@@ -61,6 +62,43 @@ describe.skipIf(!hasDb)("course completion proof and overdue handling (#74)", ()
     const parts = await db.query("SELECT tranche_no, amount_paise FROM payments WHERE claim_id = $1 ORDER BY tranche_no", [claim.id]);
     expect(parts.rows).toEqual([{ tranche_no: 1, amount_paise: "600000" }, { tranche_no: 2, amount_paise: "400000" }]);
     await expect(db.query("UPDATE course_proof_reviews SET note = 'x' WHERE claim_id = $1", [claim.id])).rejects.toThrow(/kept as made/);
+  });
+
+  const answers = Object.fromEntries(REFLECTION_KEYS.map((key) => [key, `My answer about ${key}: I tried a small project and it did not fully work.`]));
+
+  it("a learning reflection instead of a certificate releases part 2 the same way, and it is stored encrypted", async () => {
+    const sponsor = await makeStaff(db, "sponsor");
+    const { s, claim } = await partOnePaid();
+    expect(await proofOptions(db, claim.id)).toEqual({ certificate: true, reflection: true });
+    expect(checkReflection({ ...answers, next: "  " }).problems).toEqual(["next"]);
+    await expect(submitReflection(db, { studentPersonId: s.personId, claimId: claim.id, answers: { ...answers, gap: "" } }, new Date(), k)).rejects.toMatchObject({ code: "invalid" });
+    const other = await partOnePaid();
+    await expect(submitReflection(db, { studentPersonId: other.s.personId, claimId: claim.id, answers }, new Date(), k)).rejects.toMatchObject({ code: "not_found" });
+
+    await submitReflection(db, { studentPersonId: s.personId, claimId: claim.id, answers }, new Date(), k);
+    expect(await status(claim.id)).toBe("proof_submitted");
+    expect(await proofOptions(db, claim.id)).toEqual({ certificate: true, reflection: false }); // "both": the certificate can still be added
+    await expect(submitReflection(db, { studentPersonId: s.personId, claimId: claim.id, answers }, new Date(), k)).rejects.toMatchObject({ code: "not_open" });
+    const stored = (await db.query<{ answers_enc: string }>("SELECT answers_enc FROM course_reflections WHERE claim_id = $1", [claim.id])).rows[0]!.answers_enc;
+    expect(stored).not.toContain("small project");
+    expect((await listReflections(db, claim.id, k))[0]!.answers).toEqual(answers);
+    await expect(db.query("UPDATE course_reflections SET answers_enc = 'x' WHERE claim_id = $1", [claim.id])).rejects.toThrow(/never changed/);
+
+    expect(await reviewProof(db, { claimId: claim.id, sponsorPersonId: sponsor, verified: true, note: "honest effort" }, new Date(), k)).toEqual({ status: "ready_to_pay" });
+    expect((await sourceBalances(db, "claim", claim.id)).reserved).toBe(400_000);
+    expect(await proofOptions(db, claim.id)).toEqual({ certificate: false, reflection: false });
+  });
+
+  it("both: a certificate and then a reflection in the same round; never two of one kind; unreadable after erasure", async () => {
+    const { s, claim } = await partOnePaid();
+    await uploadProof(db, { studentPersonId: s.personId, claimId: claim.id, file: jpeg("certificate") }, {}, new Date(), { scanner }, k);
+    expect(await proofOptions(db, claim.id)).toEqual({ certificate: false, reflection: true });
+    await expect(uploadProof(db, { studentPersonId: s.personId, claimId: claim.id, file: jpeg("another") }, {}, new Date(), { scanner }, k)).rejects.toMatchObject({ code: "not_open" });
+    await submitReflection(db, { studentPersonId: s.personId, claimId: claim.id, answers }, new Date(), k);
+    expect(await status(claim.id)).toBe("proof_submitted");
+    expect(await proofOptions(db, claim.id)).toEqual({ certificate: false, reflection: false });
+    await destroyPersonData(db, s.personId);
+    expect((await listReflections(db, claim.id, k))[0]!.answers).toBeNull();
   });
 
   it("past the due date new claims are blocked at once (not Emergency), the claim is PROOF OVERDUE and a late proof is refused", async () => {
