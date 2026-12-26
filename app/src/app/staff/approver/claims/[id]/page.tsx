@@ -3,7 +3,7 @@ import { t } from "@/i18n";
 import { Alert, Badge, Card, DataTable, PageHeader, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
-import { ClaimRequestCard } from "@/components/claim-views";
+import { ClaimRequestCard, PlanTable } from "@/components/claim-views";
 import { MessageList } from "@/components/message-list";
 import { netPaid } from "@/lib/bill-checks";
 import { claimNotes, isClaimId } from "@/lib/claims";
@@ -12,6 +12,7 @@ import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
 import { MESSAGE_LIMITS, MessageError, threadFor } from "@/lib/messaging";
+import { planOf } from "@/lib/instalments";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
 import { postCheckPanel } from "@/lib/post-checks";
@@ -44,6 +45,9 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
   const notes = billOpen || c.status === "bill_verified" ? await claimNotes(getPool(), c.id) : [];
   const proofReview = v.as === "sponsor" && c.status === "proof_submitted";
   const reflections = proofReview ? await listReflections(getPool(), c.id) : [];
+  // Requirements v1.1: a course on the institute's dates, and the cost picture the student gave (FR-05, FR-07, FR-08).
+  const plan = await planOf(getPool(), c.id);
+  const hasTotal = v.details.totalCostPaise != null;
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={`${c.ref}: ${formatRupees(asked)}`} subtitle={`${v.categoryName} - ${t(c.claimType)} - ${t(STATUS_LABELS[c.status])}${v.dueAt ? ` - ${t("decide by {when}", { when: fmtDate(v.dueAt) })}` : ""}`} />
@@ -164,9 +168,10 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           ]} />
         </div>
       ) : null}
+      {plan ? <Card title={t("Institute dates")}><PlanTable plan={plan} decided={c.amountApprovedPaise !== null} /></Card> : null}
       {proofReview ? (
         <div className="stack" style={{ marginTop: "1rem" }}>
-          <Alert kind="info" title={t("Completion proof")}><p>{t("The student may send a completion certificate (under Documents), a learning reflection (below), or both. Look for an honest effort to find and work on a gap, not marks or a certificate alone. Verifying releases part 2 of the payment.")}</p></Alert>
+          <Alert kind="info" title={t("Completion proof")}><p>{t("The student may send a completion certificate (under Documents), a learning reflection (below), or both. Look for an honest effort to find and work on a gap, not marks or a certificate alone. Verifying releases part 2 of the payment.")}</p>{plan ? <p>{t("This course is paid on the institute's dates: verifying releases the last part.")}</p> : null}</Alert>
           {reflections.map((r) => (
             <Card key={r.submittedAt.toISOString()} title={t("Learning reflection, sent {when}", { when: fmtDate(r.submittedAt) })}>
               {r.answers ? (
@@ -196,7 +201,9 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
             <Alert kind="info" title={t("Second approval")}><p>{t("Someone else approved {amount} of the {asked} asked for. Confirm it or reject the claim.", { amount: formatRupees(approved), asked: formatRupees(asked) })}</p></Alert>
           ) : v.course ? (
             <Alert kind="info" title={t("A course claim: you decide it")}>
-              <p>{v.course.staged
+              <p>{plan
+                ? t("It is paid on the institute's {n} dates: the share you approve is set aside now and split the same way over every date (see the table). The last part waits for the certificate or reflection.", { n: plan.parts.length })
+                : v.course.staged
                 ? t("It is paid in two parts: {pct}% when it is approved, the rest after the student's completion certificate.", { pct: v.course.firstPartPct })
                 : t("It is a reimbursement of a course fee: the receipt and the completion certificate are with the documents.")}</p>
               {v.course.endDate ? <p>{t("The course ends on {date}.", { date: v.course.endDate })}</p> : null}
@@ -212,7 +219,9 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
           <Card title={t("Approve part")}>
             <ApiForm endpoint={endpoint} submitLabel={t("Approve part")} success={t("Sent to the student to accept.")} then="redirect" redirectTo={back} fields={[
               { name: "kind", label: "", type: "hidden", value: "approve_part" },
-              { name: "amountRupees", label: t("Amount to approve (₹)"), type: "number", step: "0.01", required: true },
+              // With a total cost (FR-08) the decider gives a fixed amount OR a share of it, such as 60 for 60:40.
+              { name: "amountRupees", label: t("Amount to approve (₹)"), type: "number", step: "0.01", required: !hasTotal, hint: hasTotal ? t("Or leave it empty and give a share below.") : undefined },
+              ...(hasTotal ? [{ name: "sharePct", label: t("Or a share of the total cost {total} (%)", { total: formatRupees(v.details.totalCostPaise!) }), type: "number" as const, step: "1", min: "1", hint: t("For example 60 for 60:40. The amount is worked out from it.") }] : []),
               { name: "note", label: t("Why only part"), type: "textarea", required: true, maxLength: 1000 },
             ]} />
           </Card>

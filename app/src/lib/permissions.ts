@@ -3,12 +3,12 @@
  * table; tests check every entry for every role. Change the plan and this file
  * together.
  */
-export const ROLES = ["student", "approver", "sponsor", "admin", "owner"] as const;
+export const ROLES = ["student", "approver", "sponsor", "admin", "owner", "volunteer"] as const;
 export type Role = (typeof ROLES)[number];
 /** Everyone except students. A person with a student account can never hold one of these. */
 export const STAFF_ROLES = ROLES.filter((r) => r !== "student") as Exclude<Role, "student">[];
 /** The staff roles an owner can create (two owners must approve). */
-export const CREATABLE_ROLES = ["sponsor", "admin"] as const;
+export const CREATABLE_ROLES = ["sponsor", "admin", "volunteer"] as const;
 
 export interface Grant {
   /** "own" = only the person's own records; "limited" = a reduced view described in `note`. */
@@ -41,13 +41,17 @@ export const MATRIX = {
   "student.view_proof_image": { row: "See ID card / proof image", grants: { student: { scope: "own" }, sponsor: { scope: "limited", note: "beside a bank check only" }, admin: { scope: "limited", note: "sign-up proofs only, while they are kept" } } },
   "rules.manage": { row: "Categories, amounts, caps, auto-approve rule, grace days", grants: { sponsor: { twoPerson: true } } },
   "money.record_pay_confirm": { row: "Record donations, pay claims, confirm payments, import bank statement", grants: { sponsor: {} } },
+  // Requirements v1.1, section 2: a volunteer pays what is already approved and set aside, and records the proof. They see
+  // the payee's bank details on the Pay list only: no claim, no document (so no medical attachment), and they change no amount.
+  "payments.disburse": { row: "Pay approved amounts and record the proof of transfer", grants: { sponsor: {}, volunteer: { scope: "limited", note: "the Pay list only: no claims, documents or amounts to change" } } },
+  "wellbeing.handle": { row: "Read and follow up students' well-being requests", grants: { owner: {} } },
   "money.refund_writeoff_reconcile": { row: "Refunds, write-offs, reconciliation", grants: { sponsor: { twoPerson: true } } },
   "payments.pause": { row: "Pause all payments", grants: { sponsor: {} } },
   "payments.resume": { row: "Resume all payments", grants: { sponsor: { twoPerson: true } } },
   "approvers.manage": { row: "Create / limit / deactivate approvers", grants: { sponsor: { twoPerson: true } } },
   "tickets.handle": { row: "Help tickets and grievances", grants: { sponsor: {} } },
   "staff.create_and_settings": { row: "Create sponsors and admins, global settings", grants: { owner: { twoPerson: true } } },
-  "audit.view": { row: "Full audit log, reports", grants: { approver: { scope: "own", note: "own activity" }, sponsor: {}, admin: { scope: "own", note: "own actions" }, owner: {} } },
+  "audit.view": { row: "Full audit log, reports", grants: { approver: { scope: "own", note: "own activity" }, sponsor: {}, admin: { scope: "own", note: "own actions" }, owner: {}, volunteer: { scope: "own", note: "own actions" } } },
 } as const satisfies Record<string, Entry>;
 
 export type Action = keyof typeof MATRIX;

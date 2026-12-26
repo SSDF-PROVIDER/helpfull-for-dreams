@@ -31,7 +31,7 @@ export default async function ReadyToPay() {
               <h2 style={{ marginTop: 0 }}><ClaimLink id={c.claimId} refText={c.ref} />: {formatRupees(c.amountPaise)}</h2>
               <p className="row">
                 {c.emergency ? <Badge tone="danger">{t("Emergency")}</Badge> : null}
-                {c.trancheNo === 2 ? <Badge tone="info">{t("Part 2")}</Badge> : null}
+                {c.plan ? <Badge tone="info">{t("Part {n} of {count}, institute date {date}", { n: c.trancheNo, count: c.plan.count, date: c.plan.dueOn })}</Badge> : c.trancheNo === 2 ? <Badge tone="info">{t("Part 2")}</Badge> : null}
                 {c.beingPaidBy ? <Badge tone="warn">{c.beingPaidBy.isYou ? t("You are paying this") : t("Someone else is paying this")}</Badge> : null}
               </p>
               {c.hold ? <Alert kind="warning" title={c.hold} /> : null}

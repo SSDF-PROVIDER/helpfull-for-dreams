@@ -4,7 +4,7 @@ import { blindIndex, getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
-import { sourceBalances } from "./ledger";
+import { notDueYet, payNowFor } from "./instalments";
 import { rupeesText } from "./money";
 import { notifyRole } from "./notifications";
 import { uniqueViolation } from "./pg-errors";
@@ -32,8 +32,8 @@ import type { PendingAction } from "./two-person";
  * presses Pay (openForPayment) and on the list, before any money leaves. A payment already made is always recorded.
  */
 export class SafetyError extends DomainError {
-  constructor(code: "invalid" | "not_paused" | "already_requested" | "not_held" | "paused" | "limit_reached" | "account_hold", message: string, extra: Record<string, unknown> = {}) {
-    super(code, message, { invalid: 400, not_paused: 409, already_requested: 409, not_held: 409, paused: 423, limit_reached: 409, account_hold: 409 }[code], extra);
+  constructor(code: "invalid" | "not_paused" | "already_requested" | "not_held" | "paused" | "limit_reached" | "account_hold" | "not_due_yet", message: string, extra: Record<string, unknown> = {}) {
+    super(code, message, { invalid: 400, not_paused: 409, already_requested: 409, not_held: 409, paused: 423, limit_reached: 409, account_hold: 409, not_due_yet: 409 }[code], extra);
   }
 }
 
@@ -117,7 +117,7 @@ export async function approveResume(
 export const payeeIndex = (payee: { accountNumber: string; ifsc: string }, keys: Keys = getKeys()): string =>
   blindIndex(keys.index, "bank_account", `${payee.ifsc.slice(0, 4)}:${payee.accountNumber}`).toString("hex");
 
-export interface Gate { code: "paused" | "limit_reached" | "account_hold"; message: string; extra?: Record<string, unknown> }
+export interface Gate { code: "paused" | "limit_reached" | "account_hold" | "not_due_yet"; message: string; extra?: Record<string, unknown> }
 
 /** Today's payments (recorded, plus claims other sponsors are paying right now), against the daily limit. */
 export async function dailyLimit(db: Db, now = new Date(), exceptClaimId?: string): Promise<{ limitPaise: number; usedPaise: number; leftPaise: number; count: number }> {
@@ -129,7 +129,7 @@ export async function dailyLimit(db: Db, now = new Date(), exceptClaimId?: strin
   const opened = await db.query<{ claim_id: string }>(
     "SELECT claim_id FROM payment_openings WHERE opened_at >= $1 AND opened_at < $2 AND claim_id IS DISTINCT FROM $3::uuid", [since, until, exceptClaimId ?? null],
   );
-  for (const o of opened.rows) usedPaise += (await sourceBalances(db, "claim", o.claim_id)).reserved ?? 0;
+  for (const o of opened.rows) usedPaise += await payNowFor(db, o.claim_id);
   const limitPaise = (await currentRuleSet(db)).values.daily_payment_limit_paise;
   return { limitPaise, usedPaise, leftPaise: Math.max(0, limitPaise - usedPaise), count: Number(paid.n) };
 }
@@ -142,6 +142,9 @@ export async function paymentGate(
   db: Db, p: { claimId: string; payeeIndex: string; amountPaise: number; /** Earlier lines to the same account in the batch being made (#68). */ sameAccountInBatch?: number }, now = new Date(),
 ): Promise<Gate | null> {
   if (await currentPause(db)) return { code: "paused", message: "Payments are paused" };
+  // A course on institute dates: a part is paid from 7 days before the institute's date, not earlier.
+  const early = await notDueYet(db, p.claimId, now);
+  if (early) return { code: "not_due_yet", message: `Part ${early.no} of ${early.count} is due to the institute on ${early.dueOn}: it can be paid from ${early.from}`, extra: { dueOn: early.dueOn, from: early.from } };
   const hold = await accountHold(db, p, now);
   if (hold) return hold;
   const day = await dailyLimit(db, now, p.claimId);

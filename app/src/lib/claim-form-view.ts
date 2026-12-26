@@ -50,6 +50,9 @@ export async function toWizardDraft(db: Db, view: DraftView): Promise<WizardDraf
     amount: claim.amountRequestedPaise === null ? "" : paiseText(claim.amountRequestedPaise),
     purpose: details.purpose, billNumber: details.billNumber, vendor: details.vendor, billDate: details.billDate ?? "", courseEndDate: details.courseEndDate ?? "", emergencyKind: details.emergencyKind ?? "",
     items: details.items.map((i) => ({ description: i.description, price: paiseText(i.amountPaise) })),
+    totalCost: details.instalments.length > 0 || details.totalCostPaise === null ? "" : paiseText(details.totalCostPaise),
+    otherFunding: details.otherFundingPaise === null ? "" : paiseText(details.otherFundingPaise), otherFundingNote: details.otherFundingNote,
+    instalments: details.instalments.map((x) => ({ dueOn: x.dueOn, amount: paiseText(x.amountPaise) })),
     documents: (await documentsFor(db, "claim", claim.id)).map((d) => ({ documentId: d.documentId, kind: d.kind, version: d.version, checking: d.scanStatus === "pending" })),
     expiresOn: claim.timerDueAt ? lastDayBefore(claim.timerDueAt) : "",
   };

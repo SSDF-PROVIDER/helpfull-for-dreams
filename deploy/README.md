@@ -27,8 +27,8 @@ Oracle asks for a bank card to check who you are, and the home region cannot be 
    ```
    docker compose run --rm worker npx tsx scripts/bootstrap-owner.ts "Full Name" email@example.org
    ```
-   For the second owner, run it again with `--force` at the end. With only one owner and sponsor the site runs in **one-owner mode**: the owner gives the second step themselves, and it is recorded as done alone. It ends by itself when a second sponsor finishes setting up.
-   **Claim categories:** once an owner has set up their account, propose the 11 starting categories. A second owner or sponsor approves each one under "Waiting for you", within 7 days; in one-owner mode the owner approves them there themselves:
+   For the second owner, run it again with `--force` at the end. With only one owner and sponsor the site runs in **one-owner mode**: the owner gives the second step themselves, and it is recorded as done alone. It ends by itself when a second sponsor finishes setting up. Owners can also invite **volunteers** from Team: they only pay amounts already approved, and a sponsor confirms each payment.
+   **Claim categories:** once an owner has set up their account, propose the 15 starting categories (11 from the cost survey, 4 from requirements v1.1). A second owner or sponsor approves each one under "Waiting for you", within 7 days; in one-owner mode the owner approves them there themselves:
    ```
    docker compose run --rm worker npx tsx scripts/load-categories.ts owner@example.org
    ```

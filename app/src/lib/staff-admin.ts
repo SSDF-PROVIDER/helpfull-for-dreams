@@ -30,7 +30,7 @@ export class StaffAdminError extends Error {
   }
 }
 
-const CREATABLE: Role[] = ["sponsor", "admin"];
+const CREATABLE: Role[] = ["sponsor", "admin", "volunteer"];
 
 export interface StaffMember { personId: string; name: string | null; email: string | null; roles: { role: Role; status: string }[]; lastLoginAt: Date | null; setUp: boolean }
 
@@ -59,8 +59,8 @@ export async function listStaff(db: Db, keys: Keys = getKeys()): Promise<StaffMe
 export async function proposeStaff(
   pool: Pool, p: { proposedBy: string; name: string; email: string; role: string }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<string> {
-  const kind: Kind = p.role === "sponsor" ? "staff.create_sponsor" : "staff.create_admin";
-  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", "Owners create sponsors and admins");
+  const kind: Kind = p.role === "sponsor" ? "staff.create_sponsor" : p.role === "volunteer" ? "staff.create_volunteer" : "staff.create_admin";
+  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", "Owners create sponsors, admins and volunteers");
   await assertMayInitiate(pool, kind, p.proposedBy);
   const email = normalizeEmail(p.email);
   if (!p.name.trim() || p.name.length > 120) throw new StaffAdminError("invalid", "Enter the person's name");
@@ -100,7 +100,7 @@ export async function proposeDeactivation(
   pool: Pool, p: { proposedBy: string; personId: string; role: string }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<string> {
   await assertMayInitiate(pool, "staff.deactivate", p.proposedBy);
-  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", "Only sponsors and admins can be deactivated here");
+  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", "Only sponsors, admins and volunteers can be deactivated here");
   if (p.personId === p.proposedBy) throw new StaffAdminError("self", "You cannot deactivate yourself");
   return withTransaction(pool, async (db) => {
     const row = (await db.query<{ status: string }>("SELECT status FROM users WHERE person_id = $1 AND role = $2", [p.personId, p.role])).rows[0];
@@ -170,6 +170,7 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
   if (!row) throw new TwoPersonError("unknown_action", "Unknown request");
   switch (row.kind) {
     case "staff.create_sponsor":
+    case "staff.create_volunteer":
     case "staff.create_admin": return { kind: row.kind, ...(await approveStaff(pool, p, deps, now, keys)) };
     case "staff.deactivate": await approveDeactivation(pool, p, now, keys); return { kind: row.kind };
     case "approver.create": {

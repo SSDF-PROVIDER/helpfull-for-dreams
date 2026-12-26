@@ -28,7 +28,7 @@ export class ClaimError extends DomainError {
   }
 }
 
-export type StaffRole = "approver" | "sponsor" | "admin";
+export type StaffRole = "approver" | "sponsor" | "admin" | "volunteer";
 export type Actor = { kind: "student"; personId: string } | { kind: "staff"; personId: string; role: StaffRole } | { kind: "system" };
 const actorRole = (a: Actor) => (a.kind === "staff" ? a.role : a.kind);
 const actorPerson = (a: Actor) => (a.kind === "system" ? null : a.personId);
@@ -81,7 +81,8 @@ async function writeEvent(db: Db, claimId: string, from: ClaimStatus | null, to:
 }
 
 /** Entering one of these gives any money set aside for the claim back to the pool (#61). */
-export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds"];
+// Closing a course whose proof never came also releases what was set aside for its last institute date (v1.1).
+export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds", "returned", "adjusted", "written_off"];
 
 /** A student starts a claim. It is a DRAFT (expires after the draft days) under the category's current version. */
 export async function createDraft(
@@ -187,6 +188,9 @@ export async function cancelClaim(pool: Pool, p: { claimId: string; studentPerso
     // In a bank batch (#68) the money may already be on its way.
     const inBatch = await db.query("SELECT 1 FROM payment_batch_items WHERE claim_id = $1 AND status = 'exported'", [c.id]);
     if (inBatch.rows.length > 0) throw new ClaimError("illegal_move", "This claim is being paid and can no longer be cancelled");
+    // A course part already paid (a normal course's part 1, or an earlier institute date) means it is being paid: no cancelling.
+    const paid = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND status <> 'returned'", [c.id]);
+    if (paid.rows.length > 0) throw new ClaimError("illegal_move", "This claim can no longer be cancelled: part of it has been paid");
     return (await transition(db, { claimId: c.id, to: "cancelled", actor: { kind: "student", personId: p.studentPersonId }, reason: p.reason?.trim().slice(0, 500) || null }, now, keys)).claim;
   });
 }

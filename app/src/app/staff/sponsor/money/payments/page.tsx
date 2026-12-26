@@ -51,7 +51,7 @@ export default async function Payments() {
 
       {payments.length === 0 ? <EmptyState title={t("No payments yet.")} /> : (
         <DataTable caption={t("All payments, newest first")} rowKey={(r) => r.id} rows={payments} columns={[
-          { header: t("Payment"), cell: (r) => <><strong>{r.ref}</strong>{r.trancheNo === 2 ? <> <Badge tone="info">{t("Part 2")}</Badge></> : null}</> },
+          { header: t("Payment"), cell: (r) => <><strong>{r.ref}</strong>{r.trancheNo > 1 ? <> <Badge tone="info">{t("Part {n}", { n: r.trancheNo })}</Badge></> : null}</> },
           { header: t("Claim"), cell: (r) => <ClaimLink id={r.claimId} refText={t("open")} /> },
           { header: t("Amount"), cell: (r) => formatRupees(r.amountPaise) },
           { header: t("UTR"), cell: (r) => <span className="mono">{r.utr}</span> },

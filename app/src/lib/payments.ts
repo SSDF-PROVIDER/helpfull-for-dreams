@@ -12,7 +12,8 @@ import type { Db } from "./db-types";
 import { uploadDocument } from "./documents";
 import { DomainError } from "./domain-error";
 import { inPaymentOrder } from "./funds";
-import { move, reservedFor } from "./ledger";
+import { afterPartPaid, payNowFor, planOf } from "./instalments";
+import { move } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { TRANSFER_MODES, rupeesText } from "./money";
 import type { TransferMode } from "./money";
@@ -63,16 +64,18 @@ const HOLD_WORDS: Record<Exclude<Payee, { ok: true }>["reason"], string> = {
   cooling_off: "The new bank details are in their 48 hour waiting time",
 };
 
-/** 2 only for the second part of a course, once the first part has been paid. */
-export async function trancheFor(db: Db, c: Claim): Promise<1 | 2> {
+/** Which part of the claim is paid next: 1, except for a course (2 after its first part, or the next institute date). */
+export async function trancheFor(db: Db, c: Claim): Promise<number> {
   if (c.claimType !== "staged") return 1;
-  const r = await db.query("SELECT 1 FROM payments WHERE claim_id = $1 AND tranche_no = 1 AND status <> 'returned'", [c.id]);
-  return r.rows.length > 0 ? 2 : 1;
+  const r = await db.query<{ n: number | null }>("SELECT max(tranche_no) AS n FROM payments WHERE claim_id = $1 AND status <> 'returned'", [c.id]);
+  return (r.rows[0]?.n ?? 0) + 1;
 }
 
 
 export interface ReadyItem {
-  claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: 1 | 2;
+  claimId: string; ref: string; emergency: boolean; studentPersonId: string; amountPaise: number; trancheNo: number;
+  /** For a course on institute dates: how many parts it has and the institute's date for this one. */
+  plan: { count: number; dueOn: string } | null;
   payee: { holderName: string; accountNumber: string; ifsc: string; upiId: string | null; last4: string } | null;
   /** Why it cannot be paid now (bank details, the pause, the same-account hold, today's limit), or null. */
   hold: string | null;
@@ -89,11 +92,13 @@ export async function readyToPay(db: Db, viewer: string, now = new Date(), keys:
     const r = { id: w.id, emergency: w.emergency, opened_by: o?.opened_by ?? null, opened_at: o?.opened_at ?? null };
     const c = (await getClaim(db, r.id))!;
     const payee = await payeeFor(db, c.studentPersonId, now, keys);
-    const amountPaise = await reservedFor(db, c.id);
+    const amountPaise = await payNowFor(db, c.id);
+    const plan = await planOf(db, c.id);
     const batch = await openBatchOf(db, c.id);
     const gate = payee.ok && !batch ? await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise }, now) : null;
     out.push({
       claimId: c.id, ref: c.ref, emergency: r.emergency, studentPersonId: c.studentPersonId, amountPaise, trancheNo: await trancheFor(db, c),
+      plan: plan?.next ? { count: plan.parts.length, dueOn: plan.next.dueOn } : null,
       payee: payee.ok ? { holderName: payee.holderName, accountNumber: payee.accountNumber, ifsc: payee.ifsc, upiId: payee.upiId, last4: payee.last4 } : null,
       hold: batch ? `In payment batch ${batch}` : payee.ok ? gate?.message ?? null : HOLD_WORDS[payee.reason],
       holdCode: batch ? "in_batch" : payee.ok ? gate?.code ?? null : "payee",
@@ -141,7 +146,7 @@ export async function openForPayment(pool: Pool, p: { claimId: string; sponsorPe
     const batch = await openBatchOf(db, c.id);
     if (batch) throw inBatch(batch);
     const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
-    assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise: await reservedFor(db, c.id) }, now));
+    assertGateOpen(await paymentGate(db, { claimId: c.id, payeeIndex: payeeIndex(payee, keys), amountPaise: await payNowFor(db, c.id) }, now));
     const before = (await db.query<{ opened_by: string }>("SELECT opened_by FROM payment_openings WHERE claim_id = $1 FOR UPDATE", [p.claimId])).rows[0];
     await db.query(
       "INSERT INTO payment_openings (claim_id, opened_by, opened_at) VALUES ($1,$2,$3) ON CONFLICT (claim_id) DO UPDATE SET opened_by = EXCLUDED.opened_by, opened_at = EXCLUDED.opened_at",
@@ -203,7 +208,7 @@ export async function recordPayment(
     const batch = await openBatchOf(db, c.id);
     if (batch) throw inBatch(batch);
     const payee = await payeeOrThrow(db, c.studentPersonId, now, keys);
-    const due = await reservedFor(db, c.id);
+    const due = await payNowFor(db, c.id);
     if (p.amountPaise !== due) throw new PaymentError("amount_mismatch", `The amount to pay is Rs ${rupeesText(due)}`, { duePaise: due });
     const index = payeeIndex(payee, keys);
     // Pressing Pay checked the pause and limits before the money left. A payment recorded without that is checked now.
@@ -242,9 +247,11 @@ export async function insertPayment(
     throw e;
   }
   await move(db, { kind: "payment.record", ref, sourceType: "claim", sourceId: c.id, createdBy: p.paidBy, from: "reserved", to: "payments_unconfirmed", amountPaise: due, memo: `UTR ${utr}` }, now);
-  await transition(db, { claimId: c.id, to: "paid_unconfirmed", actor: { kind: "staff", personId: p.paidBy, role: "sponsor" }, reason: `${ref}, UTR ${utr}` }, now, keys);
+  // A sponsor, or a volunteer (requirements v1.1) who only pays: the history says which.
+  const role = (await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'sponsor' AND status = 'active'", [p.paidBy])).rows.length > 0 ? "sponsor" as const : "volunteer" as const;
+  await transition(db, { claimId: c.id, to: "paid_unconfirmed", actor: { kind: "staff", personId: p.paidBy, role }, reason: `${ref}, UTR ${utr}` }, now, keys);
   await db.query("DELETE FROM payment_openings WHERE claim_id = $1", [c.id]);
-  await appendAudit(db, { actorPersonId: p.paidBy, actorRole: "sponsor", action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
+  await appendAudit(db, { actorPersonId: p.paidBy, actorRole: role, action: "payment.recorded", entityType: "payment", entityId: paymentId, reason: `${ref} ${c.ref} UTR ${utr}`, ...auditCtx(ctx) }, keys);
   // Queued now, sent by the dispatcher only after this transaction commits.
   await notify(db, { personId: c.studentPersonId, template: "payment.sent", vars: { amount: rupeesText(due), claim: c.ref, utr }, dedupeKey: `payment.sent:${paymentId}` }, now);
   await afterRecorded(db, now); // past today's limit (payments already on their way) or many manual payments: sponsors are told
@@ -252,7 +259,7 @@ export async function insertPayment(
 }
 
 interface PaymentRow {
-  id: string; ref: string; claim_id: string; tranche_no: 1 | 2; amount_paise: string; mode: TransferMode; utr: string; paid_on: string;
+  id: string; ref: string; claim_id: string; tranche_no: number; amount_paise: string; mode: TransferMode; utr: string; paid_on: string;
   from_account: string; status: "unconfirmed" | "confirmed" | "returned"; paid_by: string; recorded_at: Date; confirmed_via: string | null; confirmed_by: string | null; confirmed_at: Date | null;
 }
 const PCOLS = "id, ref, claim_id, tranche_no, amount_paise, mode, utr, to_char(paid_on, 'YYYY-MM-DD') AS paid_on, from_account, status, paid_by, recorded_at, confirmed_via, confirmed_by, confirmed_at";
@@ -274,10 +281,13 @@ async function markConfirmed(db: Db, pay: PaymentRow, via: { by: string | null; 
   await move(db, { kind: "payment.confirm", ref: pay.ref, sourceType: "claim", sourceId: pay.claim_id, createdBy: via.by, from: "payments_unconfirmed", to: "paid_to_students", amountPaise: amount }, now);
   const actor = via.by ? { kind: "staff" as const, personId: via.by, role: "sponsor" as const } : { kind: "system" as const };
   const { claim } = await transition(db, { claimId: pay.claim_id, to: "paid", actor, reason: via.statementLineId ? `${pay.ref} matched on the bank statement` : `${pay.ref} confirmed` }, now, keys);
-  const next = claim.claimType === "reimbursement" || (claim.claimType === "staged" && pay.tranche_no === 2) ? "settled"
-    : claim.claimType === "staged" ? "awaiting_completion_proof" : null;
+  // A course on institute dates: the next part is already set aside, and the last one waits for the proof.
+  const onDates = claim.claimType === "staged" ? await afterPartPaid(db, claim.id, pay.tranche_no) : null;
+  const next = claim.claimType === "reimbursement" || onDates === "last" || (claim.claimType === "staged" && !onDates && pay.tranche_no === 2) ? "settled"
+    : onDates === "more" ? "ready_to_pay" : claim.claimType === "staged" ? "awaiting_completion_proof" : null;
   if (claim.claimType === "advance") await startBillClock(db, claim, now, keys); // an advance stays PAID until its bill comes (#71)
-  if (next) await transition(db, { claimId: claim.id, to: next, actor: { kind: "system" }, reason: next === "settled" ? "paid in full" : "first part paid; completion proof due" }, now, keys);
+  const why = next === "settled" ? "paid in full" : next === "ready_to_pay" ? `part ${pay.tranche_no} paid; the next part is set aside for the institute's next date` : onDates ? `part ${pay.tranche_no} paid; completion proof due before the last part` : "first part paid; completion proof due";
+  if (next) await transition(db, { claimId: claim.id, to: next, actor: { kind: "system" }, reason: why }, now, keys);
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "payment.confirmed", entityType: "payment", entityId: pay.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : pay.ref }, keys);
 }
 
@@ -298,7 +308,7 @@ export async function confirmPaymentFromStatement(db: Db, p: { paymentId: string
 }
 
 export interface PaymentItem {
-  id: string; ref: string; claimId: string; trancheNo: 1 | 2; amountPaise: number; mode: TransferMode; utr: string; paidOn: string; fromAccount: string;
+  id: string; ref: string; claimId: string; trancheNo: number; amountPaise: number; mode: TransferMode; utr: string; paidOn: string; fromAccount: string;
   status: "unconfirmed" | "confirmed" | "returned"; paidBy: string; recordedAt: Date; confirmedVia: string | null; confirmedAt: Date | null; canConfirm: boolean;
 }
 

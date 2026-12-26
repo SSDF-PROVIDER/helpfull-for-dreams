@@ -57,7 +57,7 @@ export async function ContactLine() {
   );
 }
 
-const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr("Approver"), sponsor: tr("Sponsor"), admin: tr("Admin"), owner: tr("Owner") };
+const ROLE_WORDS: Record<Role, string> = { student: tr("Student"), approver: tr("Approver"), sponsor: tr("Sponsor"), admin: tr("Admin"), owner: tr("Owner"), volunteer: tr("Volunteer") };
 /** The owner is always a sponsor too, so "Owner" says it all: the label never shows both. */
 export const roleLabel = (roles: Role[]): string => roles.filter((r) => !(r === "sponsor" && roles.includes("owner"))).map((r) => t(ROLE_WORDS[r])).join(", ");
 
@@ -65,7 +65,7 @@ export const roleLabel = (roles: Role[]): string => roles.filter((r) => !(r === 
 export const studentNav = (): NavItem[] => [
   { href: "/student", label: t("Home") }, { href: "/student/claims", label: t("My claims") },
   { href: "/student/notifications", label: t("Notifications") }, { href: "/student/profile", label: t("Profile") },
-  { href: "/student/returns", label: t("Money I return") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/privacy", label: t("Privacy") },
+  { href: "/student/returns", label: t("Money I return") }, { href: "/student/tickets", label: t("My help requests") }, { href: "/student/wellbeing", label: t("Someone to talk to") }, { href: "/student/privacy", label: t("Privacy") },
 ];
 
 /**
@@ -78,6 +78,8 @@ export function staffNav(roles: Role[]): NavItem[] {
   const items: NavItem[] = [];
   const add = (group: string, ...xs: Omit<NavItem, "group">[]) => items.push(...xs.map((x) => ({ ...x, group })));
   if (sponsor) add(t("Money"), { href: "/staff/sponsor/money", label: t("Money") });
+  // A volunteer only pays what is approved (requirements v1.1): the Pay list, and their own actions.
+  if (roles.includes("volunteer") && !sponsor) add(t("Money"), { href: "/staff/volunteer/pay", label: t("Payments to make") });
   if (approver) add(t("Claims"), { href: "/staff/approver", label: t("My claims") }, { href: "/staff/approver/history", label: t("All my claims") });
   if (admin || (!sponsor && !approver)) add(t("Start"), { href: "/staff", label: t("Home") });
   add(t("Claims"), { href: "/staff/approvals", label: t("Waiting for you") });
@@ -90,7 +92,7 @@ export function staffNav(roles: Role[]): NavItem[] {
     { href: "/staff/admin/students", label: t("Students") }, { href: "/staff/admin/graduation", label: t("Graduation") },
     { href: "/staff/admin/fallback", label: t("ID cards") }, { href: "/staff/admin/recovery", label: t("Lost access") },
   );
-  if (owner) add(t("Fund setup"), { href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") });
+  if (owner) add(t("Fund setup"), { href: "/staff/owner/team", label: t("Team") }, { href: "/staff/owner/settings", label: t("Global settings") }, { href: "/staff/owner/wellbeing", label: t("Well-being") });
   if (canTrace(roles)) add(t("Records"), { href: "/staff/trace", label: t("Trace") });
   if (reportAccess(roles)) add(t("Records"), { href: "/staff/reports", label: t("Reports") });
   add(t("Records"), { href: "/staff/audit", label: owner || sponsor ? t("Audit log") : t("My actions") });
@@ -105,5 +107,6 @@ export function staffStart(roles: Role[]): string {
   if (roles.includes("admin")) return "/staff";
   if (roles.includes("sponsor")) return "/staff/sponsor/money";
   if (roles.includes("approver")) return "/staff/approver";
+  if (roles.includes("volunteer")) return "/staff/volunteer/pay";
   return "/staff";
 }

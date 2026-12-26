@@ -24,6 +24,8 @@ export interface WizardDocument { documentId: string; kind: string; version: num
 export interface WizardDraft {
   id: string; categoryId: string; claimType: ClaimType; amount: string; purpose: string; billNumber: string; vendor: string; billDate: string;
   courseEndDate: string; emergencyKind: EmergencyKind | ""; items: { description: string; price: string }[]; documents: WizardDocument[]; expiresOn: string;
+  /** Requirements v1.1: what it costs in all and money from elsewhere (rupees as typed), and a course's institute dates. */
+  totalCost: string; otherFunding: string; otherFundingNote: string; instalments: { dueOn: string; amount: string }[];
 }
 export interface WizardDeclaration { version: string; paragraphs: readonly string[] }
 /** Numbers the form quotes to the student, from the rules now in force: how a course is paid, and how long an emergency has to send proof. */
@@ -40,7 +42,11 @@ const STEPS_BEFORE_DRAFT: Step[] = ["category", "type"];
  * The claim form: category, kind of claim, details, documents, then the declaration and submit. The draft is saved as the
  * student goes (and can be left and continued), and nothing is sent to the fund until they accept the declaration.
  */
-export function ClaimWizard({ categories, declaration, terms, draft, startCategoryId }: { categories: WizardCategory[]; declaration: WizardDeclaration; terms: WizardTerms; draft?: WizardDraft; startCategoryId?: string }) {
+export function ClaimWizard({ categories, declaration, terms, draft, startCategoryId, laterSupportId }: {
+  categories: WizardCategory[]; declaration: WizardDeclaration; terms: WizardTerms; draft?: WizardDraft; startCategoryId?: string;
+  /** Approved later support this new claim is for (its category is the start category). */
+  laterSupportId?: string;
+}) {
   const router = useRouter();
   const call = useApi();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -55,6 +61,10 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
   const [courseEndDate, setCourseEndDate] = useState(draft?.courseEndDate ?? "");
   const [emergencyKind, setEmergencyKind] = useState<EmergencyKind | "">(draft?.emergencyKind ?? "");
   const [items, setItems] = useState(draft?.items ?? []);
+  const [totalCost, setTotalCost] = useState(draft?.totalCost ?? "");
+  const [otherFunding, setOtherFunding] = useState(draft?.otherFunding ?? "");
+  const [otherFundingNote, setOtherFundingNote] = useState(draft?.otherFundingNote ?? "");
+  const [instalments, setInstalments] = useState(draft?.instalments ?? []);
   const [documents, setDocuments] = useState(draft?.documents ?? []);
   const [expiresOn, setExpiresOn] = useState(draft?.expiresOn ?? "");
   const [accepted, setAccepted] = useState(false);
@@ -80,18 +90,29 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
   const fail = (r: { data: { error?: string; message?: string; problems?: string[] } }) => setError({ text: errorText(r.data.error, r.data.message), problems: r.data.problems });
 
   const amountRupees = filledItems.length > 0 ? itemsTotal : typedRupees(amount);
-  const kindWords = isReimbursement ? t("I have already paid") : isCourse ? t("Course, paid in two parts") : t("Advance");
+  // A course's institute dates (v1.1): their sum is the total cost.
+  const filledDates = isCourse ? instalments.filter((x) => x.dueOn.trim() || x.amount.trim()) : [];
+  const datesTotal = filledDates.reduce((sum, x) => sum + Math.round((Number(x.amount) || 0) * 100), 0) / 100;
+  const totalRupees = filledDates.length > 0 ? datesTotal : typedRupees(totalCost);
+  const otherRupees = typedRupees(otherFunding);
+  const kindWords = isReimbursement ? t("I have already paid") : isCourse ? (filledDates.length > 0 ? t("Course, paid on the institute's dates") : t("Course, paid in two parts")) : t("Advance");
 
   /** Saves the draft (creating it the first time). Returns whether it worked. */
   async function save(): Promise<boolean> {
     setError(null);
     const notNumbers = [...(filledItems.length === 0 && amount.trim() !== "" && amountRupees === null ? [t("Amount")] : []),
-      ...filledItems.flatMap((i, n) => (typedRupees(i.price) === null ? [t("Price {n} (₹)", { n: n + 1 })] : []))];
+      ...filledItems.flatMap((i, n) => (typedRupees(i.price) === null ? [t("Price {n} (₹)", { n: n + 1 })] : [])),
+      ...(filledDates.length === 0 && totalCost.trim() !== "" && typedRupees(totalCost) === null ? [t("Total cost (₹)")] : []),
+      ...(otherFunding.trim() !== "" && otherRupees === null ? [t("Money from elsewhere (₹)")] : []),
+      ...filledDates.flatMap((x, n) => (typedRupees(x.amount) === null ? [t("Institute amount {n} (₹)", { n: n + 1 })] : []))];
     if (notNumbers.length > 0) { setError({ text: t("Write the amount in rupees, for example 1500 or 1500.50."), problems: notNumbers }); return false; }
     setBusy(true);
     const r = await call<{ id: string; expiresAt: string | null }>("/api/student/claims", { body: {
       claimId, categoryId, claimType, amount: filledItems.length > 0 ? undefined : amountRupees,
       purpose, billNumber, vendor, billDate, ...(isCourse ? { courseEndDate } : {}), ...(category?.emergency && emergencyKind ? { emergencyKind } : {}), items: filledItems.map((i) => ({ description: i.description, price: Number(i.price) })),
+      totalCost: filledDates.length > 0 ? undefined : totalCost.trim() === "" ? null : totalRupees, otherFunding: otherFunding.trim() === "" ? null : otherRupees, otherFundingNote,
+      ...(isCourse ? { instalments: filledDates.map((x) => ({ dueOn: x.dueOn, amount: Number(x.amount) })) } : {}),
+      ...(!claimId && laterSupportId ? { laterSupportId } : {}),
     } });
     setBusy(false);
     if (!r.ok) { fail(r); return false; }
@@ -219,6 +240,30 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
               <TextField label={t("Date on the bill")} name="billDate" type="date" required value={billDate} onChange={(e) => setBillDate(e.target.value)} />
             </>
           ) : null}
+          {isCourse ? (
+            <fieldset className="stack">
+              <legend><strong>{t("The institute's payment dates (optional)")}</strong></legend>
+              <p className="hint">{t("If the institute asks for the fee in parts, copy its dates and amounts here. The fund then pays its share of each part, from 7 days before each date; the last part after your certificate or reflection.")}</p>
+              {instalments.map((x, n) => (
+                <div className="row" key={n}>
+                  <TextField label={t("Date {n}", { n: n + 1 })} name={`due-${n}`} type="date" value={x.dueOn} onChange={(e) => setInstalments(instalments.map((y, i) => (i === n ? { ...y, dueOn: e.target.value } : y)))} />
+                  <TextField label={t("Institute amount {n} (₹)", { n: n + 1 })} name={`due-amount-${n}`} inputMode="decimal" autoComplete="off" value={x.amount} onChange={(e) => setInstalments(instalments.map((y, i) => (i === n ? { ...y, amount: e.target.value } : y)))} />
+                  <Button variant="secondary" onClick={() => setInstalments(instalments.filter((_, i) => i !== n))}>{t("Remove date {n}", { n: n + 1 })}</Button>
+                </div>
+              ))}
+              {instalments.length < 12 ? <div><Button variant="secondary" onClick={() => setInstalments([...instalments, { dueOn: "", amount: "" }])}>{t("Add a date")}</Button></div> : null}
+              {filledDates.length > 0 ? <p><strong>{t("Course fee in all")}: {rupeesText(datesTotal)}</strong></p> : null}
+            </fieldset>
+          ) : null}
+          <fieldset className="stack">
+            <legend><strong>{t("What it costs in all (optional)")}</strong></legend>
+            <p className="hint">{t("If the full cost is more than you ask for, or other money helps (a scholarship, family, a loan), say so. You can ask for at most what is left after the other money.")}</p>
+            <TextField label={t("Total cost (₹)")} name="totalCost" inputMode="decimal" autoComplete="off" readOnly={filledDates.length > 0} hint={filledDates.length > 0 ? t("The total of the institute's dates.") : undefined}
+              value={filledDates.length > 0 ? String(datesTotal) : totalCost} onChange={(e) => setTotalCost(e.target.value)} />
+            <TextField label={t("Money from elsewhere (₹)")} name="otherFunding" inputMode="decimal" autoComplete="off" value={otherFunding} onChange={(e) => setOtherFunding(e.target.value)} />
+            <TextField label={t("Where it comes from")} name="otherFundingNote" maxLength={200} value={otherFundingNote} onChange={(e) => setOtherFundingNote(e.target.value)} />
+            {totalRupees !== null && totalRupees > 0 ? <p>{t("Shortfall")}: <strong>{rupeesText(Math.max(0, totalRupees - (otherRupees ?? 0)))}</strong></p> : null}
+          </fieldset>
           <fieldset className="stack">
             <legend><strong>{t("Items (optional)")}</strong></legend>
             <p className="hint">{t("List what you bought. The amount becomes the total.")}</p>
@@ -266,8 +311,12 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
             <div><dt className="muted">{t("Kind of claim")}</dt><dd>{kindWords}</dd></div>
             <div><dt className="muted">{t("Amount")}</dt><dd>{amountRupees !== null ? rupeesText(amountRupees) : "-"}</dd></div>
             <div><dt className="muted">{t("What it is for")}</dt><dd>{purpose || "-"}</dd></div>
+            {totalRupees !== null && totalRupees > 0 ? <div><dt className="muted">{t("What it costs in all")}</dt><dd>{rupeesText(totalRupees)}{otherRupees ? ` - ${t("from elsewhere {amount}", { amount: rupeesText(otherRupees) })}${otherFundingNote ? ` (${otherFundingNote})` : ""}` : ""}</dd></div> : null}
+            {filledDates.length > 0 ? <div><dt className="muted">{t("The institute's dates")}</dt><dd>{filledDates.map((x) => `${x.dueOn || "-"}: ${typedRupees(x.amount) !== null ? rupeesText(typedRupees(x.amount)!) : "-"}`).join(" · ")}</dd></div> : null}
             {category?.emergency && emergencyKind ? <div><dt className="muted">{t("Kind of emergency")}</dt><dd>{t(EMERGENCY_KIND_WORDS[emergencyKind])}</dd></div> : null}
-            {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: terms.firstPartPct, days: terms.proofDays })}</dd></div> : null}
+            {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{filledDates.length > 0
+              ? t("Ends on {date}. If approved, the fund's share of each institute date is paid from 7 days before it; the last part after your completion certificate or learning reflection.", { date: courseEndDate || "-" })
+              : t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: terms.firstPartPct, days: terms.proofDays })}</dd></div> : null}
             {isReimbursement && !category?.emergency ? <div><dt className="muted">{t("Bill")}</dt><dd>{[billNumber, vendor, billDate].filter(Boolean).join(" · ") || "-"} · {t("{n} file(s)", { n: documents.length })}</dd></div> : null}
           </dl>
           {needsBill ? <Alert kind="warning" title={t("Your bill is missing.")}><p>{t("Go back and add a photo or PDF of the bill.")}</p></Alert> : null}

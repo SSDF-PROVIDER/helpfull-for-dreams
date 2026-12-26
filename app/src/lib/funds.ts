@@ -5,7 +5,9 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
-import { poolSummary, reservedFor, reserve } from "./ledger";
+import { notDueYet, payNowFor, planOf, stillToSetAside } from "./instalments";
+import type { Plan } from "./instalments";
+import { poolSummary, reserve } from "./ledger";
 import { ADVISORY_LOCKS } from "./locks";
 import { rupeesText } from "./money";
 import { activeWithRole, notify, notifyRole } from "./notifications";
@@ -44,6 +46,8 @@ export async function amountDueNow(db: Db, c: Claim): Promise<number> {
   const amount = c.amountApprovedPaise ?? c.amountRequestedPaise;
   if (amount === null) throw new Error(`claim ${c.ref} has no amount`);
   if (c.claimType !== "staged") return amount;
+  const plan = await planOf(db, c.id); // a course on institute dates: the whole share is set aside at once
+  if (plan) return stillToSetAside(db, c.id, plan);
   const stored = (await db.query<{ first_part_pct: number | null }>("SELECT first_part_pct FROM claims WHERE id = $1", [c.id])).rows[0]?.first_part_pct ?? null;
   const pct = stored ?? (await ruleSetVersion(db, c.ruleVersion))!.values.course_first_part_pct;
   const first = Math.floor((amount * pct) / 100);
@@ -72,6 +76,8 @@ const isEmergency = async (db: Db, c: Claim): Promise<boolean> =>
   (await db.query<{ emergency: boolean }>("SELECT emergency FROM category_versions WHERE id = $1", [c.categoryVersionId])).rows[0]!.emergency;
 
 async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
+  const plan = await planOf(db, c.id);
+  if (plan) return setAsidePlan(db, c, plan, actor, now, keys);
   const due = await amountDueNow(db, c);
   const take = await deductionToTake(db, c.studentPersonId, due); // money the student owes the fund comes off this payment (#73)
   const r = await reserve(db, { amountPaise: due - take, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId }, now);
@@ -80,6 +86,23 @@ async function setAside(db: Db, c: Claim, actor: Actor, now: Date, keys: Keys): 
   await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: "money set aside" }, now, keys);
   // An Emergency is paid at once: the sponsors are told now (by SMS too), not in the daily digest (plan section 10).
   if (await isEmergency(db, c)) await notifyRole(db, "sponsor", { template: "emergency.ready_to_pay", vars: { claim: c.ref }, dedupeKey: `emergency.ready_to_pay:${c.id}:${now.getTime()}` }, now);
+  return true;
+}
+
+/**
+ * A course on institute dates: the whole share is set aside the first time (it is a promise), less what the student
+ * owes the fund, which comes off the first part. Later parts, and the last one after the proof, find it already there.
+ */
+async function setAsidePlan(db: Db, c: Claim, plan: Plan, actor: Actor, now: Date, keys: Keys): Promise<boolean> {
+  const need = await stillToSetAside(db, c.id, plan);
+  if (need > 0) {
+    const first = plan.next?.no === 1 && plan.parts.every((x) => !x.paid);
+    const take = first ? await deductionToTake(db, c.studentPersonId, plan.next!.fundPaise) : 0;
+    const r = await reserve(db, { amountPaise: need - take, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actor.kind === "system" ? null : actor.personId, memo: `the fund's share of ${plan.parts.length} institute dates` }, now);
+    if (!r.ok) return false;
+    if (take > 0) await takeDeductions(db, c, take, plan.next!.fundPaise - take, now);
+  }
+  await transition(db, { claimId: c.id, to: "ready_to_pay", actor: { kind: "system" }, reason: need > 0 ? "money set aside for every institute date" : "the next part is already set aside" }, now, keys);
   return true;
 }
 
@@ -192,9 +215,11 @@ export async function checkPool(db: Db, now = new Date()): Promise<PoolCheck> {
  */
 export async function sendSponsorDigest(pool: Pool, now = new Date()): Promise<{ sent: number }> {
   // The amounts the sponsors' own screens show: what is set aside (ready to pay) and what each waiting claim needs now.
-  const ready = await inPaymentOrder(pool, "ready_to_pay");
+  // A course part whose institute date is more than 7 days away is not ready yet, so it is left out until then.
+  const ready = [];
+  for (const r of await inPaymentOrder(pool, "ready_to_pay")) if (!(await notDueYet(pool, r.id, now))) ready.push(r);
   let readyPaise = 0;
-  for (const r of ready) readyPaise += await reservedFor(pool, r.id);
+  for (const r of ready) readyPaise += await payNowFor(pool, r.id);
   const waiting = await fundsQueue(pool, now);
   const waitingPaise = waiting.reduce((s, w) => s + w.amountPaise, 0);
   // Everything unconfirmed, with who recorded it, counted once; each sponsor's share leaves out what they recorded themselves.

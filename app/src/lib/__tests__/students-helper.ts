@@ -59,7 +59,7 @@ export async function makeAdmin(db: Pool) {
 }
 
 /** A staff person holding the given roles (several roles on one person are allowed). */
-export async function makeStaff(db: Pool, ...roles: ("approver" | "sponsor" | "admin" | "owner")[]) {
+export async function makeStaff(db: Pool, ...roles: ("approver" | "sponsor" | "admin" | "owner" | "volunteer")[]) {
   const p = await createPerson(db, testKeys);
   for (const r of roles) await assignRole(db, p, r);
   return p;
