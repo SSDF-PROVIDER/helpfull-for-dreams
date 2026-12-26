@@ -29,7 +29,7 @@ export default async function Categories() {
         ]} />
         <Card title={t("Add a category")}>
           <p className="muted">{t("Another sponsor will see this under 'Waiting for you'. The category exists only after they approve.")}</p>
-          <ApiForm endpoint="/api/sponsor/categories/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second sponsor now has to approve it.")}
+          <ApiForm endpoint="/api/sponsor/categories/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second sponsor now has to approve it. If you are the only sponsor, approve it yourself under Waiting for you.")}
             fields={[{ name: "op", label: "op", type: "hidden", value: "create" }, ...categoryFields()]} />
         </Card>
         <Alert kind="info" title={t("Amounts come from the cost survey.")}><p>{t("Set Min, Typical and Max from the survey the sponsors confirmed, not from guesses.")}</p></Alert>

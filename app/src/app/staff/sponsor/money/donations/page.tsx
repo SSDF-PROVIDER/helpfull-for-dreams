@@ -38,7 +38,7 @@ export default async function Donations() {
       ) : null}
       <div className="cols-2">
         <Card title={t("Record a donation")}>
-          <ApiForm endpoint="/api/money/donations" submitLabel={t("Record donation")} success={t("Recorded. A different sponsor confirms it.")} nest={{ donor: ["name", "pan", "email", "address"] }} fields={[
+          <ApiForm endpoint="/api/money/donations" submitLabel={t("Record donation")} success={t("Recorded. A different sponsor confirms it. If you are the only sponsor, confirm it yourself.")} nest={{ donor: ["name", "pan", "email", "address"] }} fields={[
             { name: "name", label: t("Donor name"), required: true, maxLength: 120 },
             { name: "amountPaise", label: t("Amount (₹)"), type: "number", rupees: true, required: true },
             { name: "mode", label: t("How it came"), type: "select", required: true, options: modeOptions() },

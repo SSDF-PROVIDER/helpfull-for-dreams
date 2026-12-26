@@ -30,7 +30,7 @@ export default async function Approvers() {
           { header: t("Term until"), cell: (a) => fmtDate(a.termUntil) },
         ]} />
         <Card title={t("Add an approver")}>
-          <ApiForm endpoint="/api/sponsor/approvers" submitLabel={t("Ask for approval")} success={t("Sent. When a second sponsor approves, the invite is emailed.")} fields={[
+          <ApiForm endpoint="/api/sponsor/approvers" submitLabel={t("Ask for approval")} success={t("Sent. When a second sponsor approves, the invite is emailed. If you are the only sponsor, approve it yourself under Waiting for you.")} fields={[
             { name: "name", label: t("Full name"), required: true, maxLength: 120 },
             { name: "email", label: t("Email"), type: "email", required: true, maxLength: 200 },
             { name: "limitPaise", label: t("Largest claim they may approve (₹)"), type: "number", rupees: true, required: true },

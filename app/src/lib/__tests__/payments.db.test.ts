@@ -104,7 +104,7 @@ describe.skipIf(!hasDb)("ready to pay, record payment and confirmation (#62, #63
     const { paymentId } = await pay(claim.id, payer, due);
     expect((await listPayments(db, payer, { status: "unconfirmed" })).find((p) => p.id === paymentId)).toMatchObject({ canConfirm: false });
     await expect(confirmPayment(db, { paymentId, confirmedBy: payer }, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
-    await expect(db.query("UPDATE payments SET confirmed_by = paid_by, confirmed_via = 'person', confirmed_at = now() WHERE id = $1", [paymentId])).rejects.toThrow(/check constraint/);
+    await expect(db.query("UPDATE payments SET confirmed_by = paid_by, confirmed_via = 'person', confirmed_at = now() WHERE id = $1", [paymentId])).rejects.toThrow(/second, different person/);
     await confirmPayment(db, { paymentId, confirmedBy: other }, new Date(), k);
     expect(await status(claim.id)).toBe("settled");
     expect(await sourceBalances(db, "claim", claim.id)).toEqual({ trust_bank: -due, paid_to_students: due });

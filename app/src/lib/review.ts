@@ -17,6 +17,7 @@ import type { ClaimRequest } from "./claim-lists";
 import { claimFlags } from "./fraud";
 import type { ClaimFlag } from "./fraud";
 import { priorDeciders } from "./appeals";
+import { soleHolder } from "./two-person";
 import { assignClaim, firstApprover } from "./assignment";
 import { fundApprovedClaim } from "./funds";
 import { rsText } from "./money";
@@ -136,9 +137,11 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   }
   if (!who.roles.includes("sponsor")) return null;
   if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'sponsor' AND status = 'active'", [who.personId])).rows.length === 0) return null;
-  if (c.status === "awaiting_second_approval") return assignee === null && (await firstApprover(db, c.id)) !== who.personId ? "sponsor" : null;
+  // One-owner mode: the only sponsor gives a second approval or decides an appeal even after deciding before.
+  const alone = async () => soleHolder(db, who.personId, ["sponsor"]);
+  if (c.status === "awaiting_second_approval") return assignee === null && ((await firstApprover(db, c.id)) !== who.personId || (await alone())) ? "sponsor" : null;
   // An appeal no approver holds: a sponsor who made no earlier decision on the claim (#51).
-  if (c.status === "appealed") return assignee === null && !(await priorDeciders(db, c.id)).includes(who.personId) ? "sponsor" : null;
+  if (c.status === "appealed") return assignee === null && (!(await priorDeciders(db, c.id)).includes(who.personId) || (await alone())) ? "sponsor" : null;
   if (DECIDABLE.includes(c.status) && assignee === null && (await latestRouting(db, c.id))?.route === "sponsor") return "sponsor";
   // A staged course's completion proof is verified by a sponsor (#74): they open the claim to see the proof.
   if (c.status === "proof_submitted" && c.claimType === "staged") return "sponsor";
@@ -263,7 +266,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     const second = c.status === "awaiting_second_approval";
     if (!second && !DECIDABLE.includes(c.status)) throw new ReviewError("not_waiting", "This claim is not waiting for a decision", 409);
     // An appeal is never decided by someone who decided the claim before, however it reached them (#51).
-    if (c.status === "appealed" && (await priorDeciders(db, c.id)).includes(p.personId)) throw new ReviewError("same_person", "You decided this claim before; its appeal is decided by someone else", 403);
+    if (c.status === "appealed" && (await priorDeciders(db, c.id)).includes(p.personId) && !(as === "sponsor" && (await soleHolder(db, p.personId, ["sponsor"])))) throw new ReviewError("same_person", "You decided this claim before; its appeal is decided by someone else", 403);
     if (as === "approver") {
       const a = await getApprover(db, p.personId, { lock: true });
       if (!a) throw new ApproverError("not_approver", "You are not an approver");
@@ -300,7 +303,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     if (second) {
       // The second person confirms or rejects what the first approved; they never change it.
       if (d.kind !== "approve" && d.kind !== "reject") throw new ReviewError("invalid", "A second approval confirms or rejects the first decision");
-      if ((await firstApprover(db, c.id)) === p.personId) throw new ReviewError("same_person", "You gave the first approval; a different person gives the second", 403);
+      if ((await firstApprover(db, c.id)) === p.personId && !(as === "sponsor" && (await soleHolder(db, p.personId, ["sponsor"])))) throw new ReviewError("same_person", "You gave the first approval; a different person gives the second", 403);
       if (d.kind === "reject") return reject();
       const amount = c.amountApprovedPaise!;
       if (as === "approver") await assertMayApprove(db, p.personId, amount, now);

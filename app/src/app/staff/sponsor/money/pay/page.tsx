@@ -50,7 +50,7 @@ export default async function ReadyToPay() {
               {c.hold === null && c.payee ? (
                 <details className="more">
                   <summary>{t("Record the payment")}</summary>
-                  <ApiForm endpoint="/api/money/payments" submitLabel={t("Record payment")} success={t("Recorded. A different sponsor confirms it.")} fields={[
+                  <ApiForm endpoint="/api/money/payments" submitLabel={t("Record payment")} success={t("Recorded. A different sponsor confirms it. If you are the only sponsor, confirm it yourself.")} fields={[
                     { name: "claimId", label: "", type: "hidden", value: c.claimId },
                     { name: "amountPaise", label: t("Amount paid (₹)"), type: "number", rupees: true, required: true, defaultValue: String(c.amountPaise / 100) },
                     { name: "utr", label: t("UTR / bank reference"), required: true, maxLength: 40, autoComplete: "off" },

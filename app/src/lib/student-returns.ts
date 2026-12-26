@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
+import { soleHolder } from "./two-person";
 import { afterReturnConfirmed } from "./bill-checks";
 import { closeIfReturned } from "./recovery";
 import { getKeys } from "./crypto";
@@ -107,12 +108,14 @@ async function markConfirmed(db: Db, r: ReturnRow, via: { by: string | null; sta
   await notify(db, { personId: r.student_person_id, template: "return.confirmed", vars: { ref: r.ref, amount: rupeesText(amountPaise) }, dedupeKey: `return.confirmed:${r.id}` }, now);
 }
 
-/** A sponsor (not the person who recorded it) confirms the money reached the trust account. */
+/** A sponsor (not the person who recorded it, unless they are the only sponsor) confirms the money reached the fund's account. */
 export async function confirmStudentReturn(pool: Pool, p: { id: string; confirmedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await withTransaction(pool, async (db) => {
     const r = await lockUnconfirmed(db, p.id);
-    if (r.recorded_by === p.confirmedBy) throw new ReturnError("same_person", "A different person must confirm a return you recorded");
+    const alone = r.recorded_by === p.confirmedBy;
+    if (alone && !(await soleHolder(db, p.confirmedBy, ["sponsor"]))) throw new ReturnError("same_person", "A different person must confirm a return you recorded");
     await markConfirmed(db, r, { by: p.confirmedBy }, now, keys);
+    if (alone) await appendAudit(db, { actorPersonId: p.confirmedBy, actorRole: "sponsor", action: "return.confirmed_alone", entityType: "student_return", entityId: r.id, reason: "the only sponsor recorded and confirmed it" }, keys);
   });
   await processFundsQueue(pool, now, keys); // money back in the pool
 }
@@ -159,9 +162,10 @@ export async function listStudentReturns(db: Db, viewer: string, opts: { student
       ORDER BY r.recorded_at DESC, r.ref DESC LIMIT $3`,
     [opts.studentPersonId ?? null, opts.status ?? null, Math.min(opts.limit ?? 100, 500)],
   );
+  const alone = !opts.studentPersonId && (await soleHolder(db, viewer, ["sponsor"]));
   return rows.map((r) => ({
     id: r.id, ref: r.ref, claimId: r.claim_id, claimRef: r.claim_ref, amountPaise: Number(r.amount_paise), mode: r.mode, utr: r.utr, paidOn: r.paid_on,
     reason: r.reason, status: r.status, recordedAt: r.recorded_at, confirmedVia: r.confirmed_via, confirmedAt: r.confirmed_at,
-    canConfirm: !opts.studentPersonId && r.status === "unconfirmed" && r.recorded_by !== viewer,
+    canConfirm: !opts.studentPersonId && r.status === "unconfirmed" && (r.recorded_by !== viewer || alone),
   }));
 }

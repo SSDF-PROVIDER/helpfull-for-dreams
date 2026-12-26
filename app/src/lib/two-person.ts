@@ -11,6 +11,10 @@ import { withTransaction } from "./tx";
  * The two-person rule (plan section 1). One person asks, a DIFFERENT person approves, and only then
  * does the action run. "Different" is checked on person_id, so one person holding two roles or two
  * accounts counts once. The database also refuses an approval by the person who asked.
+ *
+ * One-owner mode (requirements v1.1): when NO OTHER person holds a role that may give the second step, the person who
+ * asked may give it themselves. It is recorded as done alone ("twoperson.approved_alone"), and it ends by itself once
+ * a second person with that role has finished setting up. The database checks the same thing (sole_holder()).
  */
 export interface KindDef {
   description: string;
@@ -56,6 +60,19 @@ export class TwoPersonError extends Error {
 /** For checks that are not a request/approve flow, such as "the confirmer is not the person who recorded it". */
 export function assertDistinctPersons(first: string, second: string, what = "This action"): void {
   if (first === second) throw new TwoPersonError("same_person", `${what} needs a second, different person`);
+}
+
+/** True when this person holds one of `roles` and nobody else (active) does: they may give a second step alone. */
+export async function soleHolder(db: Db, personId: string, roles: readonly Role[]): Promise<boolean> {
+  return (await db.query<{ ok: boolean }>("SELECT sole_holder($1, $2::user_role[]) AS ok", [personId, roles])).rows[0]!.ok;
+}
+
+/** Like assertDistinctPersons, but lets the only holder of `roles` do both steps (one-owner mode). Returns true when they did. */
+export async function assertSecondPerson(db: Db, first: string, second: string, roles: readonly Role[], what = "This action"): Promise<boolean> {
+  if (first !== second) return false;
+  if (await soleHolder(db, second, roles)) return true;
+  assertDistinctPersons(first, second, what);
+  return false;
 }
 
 /** Refunds and the like need a second person only above a threshold (in paise). */
@@ -110,13 +127,13 @@ export async function approveAndExecute<T>(
 ): Promise<T> {
   return withTransaction(pool, async (db) => {
     const a = await lockPending(db, p.id, now);
-    assertDistinctPersons(a.initiatedBy, p.approvedBy, KINDS[a.kind].description);
+    const alone = await assertSecondPerson(db, a.initiatedBy, p.approvedBy, KINDS[a.kind].approvers, KINDS[a.kind].description);
     if (!holdsAny(await activeRoles(db, p.approvedBy), KINDS[a.kind].approvers)) {
       throw new TwoPersonError("not_authorized_to_approve", `Only ${KINDS[a.kind].approvers.join(" or ")} may approve: ${KINDS[a.kind].description}`);
     }
     const result = await execute(db, a);
     await db.query("UPDATE two_person_actions SET status = 'executed', decided_by = $2, decided_at = $3 WHERE id = $1", [a.id, p.approvedBy, now]);
-    await appendAudit(db, { actorPersonId: p.approvedBy, action: "twoperson.approved", entityType: "two_person_action", entityId: a.id, reason: a.kind }, keys);
+    await appendAudit(db, { actorPersonId: p.approvedBy, action: alone ? "twoperson.approved_alone" : "twoperson.approved", entityType: "two_person_action", entityId: a.id, reason: a.kind }, keys);
     return result;
   });
 }
@@ -141,13 +158,23 @@ export async function cancelAction(pool: Pool, p: { id: string; cancelledBy: str
   });
 }
 
-/** Open requests a given person could approve (never their own). */
+/** Open requests a given person could approve: never their own, unless nobody else may approve it (one-owner mode). */
 export async function pendingFor(db: Db, personId: string, now = new Date()): Promise<(PendingAction & { initiatedAt: Date })[]> {
   const roles = await activeRoles(db, personId);
   const { rows } = await db.query<{ id: string; kind: Kind; subject: string | null; payload: Record<string, unknown>; reason: string | null; initiated_by: string; initiated_at: Date }>(
-    "SELECT id, kind, subject, payload, reason, initiated_by, initiated_at FROM two_person_actions WHERE status = 'pending' AND expires_at > $1 AND initiated_by <> $2 ORDER BY initiated_at", [now, personId],
+    "SELECT id, kind, subject, payload, reason, initiated_by, initiated_at FROM two_person_actions WHERE status = 'pending' AND expires_at > $1 ORDER BY initiated_at", [now],
   );
-  return rows.filter((r) => holdsAny(roles, KINDS[r.kind]?.approvers ?? [])).map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, payload: r.payload, reason: r.reason, initiatedBy: r.initiated_by, initiatedAt: r.initiated_at }));
+  const mine = new Map<Kind, boolean>();
+  const may = async (r: { kind: Kind; initiated_by: string }) => {
+    const approvers = KINDS[r.kind]?.approvers ?? [];
+    if (!holdsAny(roles, approvers)) return false;
+    if (r.initiated_by !== personId) return true;
+    if (!mine.has(r.kind)) mine.set(r.kind, await soleHolder(db, personId, approvers));
+    return mine.get(r.kind)!;
+  };
+  const allowed = [];
+  for (const r of rows) if (await may(r)) allowed.push(r);
+  return allowed.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, payload: r.payload, reason: r.reason, initiatedBy: r.initiated_by, initiatedAt: r.initiated_at }));
 }
 
 /** Marks requests nobody answered in time as expired. Run daily (the scheduled-jobs issue wires it in). */

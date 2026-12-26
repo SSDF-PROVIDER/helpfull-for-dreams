@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
+import { soleHolder } from "./two-person";
 import { startBillClock } from "./bills";
 import { payeeFor } from "./bank";
 import type { Payee } from "./bank";
@@ -280,12 +281,14 @@ async function markConfirmed(db: Db, pay: PaymentRow, via: { by: string | null; 
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "payment.confirmed", entityType: "payment", entityId: pay.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : pay.ref }, keys);
 }
 
-/** A second person confirms the payment left the fund's bank account. The person who paid cannot. */
+/** A second person confirms the payment left the fund's bank account. The person who paid cannot, unless they are the only sponsor (one-owner mode). */
 export async function confirmPayment(pool: Pool, p: { paymentId: string; confirmedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await withTransaction(pool, async (db) => {
     const pay = await lockUnconfirmed(db, p.paymentId);
-    if (pay.paid_by === p.confirmedBy) throw new PaymentError("same_person", "A different person must confirm a payment you recorded");
+    const alone = pay.paid_by === p.confirmedBy;
+    if (alone && !(await soleHolder(db, p.confirmedBy, ["sponsor"]))) throw new PaymentError("same_person", "A different person must confirm a payment you recorded");
     await markConfirmed(db, pay, { by: p.confirmedBy }, now, keys);
+    if (alone) await appendAudit(db, { actorPersonId: p.confirmedBy, actorRole: "sponsor", action: "payment.confirmed_alone", entityType: "payment", entityId: pay.id, reason: "the only sponsor recorded and confirmed it" }, keys);
   });
 }
 
@@ -304,10 +307,11 @@ export async function listPayments(db: Db, viewer: string, opts: { status?: "unc
   const { rows } = await db.query<PaymentRow>(
     `SELECT ${PCOLS} FROM payments WHERE ($1::text IS NULL OR status = $1) ORDER BY recorded_at DESC, ref DESC LIMIT $2`, [opts.status ?? null, Math.min(opts.limit ?? 100, 500)],
   );
+  const alone = await soleHolder(db, viewer, ["sponsor"]);
   return rows.map((r) => ({
     id: r.id, ref: r.ref, claimId: r.claim_id, trancheNo: r.tranche_no, amountPaise: Number(r.amount_paise), mode: r.mode, utr: r.utr, paidOn: r.paid_on,
     fromAccount: r.from_account, status: r.status, paidBy: r.paid_by, recordedAt: r.recorded_at, confirmedVia: r.confirmed_via, confirmedAt: r.confirmed_at,
-    canConfirm: r.status === "unconfirmed" && r.paid_by !== viewer,
+    canConfirm: r.status === "unconfirmed" && (r.paid_by !== viewer || alone),
   }));
 }
 
