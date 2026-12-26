@@ -27,7 +27,7 @@ export class LaterSupportError extends DomainError {
 }
 
 /** Statuses a claim has once the fund approved it (in full or in part); later support is proposed on one of these. */
-const AFTER_APPROVAL = ["approved", "auto_approved", "waiting_for_funds", "ready_to_pay", "paid_unconfirmed", "paid", "payment_returned",
+export const AFTER_APPROVAL: readonly string[] = ["approved", "auto_approved", "waiting_for_funds", "ready_to_pay", "paid_unconfirmed", "paid", "payment_returned",
   "bill_overdue", "bill_submitted", "bill_verified", "awaiting_completion_proof", "proof_submitted", "proof_overdue", "settled"];
 /** A claim that still stands (not refused, cancelled or expired): one per approved later support. */
 const LIVE = "c.status NOT IN ('rejected', 'cancelled', 'expired')";

@@ -139,6 +139,26 @@ describe.skipIf(!hasDb)("requirements v1.1: the rest", () => {
       await expect(db.query("UPDATE instalment_date_changes SET reason = 'x' WHERE claim_id = $1", [id])).rejects.toThrow(/never changed/);
     });
 
+    it("a course closed after its proof never came gives back only what was still set aside", async () => {
+      const student = await payableStudent();
+      const category = await categoryWith(db, { maxRupees: 10_000, claimTypes: COURSE_TYPES });
+      const draft = await saveDraft(db, { studentPersonId: student, categoryId: category, claimType: "staged", amountPaise: rupees(1_000), purpose: "Short course", courseEndDate: courseEnd(150),
+        instalments: [{ dueOn: date(140), amountPaise: rupees(600) }, { dueOn: date(170), amountPaise: rupees(400) }] }, new Date(), k);
+      const id = draft.claim.id;
+      await submitDraft(db, { claimId: id, studentPersonId: student, declarationVersion: CURRENT_DECLARATION, accepted: true }, new Date(), k);
+      await approve(id);
+      await addToPool(db, rupees(1_000));
+      await db.query("UPDATE claims SET status = 'cancelled' WHERE status = 'waiting_for_funds'");
+      await withTransaction(db, (c) => fundApprovedClaim(c, { claimId: id, actor: { kind: "system" } }, new Date(), k));
+      await pay(id, rupees(600), day(135));
+      expect(await status(id)).toBe("awaiting_completion_proof");
+      const free = (await poolSummary(db)).availablePaise;
+      await moveClaim(db, { claimId: id, to: "proof_overdue", actor: { kind: "system" } }, day(200), k);
+      await moveClaim(db, { claimId: id, to: "written_off", actor: { kind: "system" } }, day(200), k);
+      expect((await sourceBalances(db, "claim", id)).reserved ?? 0).toBe(0);
+      expect((await poolSummary(db)).availablePaise - free).toBe(rupees(400)); // the last part only; the paid part stays paid
+    });
+
     it("a schedule is checked when saved, and kept only on a course", async () => {
       const student = (await makeStudent(db)).personId;
       const category = await categoryWith(db, { maxRupees: 50_000, claimTypes: COURSE_TYPES });

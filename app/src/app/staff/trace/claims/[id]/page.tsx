@@ -12,7 +12,7 @@ import { getClaim } from "@/lib/claims";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { planOf } from "@/lib/instalments";
-import { laterSupportForClaim } from "@/lib/later-support";
+import { AFTER_APPROVAL, laterSupportForClaim } from "@/lib/later-support";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
 import { accessOf } from "@/lib/review";
@@ -42,7 +42,8 @@ export default async function ClaimTracePage({ params }: { params: Promise<{ id:
   const later = sponsor ? await laterSupportForClaim(getPool(), c.id) : [];
   const decided = c.amountApprovedPaise !== null;
   const beingPaid = !["draft", "rejected", "cancelled", "expired", "settled", "returned", "adjusted", "written_off"].includes(c.status);
-  const canPropose = sponsor && decided && !health && !["rejected", "cancelled", "expired", "returned", "adjusted", "written_off"].includes(c.status);
+  // Any claim the fund approved, by a person or automatically (an automatic approval stores no approved amount).
+  const canPropose = sponsor && !health && AFTER_APPROVAL.includes(c.status);
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={t("Trace: {ref}", { ref: c.ref })} subtitle={t("Everything that happened to this claim, oldest first.")} />

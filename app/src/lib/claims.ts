@@ -81,8 +81,12 @@ async function writeEvent(db: Db, claimId: string, from: ClaimStatus | null, to:
 }
 
 /** Entering one of these gives any money set aside for the claim back to the pool (#61). */
-// Closing a course whose proof never came also releases what was set aside for its last institute date (v1.1).
-export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds", "returned", "adjusted", "written_off"];
+export const RELEASES_RESERVATION: readonly ClaimStatus[] = ["cancelled", "expired", "waiting_for_funds"];
+/**
+ * Closing a claim that was paid in part (a course on institute dates whose proof never came, v1.1) gives back what was
+ * still set aside for it. Unlike the list above, a deduction already taken off its payment stays taken: that money was paid.
+ */
+const CLOSE_RELEASES_ONLY: readonly ClaimStatus[] = ["returned", "adjusted", "written_off"];
 
 /** A student starts a claim. It is a DRAFT (expires after the draft days) under the category's current version. */
 export async function createDraft(
@@ -148,6 +152,9 @@ export async function transition(
     const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
     if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}` }, now);
     await (await import("./recovery")).undoTakings(db, c.id, now); // a deduction taken from it is owed again (#73)
+  } else if (CLOSE_RELEASES_ONLY.includes(p.to)) {
+    const held = (await sourceBalances(db, "claim", c.id)).reserved ?? 0;
+    if (held > 0) await release(db, { amountPaise: held, sourceType: "claim", sourceId: c.id, ref: c.ref, createdBy: actorPerson(p.actor), memo: `claim ${p.to}: the part not paid` }, now);
   }
   await writeEvent(db, c.id, c.status, p.to, p.actor, p.reason ?? null, now, keys);
   await (await import("./assignment")).afterTransition(db, c.id, c.status, p.to, now);
