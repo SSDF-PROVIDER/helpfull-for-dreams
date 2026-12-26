@@ -208,7 +208,7 @@ export async function submitDraft(
     const started = await getDraftView(db, claim.id, p.studentPersonId);
     // A claim is judged by the category as it is when it is SUBMITTED (like the rules): a Max or flag changed while the draft sat
     // open applies, and the claim then keeps this version. A category retired meanwhile, or one that no longer allows this kind, stops it here.
-    const category = await versionForNewClaim(db, started.category.categoryId, claim.claimType);
+    const category = await versionForNewClaim(db, started.category.categoryId, claim.claimType, now);
     const view = { ...started, category };
     // The live checks again, inside the transaction: the student may have been blocked since they opened the form.
     const blocks = blocksFor(await blockFacts(db, p.studentPersonId, now), { claimType: claim.claimType, emergency: view.category.emergency });

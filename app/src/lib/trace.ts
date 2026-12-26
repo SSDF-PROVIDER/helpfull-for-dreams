@@ -117,11 +117,13 @@ export async function claimTrace(db: Db, viewer: TraceViewer, claimId: string, k
   const items: TraceItem[] = [];
 
   // The claim's timeline: status changes, assignments, clocks, post-checks.
-  const events = (await db.query<{ occurred_at: Date; kind: string; from_status: ClaimStatus | null; to_status: ClaimStatus | null; actor_person_id: string | null; actor_role: string; reason: string | null }>(
-    "SELECT occurred_at, kind, from_status, to_status, actor_person_id, actor_role, reason FROM claim_events WHERE claim_id = $1 ORDER BY id", [claimId])).rows;
+  const events = (await db.query<{ occurred_at: Date; kind: string; from_status: ClaimStatus | null; to_status: ClaimStatus | null; actor_person_id: string | null; actor_role: string; reason: string | null; pool_free_paise: string | null }>(
+    "SELECT occurred_at, kind, from_status, to_status, actor_person_id, actor_role, reason, pool_free_paise FROM claim_events WHERE claim_id = $1 ORDER BY id", [claimId])).rows;
   for (const e of events) {
     const text = e.kind === "status" ? `${e.from_status ? `${STATUS_LABELS[e.from_status]} → ` : ""}${STATUS_LABELS[e.to_status!]}` : e.kind === "assignment" ? "Assigned" : e.kind.replaceAll("_", " ");
-    items.push({ at: e.occurred_at, kind: e.kind === "assignment" ? "assignment" : "claim", text, by: await who(e.actor_person_id, e.actor_role), detail: e.reason });
+    // A decision shows the money free in the pool when it was made (requirements v1.1, FR-14).
+    const free = e.pool_free_paise === null ? null : `pool free then: ${formatRupees(Number(e.pool_free_paise))}`;
+    items.push({ at: e.occurred_at, kind: e.kind === "assignment" ? "assignment" : "claim", text, by: await who(e.actor_person_id, e.actor_role), detail: [e.reason, free].filter(Boolean).join(" · ") || null });
   }
 
   // Documents: each version, its fingerprint and who uploaded it.

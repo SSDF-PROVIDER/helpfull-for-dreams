@@ -60,6 +60,7 @@ describe.skipIf(!hasDb)("two-person actions (#23)", () => {
     await expect(approveAndExecute(db, { id, approvedBy: both }, ok, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
     await expect(approveAndExecute(db, { id: await ask(both, "rules.change"), approvedBy: both }, ok, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
     // creating a sponsor needs two OWNERS: a second role on the same person does not help
+    await makeStaff(db, "owner"); // another owner exists, so one-owner mode (see one-owner-mode.db.test.ts) does not apply
     const idSponsor = await ask(both, "staff.create_sponsor");
     await expect(approveAndExecute(db, { id: idSponsor, approvedBy: both }, ok, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
     await expect(approveAndExecute(db, { id: idSponsor, approvedBy: other }, ok, new Date(), k)).rejects.toMatchObject({ code: "not_authorized_to_approve" }); // a sponsor is not an owner
@@ -70,7 +71,7 @@ describe.skipIf(!hasDb)("two-person actions (#23)", () => {
   it("the database refuses an approval by the person who asked, even if the code is bypassed", async () => {
     const a = await makeStaff(db, "sponsor");
     const id = await ask(a);
-    await expect(db.query("UPDATE two_person_actions SET status = 'executed', decided_by = initiated_by WHERE id = $1", [id])).rejects.toThrow(/check/i);
+    await expect(db.query("UPDATE two_person_actions SET status = 'executed', decided_by = initiated_by WHERE id = $1", [id])).rejects.toThrow(/second, different person/);
   });
 
   it("only the right roles can ask and approve", async () => {

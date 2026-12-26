@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { appendAudit } from "./audit";
+import { soleHolder } from "./two-person";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
@@ -137,12 +138,14 @@ async function markConfirmed(db: Db, d: DonationRow, via: { by: string | null; s
   await appendAudit(db, { actorPersonId: via.by, actorRole: via.by ? "sponsor" : "system", action: "donation.confirmed", entityType: "donation", entityId: d.id, reason: via.statementLineId ? `statement line ${via.statementLineId}` : d.ref }, keys);
 }
 
-/** A second person confirms the money is in the bank. The person who recorded it cannot. */
+/** A second person confirms the money is in the bank. The person who recorded it cannot, unless they are the only sponsor (one-owner mode). */
 export async function confirmDonation(pool: Pool, p: { id: string; confirmedBy: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
   await withTransaction(pool, async (db) => {
     const d = await lockUnconfirmed(db, p.id);
-    if (d.recorded_by === p.confirmedBy) throw new DonationError("same_person", "A different person must confirm a donation you recorded");
+    const alone = d.recorded_by === p.confirmedBy;
+    if (alone && !(await soleHolder(db, p.confirmedBy, ["sponsor"]))) throw new DonationError("same_person", "A different person must confirm a donation you recorded");
     await markConfirmed(db, d, { by: p.confirmedBy }, now, keys);
+    if (alone) await appendAudit(db, { actorPersonId: p.confirmedBy, actorRole: "sponsor", action: "donation.confirmed_alone", entityType: "donation", entityId: d.id, reason: "the only sponsor recorded and confirmed it" }, keys);
   });
   // New money in the pool: claims waiting for funds are served at once (Emergency first).
   await processFundsQueue(pool, now, keys);
@@ -191,12 +194,13 @@ export async function listDonations(db: Db, viewer: string, opts: { status?: Don
     `SELECT ${COLUMNS} FROM donations WHERE ($1::text IS NULL OR status = $1) ORDER BY recorded_at DESC, ref DESC LIMIT $2`,
     [opts.status ?? null, Math.min(opts.limit ?? 100, 500)],
   );
+  const alone = await soleHolder(db, viewer, ["sponsor"]);
   const out: Donation[] = [];
   for (const r of rows) {
     out.push({
       id: r.id, ref: r.ref, donorName: await donorName(db, r.donor_person_id, keys), amountPaise: Number(r.amount_paise), mode: r.mode,
       bankReference: r.bank_reference, receivedOn: r.received_on, status: r.status, recordedBy: r.recorded_by,
-      confirmedVia: r.confirmed_via, confirmedAt: r.confirmed_at, canConfirm: r.status === "unconfirmed" && r.recorded_by !== viewer,
+      confirmedVia: r.confirmed_via, confirmedAt: r.confirmed_at, canConfirm: r.status === "unconfirmed" && (r.recorded_by !== viewer || alone),
     });
   }
   return out;

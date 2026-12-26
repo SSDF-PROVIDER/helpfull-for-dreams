@@ -13,6 +13,7 @@ import { currentPause, dailyLimit } from "@/lib/payment-safety";
 import { listPayments, readyToPay } from "@/lib/payments";
 import { listUnaccounted } from "@/lib/recovery";
 import { listPendingApprovals } from "@/lib/staff-admin";
+import { soleHolder } from "@/lib/two-person";
 import { statementOverview } from "@/lib/statements";
 import { bankChecks } from "@/lib/bank";
 
@@ -28,13 +29,20 @@ export default async function MoneyOverview() {
     listPayments(db, p.personId, { status: "unconfirmed", limit: 500 }), listDonations(db, p.personId, { status: "unconfirmed", limit: 500 }), listUnaccounted(db),
     listReturned(db), bankChecks(db), listPendingApprovals(db, p.personId), statementOverview(db),
   ]);
+  const alone = await soleHolder(db, p.personId, ["sponsor"]);
   const payable = ready.filter((r) => r.hold === null).length;
   return (
     <MoneyFrame p={p} current="/staff/sponsor/money" title={t("Money")} subtitle={t("The pool, what is waiting to be paid, and anything that needs you today.")}>
+      {alone ? (
+        <Alert kind="info" title={t("One-owner mode is on")}>
+          <p>{t("You are the only sponsor, so you can give the second step yourself: confirm your own payments and donations, and approve your own requests under Waiting for you. Each one is recorded as done alone.")}</p>
+          <p>{t("It turns off by itself when a second sponsor finishes setting up. Uploading the bank statement still confirms payments and donations for you.")}</p>
+        </Alert>
+      ) : null}
       {pause ? (
         <Alert kind="error" title={t("All payments are paused")}>
           <p>{t("Paused on {when}. Reason: {reason}", { when: fmtDate(pause.pausedAt), reason: pause.reason })}</p>
-          <p>{t("Resuming needs two sponsors: you ask here, and a different sponsor approves it under Waiting for you.")}</p>
+          <p>{alone ? t("To resume, ask here, then approve it yourself under Waiting for you.") : t("Resuming needs two sponsors: you ask here, and a different sponsor approves it under Waiting for you.")}</p>
         </Alert>
       ) : null}
       {!ledger.ok ? <Alert kind="error" title={t("The ledger does not add up")}><ul>{ledger.problems.map((x) => <li key={x}>{x}</li>)}</ul></Alert> : null}
@@ -66,7 +74,7 @@ export default async function MoneyOverview() {
         </Card>
         <Card title={pause ? t("Resume payments") : t("Emergency stop")}>
           {pause ? (
-            <ApiForm endpoint="/api/money/pause/resume" submitLabel={t("Ask to resume payments")} success={t("Asked. A different sponsor approves it under Waiting for you.")} fields={[
+            <ApiForm endpoint="/api/money/pause/resume" submitLabel={t("Ask to resume payments")} success={t("Asked. A different sponsor approves it under Waiting for you. If you are the only sponsor, approve it yourself there.")} fields={[
               { name: "reason", label: t("Why it is safe to resume"), type: "textarea", required: true, maxLength: 500 },
             ]} />
           ) : (

@@ -7,7 +7,7 @@
  */
 export const CLAIM_STATUSES = [
   "draft", "submitted", "flagged", "auto_approved", "awaiting_approver", "info_requested", "rejected", "appealed",
-  "partly_approved", "awaiting_second_approval", "approved",
+  "partly_approved", "awaiting_second_approval", "approved", "deferred",
   // money (Phase 4)
   "waiting_for_funds", "ready_to_pay", "paid_unconfirmed", "paid", "payment_returned",
   // bills and course proof (Phase 5)
@@ -26,7 +26,9 @@ export const TRANSITIONS: Readonly<Record<ClaimStatus, readonly ClaimStatus[]>> 
   submitted: ["flagged", "auto_approved", "awaiting_approver", "cancelled"],
   flagged: ["awaiting_approver", "cancelled"],
   auto_approved: ["waiting_for_funds", "ready_to_pay", "cancelled"],
-  awaiting_approver: ["info_requested", "rejected", "partly_approved", "approved", "awaiting_second_approval", "cancelled"],
+  awaiting_approver: ["info_requested", "rejected", "partly_approved", "approved", "awaiting_second_approval", "deferred", "cancelled"],
+  // Decided later (requirements v1.1, FR-06): on the date the decider chose it is waiting for an approver again, by itself.
+  deferred: ["awaiting_approver", "cancelled"],
   info_requested: ["awaiting_approver", "cancelled", "expired"],
   rejected: ["appealed"],
   appealed: ["rejected", "partly_approved", "approved", "awaiting_second_approval", "cancelled"],
@@ -95,7 +97,7 @@ export const isTimed = (s: ClaimStatus): s is TimedStatus => s in TIMERS;
 export const STATUS_LABELS: Record<ClaimStatus, string> = {
   draft: "Draft", submitted: "Submitted", flagged: "Being checked", auto_approved: "Approved", awaiting_approver: "Waiting for an approver",
   info_requested: "More information needed", rejected: "Rejected", appealed: "Appeal under review", partly_approved: "Part approved: your reply needed",
-  awaiting_second_approval: "Waiting for a second approval", approved: "Approved", waiting_for_funds: "Approved: waiting for funds",
+  awaiting_second_approval: "Waiting for a second approval", approved: "Approved", deferred: "Decision deferred", waiting_for_funds: "Approved: waiting for funds",
   ready_to_pay: "Ready to pay", paid_unconfirmed: "Paid (being confirmed)", paid: "Paid", payment_returned: "Payment returned: check your bank details",
   bill_overdue: "Bill overdue", bill_submitted: "Bill submitted", bill_verified: "Bill verified", awaiting_completion_proof: "Waiting for completion proof",
   proof_submitted: "Proof submitted", proof_overdue: "Completion proof overdue", settled: "Settled", returned: "Money returned", adjusted: "Adjusted",

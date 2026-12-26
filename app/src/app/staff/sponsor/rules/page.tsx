@@ -48,7 +48,7 @@ export default async function FundRules() {
                 {a.reason ? <p className="muted">{t("Reason given:")} {a.reason}</p> : null}
                 <div className="row">
                   <ActionButton endpoint={`/api/settings/${a.id}/approve`} label={t("Approve")} successText={t("Approved. The new rules apply now.")} />
-                  <ActionButton endpoint={`/api/settings/${a.id}/reject`} label={t("Reject")} variant="secondary" askReason successText={t("Rejected.")} />
+                  {a.initiatedBy !== p.personId ? <ActionButton endpoint={`/api/settings/${a.id}/reject`} label={t("Reject")} variant="secondary" askReason successText={t("Rejected.")} /> : null /* your own request (one-owner mode): approve it or let it expire */}
                 </div>
               </div>
             ))}
@@ -61,7 +61,7 @@ export default async function FundRules() {
           { header: t("Change"), cell: (k) => (
             <details className="more">
               <summary>{t("Propose a change")}</summary>
-              <ApiForm endpoint="/api/settings/propose" submitLabel={t("Ask for approval")} success={t("Sent. A different sponsor now has to approve it.")} nest={{ changes: [k] }} fields={[
+              <ApiForm endpoint="/api/settings/propose" submitLabel={t("Ask for approval")} success={t("Sent. A different sponsor now has to approve it. If you are the only sponsor, approve it yourself under Waiting for you.")} nest={{ changes: [k] }} fields={[
                 valueField(k, rules.values[k]),
                 { name: "reason", label: t("Why is it changing?"), type: "textarea", required: true, maxLength: 500 },
               ]} />

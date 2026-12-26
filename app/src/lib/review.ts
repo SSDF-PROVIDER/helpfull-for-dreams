@@ -17,6 +17,8 @@ import type { ClaimRequest } from "./claim-lists";
 import { claimFlags } from "./fraud";
 import type { ClaimFlag } from "./fraud";
 import { priorDeciders } from "./appeals";
+import { soleHolder } from "./two-person";
+import { addIstDays, istDate, istDayRange } from "./time";
 import { assignClaim, firstApprover } from "./assignment";
 import { fundApprovedClaim } from "./funds";
 import { rsText } from "./money";
@@ -68,7 +70,12 @@ export type Decision =
   | { kind: "approve_part"; amountPaise: number; note: string }
   | { kind: "reject"; reason: RejectReason; note: string }
   | { kind: "ask_info"; question: string }
-  | { kind: "conflict"; note: string };
+  | { kind: "conflict"; note: string }
+  /** Decide later (requirements v1.1, FR-06): back in the queue at the start of `until` (India date, YYYY-MM-DD). */
+  | { kind: "defer"; until: string; note: string };
+
+/** How far ahead a decision may be deferred. */
+export const DEFER_MAX_DAYS = 90;
 
 export interface Dashboard {
   emergency: number; queue: number; secondApprovals: number; bills: number; appeals: number;
@@ -136,9 +143,11 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   }
   if (!who.roles.includes("sponsor")) return null;
   if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'sponsor' AND status = 'active'", [who.personId])).rows.length === 0) return null;
-  if (c.status === "awaiting_second_approval") return assignee === null && (await firstApprover(db, c.id)) !== who.personId ? "sponsor" : null;
+  // One-owner mode: the only sponsor gives a second approval or decides an appeal even after deciding before.
+  const alone = async () => soleHolder(db, who.personId, ["sponsor"]);
+  if (c.status === "awaiting_second_approval") return assignee === null && ((await firstApprover(db, c.id)) !== who.personId || (await alone())) ? "sponsor" : null;
   // An appeal no approver holds: a sponsor who made no earlier decision on the claim (#51).
-  if (c.status === "appealed") return assignee === null && !(await priorDeciders(db, c.id)).includes(who.personId) ? "sponsor" : null;
+  if (c.status === "appealed") return assignee === null && (!(await priorDeciders(db, c.id)).includes(who.personId) || (await alone())) ? "sponsor" : null;
   if (DECIDABLE.includes(c.status) && assignee === null && (await latestRouting(db, c.id))?.route === "sponsor") return "sponsor";
   // A staged course's completion proof is verified by a sponsor (#74): they open the claim to see the proof.
   if (c.status === "proof_submitted" && c.claimType === "staged") return "sponsor";
@@ -162,8 +171,8 @@ export async function sponsorQueue(db: Db, sponsorPersonId: string): Promise<{ i
        FROM claims c JOIN category_versions v ON v.id = c.category_version_id
       WHERE c.assigned_approver_id IS NULL
         AND ((c.status = ANY($1) AND c.status <> 'appealed' AND (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'sponsor')
-          OR (c.status = 'appealed' AND NOT EXISTS (SELECT 1 FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.actor_person_id = $2 AND e.actor_role IN ('approver', 'sponsor')))
-          OR (c.status = 'awaiting_second_approval' AND (SELECT e.actor_person_id FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.to_status = 'awaiting_second_approval' ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM $2))
+          OR (c.status = 'appealed' AND (sole_holder($2, ARRAY['sponsor']::user_role[]) OR NOT EXISTS (SELECT 1 FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.actor_person_id = $2 AND e.actor_role IN ('approver', 'sponsor'))))
+          OR (c.status = 'awaiting_second_approval' AND (sole_holder($2, ARRAY['sponsor']::user_role[]) OR (SELECT e.actor_person_id FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status' AND e.to_status = 'awaiting_second_approval' ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM $2)))
       ORDER BY v.emergency DESC, c.submitted_at, c.ref LIMIT 200`, [DECIDABLE, sponsorPersonId],
   );
   return rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, emergency: r.emergency, amountPaise: r.amount === null ? null : Number(r.amount), categoryName: r.name, submittedAt: r.submitted_at, course: isCourseClaim({ claimType: r.claim_type as ClaimType }, { claimTypes: r.claim_types as ClaimType[] }) }));
@@ -252,7 +261,7 @@ export async function acceptPartial(pool: Pool, p: { claimId: string; studentPer
 export async function decideClaim(pool: Pool, p: { claimId: string; decision: Decision } & Decider, now = new Date(), keys: Keys = getKeys()): Promise<Decided> {
   const d = p.decision;
   // The inputs are checked before anything is locked.
-  const note = d.kind === "approve" ? null : d.kind === "ask_info" ? text(d.question, "your question") : d.kind === "reject" ? text(d.note, "why it is rejected") : text(d.note, d.kind === "conflict" ? "what the conflict is" : "why only part is approved");
+  const note = d.kind === "approve" ? null : d.kind === "ask_info" ? text(d.question, "your question") : d.kind === "reject" ? text(d.note, "why it is rejected") : text(d.note, d.kind === "conflict" ? "what the conflict is" : d.kind === "defer" ? "why it is deferred" : "why only part is approved");
   if (d.kind === "reject" && !(d.reason in REJECT_REASONS)) throw new ReviewError("invalid", "Choose a reason from the list");
   if (d.kind === "approve_part" && (!Number.isSafeInteger(d.amountPaise) || d.amountPaise <= 0)) throw new ReviewError("invalid", "Enter the amount to approve");
 
@@ -263,7 +272,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     const second = c.status === "awaiting_second_approval";
     if (!second && !DECIDABLE.includes(c.status)) throw new ReviewError("not_waiting", "This claim is not waiting for a decision", 409);
     // An appeal is never decided by someone who decided the claim before, however it reached them (#51).
-    if (c.status === "appealed" && (await priorDeciders(db, c.id)).includes(p.personId)) throw new ReviewError("same_person", "You decided this claim before; its appeal is decided by someone else", 403);
+    if (c.status === "appealed" && (await priorDeciders(db, c.id)).includes(p.personId) && !(as === "sponsor" && (await soleHolder(db, p.personId, ["sponsor"])))) throw new ReviewError("same_person", "You decided this claim before; its appeal is decided by someone else", 403);
     if (as === "approver") {
       const a = await getApprover(db, p.personId, { lock: true });
       if (!a) throw new ApproverError("not_approver", "You are not an approver");
@@ -273,7 +282,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     const actor = { kind: "staff" as const, personId: p.personId, role: as };
     const requested = c.amountRequestedPaise!;
     const vars = { claim: c.ref };
-    const tell = async (template: "claim.approved" | "claim.partly_approved" | "claim.rejected" | "claim.info_requested", extra: Record<string, string>) =>
+    const tell = async (template: "claim.approved" | "claim.partly_approved" | "claim.rejected" | "claim.info_requested" | "claim.deferred", extra: Record<string, string>) =>
       notify(db, { personId: c.studentPersonId, template, vars: { ...vars, ...extra }, dedupeKey: `${template}:${c.id}:${now.getTime()}` }, now);
     /** Approved in full: funded at once (or queued for funds). */
     const approveInFull = async (amount: number): Promise<Decided> => {
@@ -300,7 +309,7 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     if (second) {
       // The second person confirms or rejects what the first approved; they never change it.
       if (d.kind !== "approve" && d.kind !== "reject") throw new ReviewError("invalid", "A second approval confirms or rejects the first decision");
-      if ((await firstApprover(db, c.id)) === p.personId) throw new ReviewError("same_person", "You gave the first approval; a different person gives the second", 403);
+      if ((await firstApprover(db, c.id)) === p.personId && !(as === "sponsor" && (await soleHolder(db, p.personId, ["sponsor"])))) throw new ReviewError("same_person", "You gave the first approval; a different person gives the second", 403);
       if (d.kind === "reject") return reject();
       const amount = c.amountApprovedPaise!;
       if (as === "approver") await assertMayApprove(db, p.personId, amount, now);
@@ -320,6 +329,14 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
       return { status: "info_requested", amountApprovedPaise: null };
     }
     if (d.kind === "reject") return reject();
+    if (d.kind === "defer") {
+      if (c.status === "appealed") throw new ReviewError("not_waiting", "An appeal is decided as it stands: approve, approve part or reject it", 409);
+      const day = istDayRange(d.until);
+      if (!day || d.until <= istDate(now) || day.from > addIstDays(now, DEFER_MAX_DAYS)) throw new ReviewError("invalid", `Choose a date after today and at most ${DEFER_MAX_DAYS} days ahead`);
+      await transition(db, { claimId: c.id, to: "deferred", actor, reason: `until ${d.until}: ${note}`, timer: { dueAt: day.from, to: "awaiting_approver" } }, now, keys);
+      await tell("claim.deferred", { date: d.until, reason: note! });
+      return { status: "deferred", amountApprovedPaise: null };
+    }
 
     const amount = d.kind === "approve" ? requested : d.amountPaise;
     if (d.kind === "approve_part" && amount >= requested) throw new ReviewError("invalid", "A part approval is less than the amount asked for; to approve all of it, approve");

@@ -32,6 +32,8 @@ export function categoryFields(from?: CategoryData): FieldDef[] {
     { name: "allowStaged", label: t("Paid in two parts (a course)"), hint: t("For courses: a sponsor approves, part is paid now and the rest after proof of completion."), type: "checkbox", defaultValue: from?.claimTypes.includes("staged") ? "on" : undefined },
     { name: "health", label: t("Health claim"), hint: t("Documents can be opened only by approvers cleared for health."), type: "checkbox", defaultValue: from?.health ? "on" : undefined },
     { name: "emergency", label: t("Emergency"), hint: t("Never approved automatically; proof can follow within 7 days."), type: "checkbox", defaultValue: from?.emergency ? "on" : undefined },
+    { name: "openFrom", label: t("Takes claims from (optional)"), hint: t("Leave empty for no start date. Not for an Emergency category, which is always open."), type: "date", defaultValue: from?.openFrom ?? undefined, sendEmpty: true },
+    { name: "openUntil", label: t("Takes claims until (optional)"), hint: t("The last day new claims can be sent. Claims already made carry on."), type: "date", defaultValue: from?.openUntil ?? undefined, sendEmpty: true },
     { name: "reason", label: t("Why?"), type: "textarea", required: true, maxLength: 500 },
   ];
 }

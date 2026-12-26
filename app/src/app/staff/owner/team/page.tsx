@@ -21,7 +21,7 @@ export default async function Team() {
       <div className="stack">
         <Card title={t("Add a sponsor or admin")}>
           <p className="muted">{t("Another owner will see this request under 'Waiting for you'. Only when they approve is an invite created.")}</p>
-          <ApiForm endpoint="/api/owner/staff/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second owner now has to approve it.")} fields={[
+          <ApiForm endpoint="/api/owner/staff/propose" submitLabel={t("Ask for approval")} success={t("Sent. A second owner now has to approve it. If you are the only owner, approve it yourself under Waiting for you.")} fields={[
             { name: "name", label: t("Full name"), required: true, autoComplete: "off" },
             { name: "email", label: t("Email address"), type: "email", required: true, autoComplete: "off" },
             { name: "role", label: t("Role"), type: "select", required: true, options: [{ value: "sponsor", label: t("Sponsor (pays claims, sets rules)") }, { value: "admin", label: t("Admin (student records only)") }] },

@@ -7,6 +7,7 @@ import { ClaimRequestCard } from "@/components/claim-views";
 import { MessageList } from "@/components/message-list";
 import { netPaid } from "@/lib/bill-checks";
 import { claimNotes, isClaimId } from "@/lib/claims";
+import { REFLECTION_KEYS, REFLECTION_QUESTIONS, listReflections } from "@/lib/course-proof";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
@@ -42,6 +43,7 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
   const paid = billOpen ? await netPaid(getPool(), c.id) : null;
   const notes = billOpen || c.status === "bill_verified" ? await claimNotes(getPool(), c.id) : [];
   const proofReview = v.as === "sponsor" && c.status === "proof_submitted";
+  const reflections = proofReview ? await listReflections(getPool(), c.id) : [];
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={`${c.ref}: ${formatRupees(asked)}`} subtitle={`${v.categoryName} - ${t(c.claimType)} - ${t(STATUS_LABELS[c.status])}${v.dueAt ? ` - ${t("decide by {when}", { when: fmtDate(v.dueAt) })}` : ""}`} />
@@ -164,15 +166,22 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
       ) : null}
       {proofReview ? (
         <div className="stack" style={{ marginTop: "1rem" }}>
-          <Alert kind="info" title={t("Completion proof")}><p>{t("Open the completion certificate under Documents. Verifying it releases part 2 of the payment.")}</p></Alert>
+          <Alert kind="info" title={t("Completion proof")}><p>{t("The student may send a completion certificate (under Documents), a learning reflection (below), or both. Look for an honest effort to find and work on a gap, not marks or a certificate alone. Verifying releases part 2 of the payment.")}</p></Alert>
+          {reflections.map((r) => (
+            <Card key={r.submittedAt.toISOString()} title={t("Learning reflection, sent {when}", { when: fmtDate(r.submittedAt) })}>
+              {r.answers ? (
+                <dl>{REFLECTION_KEYS.map((k) => <div key={k}><dt><strong>{t(REFLECTION_QUESTIONS[k])}</strong></dt><dd style={{ whiteSpace: "pre-wrap" }}>{r.answers![k]}</dd></div>)}</dl>
+              ) : <p className="muted">{t("This reflection can no longer be read: the student's data was erased.")}</p>}
+            </Card>
+          ))}
           <div className="cols-2">
-            <Card title={t("The proof is good")}>
+            <Card title={t("It shows real effort")}>
               <ApiForm endpoint={`/api/sponsor/claims/${c.id}/proof-review`} submitLabel={t("Verify and release part 2")} success={t("Verified.")} then="redirect" redirectTo="/staff/sponsor/claims" fields={[
                 { name: "verified", label: "", type: "hidden", value: "true", bool: true },
                 { name: "note", label: t("Note (optional)"), type: "textarea", maxLength: 500 },
               ]} />
             </Card>
-            <Card title={t("The proof is not good enough")}>
+            <Card title={t("It is not enough yet")}>
               <ApiForm endpoint={`/api/sponsor/claims/${c.id}/proof-review`} submitLabel={t("Send back to the student")} variant="danger" success={t("Sent back.")} then="redirect" redirectTo="/staff/sponsor/claims" fields={[
                 { name: "verified", label: "", type: "hidden", value: "false", bool: true },
                 { name: "note", label: t("What is wrong"), type: "textarea", required: true, maxLength: 500 },
@@ -220,6 +229,16 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
               <ApiForm endpoint={endpoint} submitLabel={t("Ask the student")} variant="secondary" success={t("Sent to the student.")} then="redirect" redirectTo={back} fields={[
                 { name: "kind", label: "", type: "hidden", value: "ask_info" },
                 { name: "question", label: t("What do you need?"), type: "textarea", required: true, maxLength: 1000 },
+              ]} />
+            </Card>
+          ) : null}
+          {c.status !== "appealed" && !second ? (
+            <Card title={t("Decide later")}>
+              <p className="muted">{t("For example when the fund is short of money now, or the student's situation will be clearer soon. The claim comes back to this queue on the date you choose; the student is told why. No money is set aside meanwhile.")}</p>
+              <ApiForm endpoint={endpoint} submitLabel={t("Defer the decision")} variant="secondary" success={t("Deferred. The student has been told.")} then="redirect" redirectTo={back} fields={[
+                { name: "kind", label: "", type: "hidden", value: "defer" },
+                { name: "until", label: t("Look at it again on"), type: "date", required: true },
+                { name: "note", label: t("Why, in words the student will read"), type: "textarea", required: true, maxLength: 1000 },
               ]} />
             </Card>
           ) : null}
