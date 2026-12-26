@@ -48,7 +48,7 @@ export default async function FundRules() {
                 {a.reason ? <p className="muted">{t("Reason given:")} {a.reason}</p> : null}
                 <div className="row">
                   <ActionButton endpoint={`/api/settings/${a.id}/approve`} label={t("Approve")} successText={t("Approved. The new rules apply now.")} />
-                  <ActionButton endpoint={`/api/settings/${a.id}/reject`} label={t("Reject")} variant="secondary" askReason successText={t("Rejected.")} />
+                  {a.initiatedBy !== p.personId ? <ActionButton endpoint={`/api/settings/${a.id}/reject`} label={t("Reject")} variant="secondary" askReason successText={t("Rejected.")} /> : null /* your own request (one-owner mode): approve it or let it expire */}
                 </div>
               </div>
             ))}
