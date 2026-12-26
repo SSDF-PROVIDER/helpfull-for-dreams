@@ -19,14 +19,17 @@ const body = z.object({
   supportPeriod: z.enum(SUPPORT_PERIODS).optional(),
   min: money, typical: money, max: money,
   allowAdvance: z.boolean().optional(), allowStaged: z.boolean().optional(), health: z.boolean().optional(), emergency: z.boolean().optional(),
+  openFrom: z.string().max(10).optional(), openUntil: z.string().max(10).optional(), // "" is no date
 });
 
 // A sponsor proposes adding, changing, retiring or reopening a category. A different sponsor must approve it.
 export const POST = withPermission("rules.manage", async (req, { principal }) => {
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
-  const { op, categoryId, reason, min, typical, max, allowAdvance, allowStaged, ...rest } = parsed.data;
+  const { op, categoryId, reason, min, typical, max, allowAdvance, allowStaged, openFrom, openUntil, ...rest } = parsed.data;
   const data: Partial<CategoryData> = { ...rest };
+  if (openFrom !== undefined) data.openFrom = openFrom || null;
+  if (openUntil !== undefined) data.openUntil = openUntil || null;
   const bad: string[] = [];
   for (const [field, key, rupees] of [["Min", "minPaise", min], ["Typical", "typicalPaise", typical], ["Max", "maxPaise", max]] as const) {
     if (rupees === undefined) continue;

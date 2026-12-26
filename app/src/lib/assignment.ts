@@ -164,7 +164,8 @@ export async function assignClaim(db: Db, claimId: string, now: Date, keys: Keys
 export async function afterTransition(db: Db, claimId: string, from: ClaimStatus, to: ClaimStatus, now: Date): Promise<void> {
   if ((await db.query("SELECT 1 FROM claim_assignments WHERE claim_id = $1 AND ended_at IS NULL", [claimId])).rows.length === 0) {
     // The approver who asked is no longer available (their claims were handed back): the answer goes to another one now.
-    if (from === "info_requested" && to === "awaiting_approver") await assignClaim(db, claimId, now, getKeys());
+    // A deferred claim whose date has come is assigned again at once, like any new one (requirements v1.1, FR-06).
+    if ((from === "info_requested" || from === "deferred") && to === "awaiting_approver") await assignClaim(db, claimId, now, getKeys());
     return;
   }
   if (to === "info_requested") return; // waiting for the student; the same approver gets the answer

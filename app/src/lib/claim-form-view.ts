@@ -3,7 +3,7 @@ import { periodPhrase } from "@/components/category-fields";
 import { t } from "@/i18n";
 import { allowanceForAll } from "./allowance";
 import type { Allowance } from "./allowance";
-import { listCategories } from "./categories";
+import { listCategories, openState } from "./categories";
 import type { CategoryVersion } from "./categories";
 import { blockFacts, blocksFor } from "./claim-checks";
 import type { BlockFacts } from "./claim-checks";
@@ -16,11 +16,13 @@ import { lastDayBefore } from "./time";
 import { isCourseCategory } from "./domain";
 
 /** A category as the claim form shows it to this student: what is left of it and which kinds of claim are blocked now. */
-export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowance: Allowance): WizardCategory {
+export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowance: Allowance, now = new Date()): WizardCategory {
   const blocked: WizardCategory["blocked"] = {};
+  const window = openState(c, now); // outside its dates a category takes no new claims (requirements v1.1, FR-03)
   for (const type of c.claimTypes) {
     const blocks = blocksFor(facts, { claimType: type, emergency: c.emergency });
-    if (blocks.length > 0) blocked[type] = blocks.map((b) => b.message).join(" ");
+    if (!window.open) blocked[type] = `${t("This category is not taking claims now.")} ${window.why}.`;
+    else if (blocks.length > 0) blocked[type] = blocks.map((b) => b.message).join(" ");
   }
   return {
     id: c.categoryId, name: c.name, group: c.group, description: c.description, period: periodPhrase(c.supportPeriod), maxText: formatRupees(c.maxPaise),
@@ -36,7 +38,7 @@ export async function loadWizardContext(db: Db, studentPersonId: string, now = n
   const [categories, facts, rules] = await Promise.all([listCategories(db), blockFacts(db, studentPersonId, now), currentRuleSet(db)]);
   const allowance = await allowanceForAll(db, studentPersonId, categories, now);
   const terms: WizardTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days, emergencyProofDays: rules.values.emergency_proof_days };
-  return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!)), allowance, facts, terms };
+  return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!, now)), allowance, facts, terms };
 }
 
 /** A saved draft as the claim form needs it to carry on where the student stopped. */

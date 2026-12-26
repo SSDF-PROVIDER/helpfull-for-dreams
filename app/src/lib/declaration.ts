@@ -11,7 +11,14 @@ const DECLARATION = versionedText({
     "I understand that a false or repeated claim can lead to this and my other claims being refused, to money being returned, and to action by the college.",
     "I agree that the fund may check my documents and details with the college and the seller, and may keep my claim records for 8 years.",
   ],
-}, "2026-1");
+  // Requirements v1.1 (FR-18 and section 12): a claim is not an entitlement, and only a written approval is a promise.
+  "2026-2": [
+    "I declare that everything I have written in this claim, and every document I have attached, is true, and that the documents are my own or my family's and have not been changed.",
+    "I understand that sending this claim does not guarantee any money. The fund is voluntary and privately funded, and it decides on my needs, its other commitments and the money it has. Only the fund's approval, for the amount and conditions it states, is a promise to pay.",
+    "I understand that a false or repeated claim can lead to this and my other claims being refused, to money being returned, and to action by the college.",
+    "I agree that the fund may check my documents and details with the college and the seller, and may keep my claim records for 8 years.",
+  ],
+}, "2026-2");
 
 export const DECLARATIONS = DECLARATION.versions;
 export type DeclarationVersion = keyof typeof DECLARATIONS;

@@ -26,6 +26,7 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "student", event: "One-time code", templates: ["otp.verification", "otp.contact_change"], sms: true },
   { to: "student", event: "Claim submitted", templates: ["claim.submitted"], sms: false },
   { to: "student", event: "Information requested", templates: ["claim.info_requested"], sms: false },
+  { to: "student", event: "Decision deferred", templates: ["claim.deferred"], sms: false },
   { to: "student", event: "Approved, partly approved or rejected (also automatic approval)", templates: ["claim.approved", "claim.partly_approved", "claim.rejected"], sms: false },
   { to: "student", event: "Flagged for review", templates: ["claim.flagged"], sms: false },
   { to: "student", event: "Payment sent, with the UTR", templates: ["payment.sent"], sms: true },

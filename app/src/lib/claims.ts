@@ -9,7 +9,7 @@ import type { Keys } from "./crypto";
 import type { Db } from "./db-types";
 import type { ClaimType } from "./domain";
 import { DomainError } from "./domain-error";
-import { release, sourceBalances } from "./ledger";
+import { poolSummary, release, sourceBalances } from "./ledger";
 import { academicYearEnd, studentClaimState } from "./lifecycle";
 import { nextReference } from "./references";
 import { ruleSetVersion, stampRuleVersion } from "./settings";
@@ -68,10 +68,14 @@ async function timerFor(db: Db, status: ClaimStatus, ruleVersion: number, now: D
   return { dueAt: deadlineAfterDays(now, rules.values[t.setting]), to: t.to };
 }
 
+/** Decisions on a claim: each saves the money free in the pool at that moment (requirements v1.1, FR-14). */
+export const DECISION_STATUSES: readonly ClaimStatus[] = ["auto_approved", "approved", "partly_approved", "awaiting_second_approval", "rejected", "deferred"];
+
 async function writeEvent(db: Db, claimId: string, from: ClaimStatus | null, to: ClaimStatus, actor: Actor, reason: string | null, now: Date, keys: Keys): Promise<void> {
+  const free = DECISION_STATUSES.includes(to) ? (await poolSummary(db)).availablePaise : null;
   await db.query(
-    "INSERT INTO claim_events (claim_id, kind, from_status, to_status, actor_person_id, actor_role, reason, occurred_at) VALUES ($1,'status',$2,$3,$4,$5,$6,$7)",
-    [claimId, from, to, actorPerson(actor), actorRole(actor), reason, now],
+    "INSERT INTO claim_events (claim_id, kind, from_status, to_status, actor_person_id, actor_role, reason, occurred_at, pool_free_paise) VALUES ($1,'status',$2,$3,$4,$5,$6,$7,$8)",
+    [claimId, from, to, actorPerson(actor), actorRole(actor), reason, now, free],
   );
   await appendAudit(db, { actorPersonId: actorPerson(actor), actorRole: actorRole(actor), action: `claim.${to}`, entityType: "claim", entityId: claimId, reason: from ? `${from} -> ${to}${reason ? `: ${reason}` : ""}` : reason }, keys);
 }
@@ -87,7 +91,7 @@ export async function createDraft(
   return withTransaction(pool, async (db) => {
     const state = await studentClaimState(db, p.studentPersonId, now);
     if (!state.eligible) throw new ClaimError("not_eligible", `You cannot claim now: ${state.reason}`);
-    const version = await versionForNewClaim(db, p.categoryId, p.claimType);
+    const version = await versionForNewClaim(db, p.categoryId, p.claimType, now);
     const ruleVersion = await stampRuleVersion(db);
     const timer = await timerFor(db, "draft", ruleVersion, now);
     const r = (await db.query<Row>(
@@ -105,7 +109,8 @@ export async function createDraft(
  * means: a reservation, a payment...). Throws, changing nothing, when the move is not on the map or not the actor's.
  */
 export async function transition(
-  db: Db, p: { claimId: string; to: ClaimStatus; actor: Actor; reason?: string | null; expectFrom?: ClaimStatus }, now = new Date(), keys: Keys = getKeys(),
+  db: Db, p: { claimId: string; to: ClaimStatus; actor: Actor; reason?: string | null; expectFrom?: ClaimStatus; timer?: { dueAt: Date; to: ClaimStatus } },
+  now = new Date(), keys: Keys = getKeys(),
 ): Promise<{ claim: Claim; from: ClaimStatus }> {
   const c = await getClaim(db, p.claimId, { lock: true });
   if (!c) throw new ClaimError("not_found", "Unknown claim");
@@ -126,14 +131,14 @@ export async function transition(
     if (c.amountRequestedPaise === null) throw new ClaimError("incomplete", "Enter the amount before submitting");
     const state = await studentClaimState(db, c.studentPersonId, now);
     if (!state.eligible) throw new ClaimError("not_eligible", `You cannot claim now: ${state.reason}`);
-    await versionForNewClaim(db, (await getCategoryVersion(db, c.categoryVersionId))!.categoryId, c.claimType); // the category may have been retired, or stopped allowing this kind of claim
+    await versionForNewClaim(db, (await getCategoryVersion(db, c.categoryVersionId))!.categoryId, c.claimType, now); // the category may have been retired (or closed), or stopped allowing this kind of claim
     // The claim is judged by the rules in force when it is submitted, and counts in that academic year.
     ruleVersion = await stampRuleVersion(db);
     const rules = (await ruleSetVersion(db, ruleVersion))!;
     vals.push(now, academicYearEnd(now, rules.values.academic_year_start_month), ruleVersion);
     sets.push(`submitted_at = $${vals.length - 2}`, `academic_year_end = $${vals.length - 1}`, `rule_version = $${vals.length}`);
   }
-  const timer = await timerFor(db, p.to, ruleVersion, now);
+  const timer = p.timer ?? await timerFor(db, p.to, ruleVersion, now); // a deferred claim's date is the decider's
   vals.push(timer?.dueAt ?? null, timer?.to ?? null);
   sets.push(`timer_due_at = $${vals.length - 1}`, `timer_to = $${vals.length}`);
   const r = (await db.query<Row>(`UPDATE claims SET ${sets.join(", ")} WHERE id = $1 RETURNING *`, vals)).rows[0]!;

@@ -232,6 +232,16 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
               ]} />
             </Card>
           ) : null}
+          {c.status !== "appealed" && !second ? (
+            <Card title={t("Decide later")}>
+              <p className="muted">{t("For example when the fund is short of money now, or the student's situation will be clearer soon. The claim comes back to this queue on the date you choose; the student is told why. No money is set aside meanwhile.")}</p>
+              <ApiForm endpoint={endpoint} submitLabel={t("Defer the decision")} variant="secondary" success={t("Deferred. The student has been told.")} then="redirect" redirectTo={back} fields={[
+                { name: "kind", label: "", type: "hidden", value: "defer" },
+                { name: "until", label: t("Look at it again on"), type: "date", required: true },
+                { name: "note", label: t("Why, in words the student will read"), type: "textarea", required: true, maxLength: 1000 },
+              ]} />
+            </Card>
+          ) : null}
           {v.as === "approver" ? <Card title={t("Conflict of interest")}>
             <ApiForm endpoint={endpoint} submitLabel={t("I have a conflict: give it to someone else")} variant="secondary" success={t("Recorded. The claim goes to another approver.")} then="redirect" redirectTo={back} fields={[
               { name: "kind", label: "", type: "hidden", value: "conflict" },

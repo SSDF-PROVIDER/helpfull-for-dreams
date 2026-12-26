@@ -3,7 +3,7 @@ import { Alert, Badge, Card, DataTable, LinkButton, PageHeader } from "@/compone
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
 import { categoryFields, periodLabel } from "@/components/category-fields";
-import { listCategories } from "@/lib/categories";
+import { listCategories, openState } from "@/lib/categories";
 import type { CategoryVersion } from "@/lib/categories";
 import { getPool } from "@/lib/db";
 import { formatRupees } from "@/lib/money";
@@ -24,7 +24,12 @@ export default async function Categories() {
           { header: t("Max renews"), cell: (c) => periodLabel(c.supportPeriod) },
           { header: t("Min / Typical / Max"), cell: (c) => `${formatRupees(c.minPaise)} / ${formatRupees(c.typicalPaise)} / ${formatRupees(c.maxPaise)}` },
           { header: t("Kinds of claim"), cell: (c) => <span className="row">{c.claimTypes.map((k) => <Badge key={k}>{k}</Badge>)}{c.health ? <Badge tone="info">{t("health")}</Badge> : null}{c.emergency ? <Badge tone="warn">{t("emergency")}</Badge> : null}</span> },
-          { header: t("Status"), cell: (c) => (c.retired ? <Badge tone="danger">{t("Retired")}</Badge> : <Badge tone="ok">{t("Open")}</Badge>) },
+          { header: t("Status"), cell: (c) => {
+            if (c.retired) return <Badge tone="danger">{t("Retired")}</Badge>;
+            const w = openState(c);
+            const dates = c.openFrom || c.openUntil ? <><br /><span className="muted">{c.openFrom ?? "…"} {t("to")} {c.openUntil ?? "…"}</span></> : null;
+            return <>{w.open ? <Badge tone="ok">{t("Open")}</Badge> : <Badge tone="warn">{t("Not taking claims now")}</Badge>}{dates}</>;
+          } },
           { header: t("Action"), cell: (c) => <LinkButton href={`/staff/sponsor/categories/${c.categoryId}`} variant="secondary">{t("Open {name}", { name: c.name })}</LinkButton> },
         ]} />
         <Card title={t("Add a category")}>

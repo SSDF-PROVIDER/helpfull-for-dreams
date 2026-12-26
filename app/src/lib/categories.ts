@@ -6,6 +6,7 @@ import type { Keys } from "./crypto";
 import { CLAIM_TYPES, SUPPORT_PERIODS } from "./domain";
 import type { ClaimType, SupportPeriod } from "./domain";
 import { DomainError } from "./domain-error";
+import { istDate, istDayRange } from "./time";
 import { ADVISORY_LOCKS } from "./locks";
 import { formatRupees } from "./money";
 import { approveAndExecute, assertMayInitiate, rejectAction, requestAction } from "./two-person";
@@ -28,6 +29,9 @@ export interface CategoryData {
   claimTypes: ClaimType[];
   health: boolean;
   emergency: boolean;
+  /** Takes claims only from / until these India dates (YYYY-MM-DD, inclusive); null is no limit. Never set on an Emergency category. */
+  openFrom?: string | null;
+  openUntil?: string | null;
 }
 
 export interface CategoryVersion extends CategoryData {
@@ -50,7 +54,7 @@ export type CategoryOp = "create" | "edit" | "retire" | "restore";
 const OPS: readonly CategoryOp[] = ["create", "edit", "retire", "restore"];
 
 export class CategoryError extends DomainError {
-  declare code: "invalid" | "reason_required" | "unknown_category" | "retired" | "type_not_allowed" | "name_taken" | "no_effect" | "already_retired" | "not_retired" | "reopen_first";
+  declare code: "invalid" | "reason_required" | "unknown_category" | "retired" | "not_open" | "type_not_allowed" | "name_taken" | "no_effect" | "already_retired" | "not_retired" | "reopen_first";
   constructor(code: CategoryError["code"], message: string, public problems: string[] = []) {
     super(code, message, code === "unknown_category" ? 404 : code === "name_taken" ? 409 : 400, { problems });
   }
@@ -58,6 +62,7 @@ export class CategoryError extends DomainError {
 
 const FIELD_LABELS: Record<keyof CategoryData, string> = {
   name: "name", group: "group", description: "what it covers", supportPeriod: "support period", minPaise: "Min", typicalPaise: "Typical", maxPaise: "Max", claimTypes: "claim types", health: "health flag", emergency: "emergency flag",
+  openFrom: "open for claims from", openUntil: "open for claims until",
 };
 const DATA_KEYS = Object.keys(FIELD_LABELS) as (keyof CategoryData)[];
 
@@ -89,24 +94,42 @@ export function categoryProblems(d: Partial<CategoryData>): string[] {
     if (!types.includes("reimbursement")) out.push("claim types: reimbursement must be allowed in every category");
     if (d.emergency && types.includes("staged")) out.push("an emergency category cannot be paid in stages");
   }
+  const isDay = (v: unknown) => v === null || v === undefined || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && istDayRange(v) !== null);
+  if (!isDay(d.openFrom)) out.push("open for claims from: a date, or empty");
+  if (!isDay(d.openUntil)) out.push("open for claims until: a date, or empty");
+  if (d.openFrom && d.openUntil && isDay(d.openFrom) && isDay(d.openUntil) && d.openFrom > d.openUntil) out.push("the opening date must be on or before the closing date");
+  if (d.emergency && (d.openFrom || d.openUntil)) out.push("an emergency category is always open: leave its dates empty");
   if (typeof d.health !== "boolean") out.push("health flag: yes or no");
   if (typeof d.emergency !== "boolean") out.push("emergency flag: yes or no");
   return out;
 }
 
-const clean = (d: CategoryData): CategoryData => ({ ...d, name: d.name.trim(), group: d.group.trim(), description: (d.description ?? "").trim(), claimTypes: CLAIM_TYPES.filter((t) => d.claimTypes.includes(t)) });
+const clean = (d: CategoryData): CategoryData => ({
+  ...d, name: d.name.trim(), group: d.group.trim(), description: (d.description ?? "").trim(), claimTypes: CLAIM_TYPES.filter((t) => d.claimTypes.includes(t)),
+  openFrom: d.openFrom || null, openUntil: d.openUntil || null,
+});
 
 // ---------- reading ----------
 interface Row {
   id: string; category_id: string; version: number; name: string; group_name: string; description: string; support_period: SupportPeriod;
   min_paise: string; typical_paise: string; max_paise: string; claim_types: ClaimType[]; health: boolean; emergency: boolean; retired: boolean; reason: string | null; created_at: Date;
+  open_from: string | null; open_until: string | null;
 }
-const COLUMNS = "id, category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, reason, created_at";
+const COLUMNS = "id, category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, reason, created_at, to_char(open_from, 'YYYY-MM-DD') AS open_from, to_char(open_until, 'YYYY-MM-DD') AS open_until";
 const toVersion = (r: Row): CategoryVersion => ({
   id: r.id, categoryId: r.category_id, version: r.version, name: r.name, group: r.group_name, description: r.description, supportPeriod: r.support_period,
   minPaise: Number(r.min_paise), typicalPaise: Number(r.typical_paise), maxPaise: Number(r.max_paise), claimTypes: r.claim_types, health: r.health, emergency: r.emergency,
-  retired: r.retired, reason: r.reason, createdAt: r.created_at,
+  retired: r.retired, reason: r.reason, createdAt: r.created_at, openFrom: r.open_from, openUntil: r.open_until,
 });
+
+/** Whether a category takes new claims on this day (India date), and if not, why in words. Emergency is always open. */
+export function openState(v: Pick<CategoryData, "openFrom" | "openUntil" | "emergency">, now = new Date()): { open: true } | { open: false; why: string } {
+  if (v.emergency) return { open: true };
+  const today = istDate(now);
+  if (v.openFrom && today < v.openFrom) return { open: false, why: `It takes claims from ${v.openFrom}` };
+  if (v.openUntil && today > v.openUntil) return { open: false, why: `It stopped taking claims after ${v.openUntil}` };
+  return { open: true };
+}
 
 /** The latest version of every category. Retired ones only when asked. */
 export async function listCategories(db: Db, opts: { includeRetired?: boolean } = {}): Promise<CategoryVersion[]> {
@@ -134,10 +157,12 @@ export async function categoryHistory(db: Db, categoryId: string): Promise<Categ
  * Call this when a student starts or submits a claim. Returns the version the claim must store, or throws when the
  * category is unknown or retired, or does not allow the chosen claim type.
  */
-export async function versionForNewClaim(db: Db, categoryId: string, claimType?: ClaimType): Promise<CategoryVersion> {
+export async function versionForNewClaim(db: Db, categoryId: string, claimType?: ClaimType, now = new Date()): Promise<CategoryVersion> {
   const v = await currentVersion(db, categoryId);
   if (!v) throw new CategoryError("unknown_category", "We could not find that category");
   if (v.retired) throw new CategoryError("retired", "This category is closed to new claims");
+  const window = openState(v, now);
+  if (!window.open) throw new CategoryError("not_open", `This category is not taking claims now. ${window.why}.`);
   if (claimType && !v.claimTypes.includes(claimType)) throw new CategoryError("type_not_allowed", `This category does not allow a ${claimType} claim`);
   return v;
 }
@@ -153,7 +178,9 @@ function changedFields(current: CategoryData, data: Partial<CategoryData>): Part
     if (!(k in data) || data[k] === undefined) continue;
     // Compared the way it will be saved: spaces at the ends of text are dropped, so adding one is not a change.
     const given = typeof data[k] === "string" ? (data[k] as string).trim() : data[k];
-    const same = k === "claimTypes" ? sameClaimTypes(current.claimTypes, data.claimTypes ?? []) : current[k] === given;
+    const same = k === "claimTypes" ? sameClaimTypes(current.claimTypes, data.claimTypes ?? [])
+      : k === "openFrom" || k === "openUntil" ? (current[k] || null) === (given || null) // empty and none are the same
+      : current[k] === given;
     if (!same) out[k] = data[k];
   }
   return out as Partial<CategoryData>;
@@ -221,9 +248,9 @@ export async function approveCategoryChange(pool: Pool, p: { id: string; approve
     const version = (r.current?.version ?? 0) + 1;
     const n = r.next;
     const ins = await db.query<{ id: string }>(
-      `INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, created_by, approved_by, action_id, reason, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-      [categoryId, version, n.name, n.group, n.description, n.supportPeriod, n.minPaise, n.typicalPaise, n.maxPaise, n.claimTypes, n.health, n.emergency, r.retired, action.initiatedBy, p.approvedBy, action.id, action.reason, now],
+      `INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, created_by, approved_by, action_id, reason, created_at, open_from, open_until)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+      [categoryId, version, n.name, n.group, n.description, n.supportPeriod, n.minPaise, n.typicalPaise, n.maxPaise, n.claimTypes, n.health, n.emergency, r.retired, action.initiatedBy, p.approvedBy, action.id, action.reason, now, n.openFrom ?? null, n.openUntil ?? null],
     );
     const diff = payload.op === "edit" ? Object.fromEntries(Object.keys(r.changed).map((k) => [k, { from: r.current![k as keyof CategoryData], to: r.changed[k as keyof CategoryData] }])) : undefined;
     await appendAudit(db, { actorPersonId: p.approvedBy, actorRole: "sponsor", action: `category.${VERB[payload.op]}`, entityType: "category", entityId: categoryId!, reason: JSON.stringify({ name: n.name, version, proposedBy: action.initiatedBy, changes: diff }) }, keys);
@@ -239,6 +266,7 @@ function showValue(key: keyof CategoryData, v: unknown): string {
   if (key === "claimTypes") return (v as string[]).join(", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (key === "supportPeriod") return String(v).replaceAll("_", " ");
+  if (key === "openFrom" || key === "openUntil") return v ? String(v) : "(no date)";
   return v === "" ? "(empty)" : `"${String(v)}"`;
 }
 
@@ -248,7 +276,7 @@ export async function describeCategoryChange(db: Db, payload: CategoryPayload): 
   switch (payload.op) {
     case "create": {
       const d = payload.data ?? {};
-      return `Add "${d.name ?? "?"}" in ${d.group ?? "?"}, ${d.supportPeriod ? showValue("supportPeriod", d.supportPeriod) : "?"}: Min ${showValue("minPaise", d.minPaise ?? 0)}, Typical ${showValue("typicalPaise", d.typicalPaise ?? 0)}, Max ${showValue("maxPaise", d.maxPaise ?? 0)}; claim types ${(d.claimTypes ?? []).join(", ")}${d.health ? "; health" : ""}${d.emergency ? "; emergency" : ""}`;
+      return `Add "${d.name ?? "?"}" in ${d.group ?? "?"}, ${d.supportPeriod ? showValue("supportPeriod", d.supportPeriod) : "?"}: Min ${showValue("minPaise", d.minPaise ?? 0)}, Typical ${showValue("typicalPaise", d.typicalPaise ?? 0)}, Max ${showValue("maxPaise", d.maxPaise ?? 0)}; claim types ${(d.claimTypes ?? []).join(", ")}${d.health ? "; health" : ""}${d.emergency ? "; emergency" : ""}${d.openFrom || d.openUntil ? `; takes claims ${d.openFrom ?? "…"} to ${d.openUntil ?? "…"}` : ""}`;
     }
     case "retire": return `Retire "${cur?.name ?? "?"}": it will take no new claims`;
     case "restore": return `Reopen "${cur?.name ?? "?"}" for new claims`;

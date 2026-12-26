@@ -14,6 +14,7 @@ const body = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("reject"), reason: z.enum(Object.keys(REJECT_REASONS) as [RejectReason, ...RejectReason[]]), note: z.string().max(1000) }),
   z.object({ kind: z.literal("ask_info"), question: z.string().max(1000) }),
   z.object({ kind: z.literal("conflict"), note: z.string().max(1000) }),
+  z.object({ kind: z.literal("defer"), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().max(1000) }),
 ]);
 
 // The approver decides a claim in their queue. Every decision needs a fresh authenticator check.
