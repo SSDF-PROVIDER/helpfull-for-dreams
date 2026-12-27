@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { appendAudit } from "./audit";
 import { getCategoryVersion } from "./categories";
 import { getClaim } from "./claims";
+import { AWAITING_DECISION } from "./claim-status";
 import type { ClaimStatus } from "./claim-status";
 import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
@@ -23,7 +24,8 @@ export type Advice = keyof typeof ADVICE;
 /** The lengths the database also checks. */
 export const REVIEW_TEXT = { questionMin: 3, questionMax: 500, noteMin: 3, noteMax: 1000 } as const;
 /** A reviewer can be asked while the claim still waits for a decision. */
-export const ASKABLE: readonly ClaimStatus[] = ["awaiting_approver", "flagged", "deferred", "awaiting_second_approval", "appealed"];
+/** A reviewer is asked, and reads the claim, only while it waits for a decision. */
+export const ASKABLE: readonly ClaimStatus[] = AWAITING_DECISION;
 
 export class ReviewerError extends DomainError {
   constructor(code: "invalid" | "not_found" | "not_allowed", message: string) {

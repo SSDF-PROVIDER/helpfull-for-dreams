@@ -59,6 +59,9 @@ export const isClosed = (s: ClaimStatus): boolean => TRANSITIONS[s].every((to) =
 /** A student may add documents to a draft, and to a claim the approver asked a question about (the details stay as submitted). */
 export const TAKES_DOCUMENTS: readonly ClaimStatus[] = ["draft", "info_requested"];
 
+/** A claim waiting for a person's decision: first, deferred, second approval or appeal. */
+export const AWAITING_DECISION: readonly ClaimStatus[] = ["awaiting_approver", "flagged", "deferred", "awaiting_second_approval", "appealed"];
+
 /** "Student can CANCEL any time before a payment is recorded." */
 export const CANCELLABLE: readonly ClaimStatus[] = CLAIM_STATUSES.filter((s) => canMove(s, "cancelled"));
 

@@ -28,6 +28,9 @@ import { latestRouting, needsSecondApproval, routeRulesOf } from "./routing";
 import { ruleSetVersion } from "./settings";
 import { withTransaction } from "./tx";
 import { isCourseClaim } from "./domain";
+import { AWAITING_DECISION } from "./claim-status";
+import { heldUntil } from "./review-cycles";
+import type { ReviewCycle } from "./review-cycles";
 import { exceptionFacts, exceptionReasons, exceptionalDecisions, recordException, requireRationale } from "./exceptions";
 import type { ExceptionFacts, ExceptionalDecision } from "./exceptions";
 import { openAskFor, reviewsOfClaim } from "./reviewers";
@@ -200,6 +203,32 @@ export async function sponsorQueue(db: Db, sponsorPersonId: string): Promise<{ i
       ORDER BY v.emergency DESC, c.submitted_at, c.ref LIMIT 200`, [DECIDABLE, sponsorPersonId],
   );
   return rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, emergency: r.emergency, amountPaise: r.amount === null ? null : Number(r.amount), categoryName: r.name, submittedAt: r.submitted_at, course: isCourseClaim({ claimType: r.claim_type as ClaimType }, { claimTypes: r.claim_types as ClaimType[] }) }));
+}
+
+export interface WithApprover { id: string; ref: string; status: ClaimStatus; emergency: boolean; amountPaise: number | null; categoryName: string; submittedAt: Date | null; approverName: string | null; heldUntil: string | null }
+
+/**
+ * For the sponsors, read only: every claim waiting for an approver's decision (assigned to one, or waiting for one or
+ * for its category's review day), so they see the whole queue and not only their own. Never decided from here.
+ */
+export async function withApprovers(db: Db, now = new Date(), keys: Keys = getKeys()): Promise<WithApprover[]> {
+  const { rows } = await db.query<{ id: string; ref: string; status: ClaimStatus; emergency: boolean; amount: string | null; name: string; submitted_at: Date | null; approver: string | null; review_cycle: ReviewCycle | null; review_day: number | null }>(
+    `SELECT c.id, c.ref, c.status, v.emergency, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, v.name, c.submitted_at,
+            c.assigned_approver_id AS approver, v.review_cycle, v.review_day
+       FROM claims c JOIN category_versions v ON v.id = c.category_version_id
+      WHERE c.status = ANY($1)
+        AND (c.assigned_approver_id IS NOT NULL
+          OR (c.status <> 'appealed' AND c.status <> 'awaiting_second_approval' AND (SELECT route FROM claim_routing r WHERE r.claim_id = c.id ORDER BY r.id DESC LIMIT 1) = 'approver'))
+      ORDER BY v.emergency DESC, c.submitted_at, c.ref LIMIT 200`, [AWAITING_DECISION]);
+  const names = new Map<string, string | null>();
+  for (const id of new Set(rows.map((r) => r.approver).filter((x): x is string => x !== null))) {
+    names.set(id, (await getFields(db, id, ["name"], keys).catch(() => ({ name: null }))).name);
+  }
+  return rows.map((r) => ({
+    id: r.id, ref: r.ref, status: r.status, emergency: r.emergency, amountPaise: r.amount === null ? null : Number(r.amount), categoryName: r.name, submittedAt: r.submitted_at,
+    approverName: r.approver ? names.get(r.approver) ?? null : null,
+    heldUntil: r.approver || !r.submitted_at ? null : heldUntil({ emergency: r.emergency, reviewCycle: r.review_cycle, reviewDay: r.review_day }, r.submitted_at, now),
+  }));
 }
 
 /** What a sponsor needs to know about a course claim, from the rules it was submitted under (nothing is loaded for any other claim). */

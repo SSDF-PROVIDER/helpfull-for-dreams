@@ -10,7 +10,7 @@ import { addIncidentNote, listIncidents, myIncidents, reportIncident } from "../
 import { rupees } from "../money";
 import { authorize } from "../permissions";
 import { destroyPersonData } from "../personal-data";
-import { decideClaim, reviewClaim } from "../review";
+import { decideClaim, reviewClaim, withApprovers } from "../review";
 import { heldUntil, nextReviewDay, reviewCycleProblems } from "../review-cycles";
 import { askReviewer, giveAdvice, withdrawAsk } from "../reviewers";
 import { currentRuleSet } from "../settings";
@@ -114,8 +114,11 @@ describe.skipIf(!hasDb)("requirements v1.1, the last part", () => {
     expect(await assignee(c.id)).toBeNull(); // waits for the review day
     await runAssignment(db, new Date(), k, { claimIds: [c.id] });
     expect(await assignee(c.id)).toBeNull(); // still: today is not the review day, and nobody falls back to the sponsors
+    // The sponsors see it, read only, as waiting for its review day; then as with its approver.
+    expect((await withApprovers(db, new Date(), k)).find((x) => x.id === c.id)).toMatchObject({ approverName: null, heldUntil: tomorrow });
     await runAssignment(db, addIstDays(new Date(), 1), k, { claimIds: [c.id] });
     expect(await assignee(c.id)).toBe(a);
+    expect((await withApprovers(db, addIstDays(new Date(), 1), k)).find((x) => x.id === c.id)).toMatchObject({ status: "awaiting_approver", heldUntil: null });
   });
 
   it("FR-14: approving a flagged student's claim needs a rationale, which is kept; a rejection marked exceptional too", async () => {
