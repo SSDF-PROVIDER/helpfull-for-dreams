@@ -142,7 +142,7 @@ export async function paymentGate(
   db: Db, p: { claimId: string; payeeIndex: string; amountPaise: number; /** Earlier lines to the same account in the batch being made (#68). */ sameAccountInBatch?: number }, now = new Date(),
 ): Promise<Gate | null> {
   if (await currentPause(db)) return { code: "paused", message: "Payments are paused" };
-  // A course on institute dates: a part is paid from 7 days before the institute's date, not earlier.
+  // A course on institute dates: a part is paid from its lead days before the institute's date (the claim's rules), not earlier.
   const early = await notDueYet(db, p.claimId, now);
   if (early) return { code: "not_due_yet", message: `Part ${early.no} of ${early.count} is due to the institute on ${early.dueOn}: it can be paid from ${early.from}`, extra: { dueOn: early.dueOn, from: early.from } };
   const hold = await accountHold(db, p, now);

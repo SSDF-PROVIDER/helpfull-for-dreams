@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const books: WizardCategory = { id: "c1", name: "Books", group: "Education", description: "", period: "each year", maxText: "₹3,000", leftText: "₹3,000 left.", leftPaise: 300000, perIncident: false, claimTypes: ["reimbursement", "advance"], emergency: false, course: false, blocked: {} };
 const declaration = { version: "v", paragraphs: ["I declare it is true."] };
-const terms = { firstPartPct: 60, proofDays: 30, emergencyProofDays: 7 };
+const terms = { firstPartPct: 60, proofDays: 30, emergencyProofDays: 7, leadDays: 7 };
 const render1 = (categories: WizardCategory[] = [books]) => render(<ClaimWizard categories={categories} declaration={declaration} terms={terms} />);
 const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
 const heading = (name: string) => screen.getByRole("heading", { name });
@@ -43,12 +43,16 @@ describe("the claim form screen", () => {
     saves();
     render1();
     toDetails(/I have not paid yet/);
-    expect(screen.getByText(/^Step 3 of 4/)).toBeTruthy();
+    expect(screen.getByText(/^Step 3 of 5/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^What is this claim for/), { target: { value: "Hostel" } });
     fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "100" } });
     next();
+    // An advance may carry the provider's quotation (FR-04); here it is optional, so the student goes on without one.
+    await waitFor(() => heading("Your documents"));
+    expect(screen.getByText(/^Step 4 of 5/)).toBeTruthy();
+    next();
     await waitFor(() => heading("Check and send"));
-    expect(screen.getByText(/^Step 4 of 4/)).toBeTruthy();
+    expect(screen.getByText(/^Step 5 of 5/)).toBeTruthy();
   });
   it("an amount above what is left in the category stops Next with how much is left, and saves nothing (#152)", () => {
     saves();
@@ -112,6 +116,8 @@ describe("the claim form screen", () => {
     toDetails(/I have not paid yet/);
     fireEvent.change(screen.getByLabelText(/^What is this claim for/), { target: { value: "Hostel" } });
     fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "100" } });
+    next();
+    await waitFor(() => heading("Your documents"));
     next();
     await waitFor(() => heading("Check and send"));
     expect(screen.queryByText(/kept until/)).toBeNull();

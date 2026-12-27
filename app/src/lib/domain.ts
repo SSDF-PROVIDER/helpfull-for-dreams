@@ -34,7 +34,7 @@ export const isCourseCategory = (category: { claimTypes: readonly ClaimType[] })
 export const isCourseClaim = (claim: { claimType: ClaimType }, category: { claimTypes: readonly ClaimType[] }): boolean => claim.claimType === "staged" || isCourseCategory(category);
 
 /** What a stored document is for (plan section 14). Bank photos are the passbook or cancelled-cheque picture. */
-export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof", "payment_proof"] as const;
+export const DOCUMENT_KINDS = ["claim_proof", "bill", "completion_proof", "bank_proof", "payment_proof", "quotation"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
 /** pending = in quarantine (the scan has not passed yet), clean = safe to open, infected = refused after the fact and wiped. */

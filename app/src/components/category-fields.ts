@@ -3,6 +3,7 @@ import type { FieldDef } from "@/components/client/api-form";
 import type { CategoryData } from "@/lib/categories";
 import { SUPPORT_PERIODS } from "@/lib/domain";
 import type { SupportPeriod } from "@/lib/domain";
+import { REVIEW_CYCLES, REVIEW_DAYS, WEEKDAYS } from "@/lib/review-cycles";
 
 const PERIOD_WORDS: Record<SupportPeriod, string> = {
   monthly: tr("Every month"), per_semester: tr("Every semester"), per_year: tr("Every year"), one_time: tr("One time only"), per_incident: tr("Each incident"),
@@ -13,6 +14,8 @@ const PERIOD_PHRASES: Record<SupportPeriod, string> = {
 /** How often the Max renews, as part of a sentence for students: "Up to ₹3,000 each year". */
 export const periodPhrase = (p: SupportPeriod): string => t(PERIOD_PHRASES[p]);
 export const periodLabel = (p: SupportPeriod): string => t(PERIOD_WORDS[p]);
+
+const CYCLE_WORDS: Record<(typeof REVIEW_CYCLES)[number], string> = { weekly: tr("Every week"), fortnightly: tr("Every other week"), monthly: tr("Every month") };
 
 /** Rupees with paise: the same two decimals the server accepts (parseRupees). */
 const AMOUNT_STEP = "0.01";
@@ -34,6 +37,10 @@ export function categoryFields(from?: CategoryData): FieldDef[] {
     { name: "emergency", label: t("Emergency"), hint: t("Never approved automatically; proof can follow within 7 days."), type: "checkbox", defaultValue: from?.emergency ? "on" : undefined },
     { name: "openFrom", label: t("Takes claims from (optional)"), hint: t("Leave empty for no start date. Not for an Emergency category, which is always open."), type: "date", defaultValue: from?.openFrom ?? undefined, sendEmpty: true },
     { name: "openUntil", label: t("Takes claims until (optional)"), hint: t("The last day new claims can be sent. Claims already made carry on."), type: "date", defaultValue: from?.openUntil ?? undefined, sendEmpty: true },
+    { name: "quotationRequired", label: t("A quotation is needed for an advance or a course"), hint: t("The student attaches the seller's or institute's quotation before sending a claim that is paid before the bill exists."), type: "checkbox", defaultValue: from?.quotationRequired ? "on" : undefined },
+    { name: "reviewCycle", label: t("Review cycle (optional)"), hint: t("Claims wait and go to the approvers together on the review day. Leave empty to review each claim as it comes. Not for an Emergency category."), type: "select", defaultValue: from?.reviewCycle ?? "", sendEmpty: true,
+      options: [{ value: "", label: t("None: each claim as it comes") }, ...REVIEW_CYCLES.map((c) => ({ value: c, label: t(CYCLE_WORDS[c]) }))] },
+    { name: "reviewDay", label: t("Review day"), hint: t("Weekly or fortnightly: {from} = Monday to {to} = Sunday ({days}). Monthly: a day of the month, {mfrom} to {mto}.", { from: REVIEW_DAYS.weekly.min, to: REVIEW_DAYS.weekly.max, days: WEEKDAYS.map((d, i) => `${i + 1} ${t(d)}`).join(", "), mfrom: REVIEW_DAYS.monthly.min, mto: REVIEW_DAYS.monthly.max }), type: "number", step: "1", defaultValue: from?.reviewDay != null ? String(from.reviewDay) : undefined, sendEmpty: true },
     { name: "reason", label: t("Why?"), type: "textarea", required: true, maxLength: 500 },
   ];
 }

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { t } from "@/i18n";
 import { Alert, Button, CheckboxField, FileField, SelectField, TextAreaField, TextField } from "@/components/ui";
 import { useApi } from "./api";
+import { InviteLink } from "./invite-link";
 import { errorText } from "./messages";
 import { toast } from "./toast";
 
@@ -31,7 +32,7 @@ export interface FieldDef {
  * A form that sends JSON to an endpoint. Shows what went wrong in plain words, moves focus to the message,
  * asks for a fresh authenticator code when the server needs one, and then refreshes the page or goes on.
  */
-export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest, refreshOnError, notDone }: {
+export function ApiForm({ endpoint, fields, submitLabel, method = "POST", success, then = "refresh", redirectTo, reset = true, confirm, variant = "primary", nest, refreshOnError, notDone, inviteSuccess }: {
   endpoint: string; fields: FieldDef[]; submitLabel: string; method?: string; success?: string; then?: "refresh" | "redirect" | "none";
   redirectTo?: string; reset?: boolean; confirm?: string; variant?: "primary" | "danger" | "secondary";
   /** Moves the named fields into a nested object, for example {changes: ["passingYear", "status"]} sends {changes: {...}, ...rest}. */
@@ -40,11 +41,13 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
   refreshOnError?: string[];
   /** A 2xx answer whose `status` means nothing was done (for example "rate_limited"): show this text as a problem instead of `success`. */
   notDone?: Record<string, string>;
+  /** When the answer carries an invite (`link`, `emailed`), show it with this title instead of `success`. */
+  inviteSuccess?: string;
 }) {
   const router = useRouter();
   const call = useApi();
   const msg = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<{ kind: "idle" | "busy" | "error" | "done"; text?: string; problems?: string[] }>({ kind: "idle" });
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "error" | "done"; text?: string; problems?: string[]; invite?: { link: string; emailed: boolean } }>({ kind: "idle" });
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -59,7 +62,8 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
       else {
         const raw = f.value ?? String(fd.get(f.name) ?? "");
         if (raw === "" && !f.required && !f.sendEmpty) continue;
-        body[f.name] = f.bool ? raw === "true" : f.rupees ? Math.round(Number(raw) * 100) : f.type === "number" || f.numeric ? Number(raw) : raw;
+        // An empty field sent on purpose stays empty ("none"), whatever its type.
+        body[f.name] = raw === "" ? "" : f.bool ? raw === "true" : f.rupees ? Math.round(Number(raw) * 100) : f.type === "number" || f.numeric ? Number(raw) : raw;
       }
     }
     for (const [group, names] of Object.entries(nest ?? {})) {
@@ -91,8 +95,11 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
       setTimeout(() => msg.current?.focus(), 0);
       return;
     }
-    setState({ kind: "done", text: success });
-    if (success) toast(success);
+    const { link, emailed } = r.data as { link?: unknown; emailed?: unknown };
+    const invite = inviteSuccess && typeof link === "string" ? { link, emailed: emailed === true } : undefined;
+    const text = invite ? inviteSuccess : success;
+    setState({ kind: "done", text, invite });
+    if (text) toast(text);
     if (reset) form.reset();
     setTimeout(() => msg.current?.focus(), 0);
     if (then === "redirect" && redirectTo) router.push(redirectTo);
@@ -103,7 +110,7 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
     <form method="post" onSubmit={submit} className="stack" noValidate={false}>
       <div ref={msg} tabIndex={-1} aria-live="polite">
         {state.kind === "error" ? <Alert kind="error" title={state.text}>{state.problems?.length ? <ul>{state.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}</Alert> : null}
-        {state.kind === "done" && state.text ? <Alert kind="success" title={state.text} /> : null}
+        {state.kind === "done" && state.text ? <Alert kind="success" title={state.text}>{state.invite ? <InviteLink {...state.invite} /> : null}</Alert> : null}
       </div>
       {fields.map((f) => {
         if (f.type === "hidden") return <input key={f.name} type="hidden" name={f.name} defaultValue={f.value ?? f.defaultValue} />;

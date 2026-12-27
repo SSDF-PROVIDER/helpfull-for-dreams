@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifyChain } from "../audit";
 import { createPerson, getField } from "../personal-data";
-import { resolveSession } from "../sessions";
+import { hashToken, resolveSession } from "../sessions";
 import { SETTINGS, currentRuleSet, proposeGlobalChange, proposeRuleChange, validateChanges } from "../settings";
-import { approveDeactivation, approvePending, approveStaff, listAudit, listPendingApprovals, listStaff, proposeDeactivation, proposeStaff, verifyAuditChain } from "../staff-admin";
+import { approveDeactivation, approvePending, approveStaff, deactivateAlone, inviteStaffAlone, listAudit, listPendingApprovals, listStaff, proposeDeactivation, proposeStaff, verifyAuditChain } from "../staff-admin";
 import { acceptInvite, confirmTotp, login } from "../staff-auth";
 import { totpAtStep, STEP_MS } from "../totp";
 import { rolesOf } from "../users";
@@ -42,6 +42,33 @@ describe.skipIf(!hasDb)("owner functions (#29)", () => {
     await expect(approveStaff(db, { id: id2, approvedBy: both }, { delivery: new Capture() }, new Date(), k)).rejects.toMatchObject({ code: "same_person" });
     const done = await approveStaff(db, { id, approvedBy: b }, { delivery: new Capture() }, new Date(), k);
     expect(done.link).toMatch(/\/staff\/accept\?token=[\w-]{30,}$/);
+  });
+
+  it("one owner invites and removes a reviewer alone; every other role still needs a second owner (2026-12-27)", async () => {
+    const [owner, other] = [await makeStaff(db, "owner"), await makeStaff(db, "owner")];
+    const sponsor = await makeStaff(db, "sponsor");
+    const mail = email();
+    const d = new Capture();
+    const r = await inviteStaffAlone(db, { invitedBy: owner, name: "New Reviewer", email: mail, role: "reviewer" }, { delivery: d }, new Date(), k);
+    expect(r).toMatchObject({ emailed: true, link: expect.stringMatching(/\/staff\/accept\?token=/) });
+    expect(d.to("email", mail)[0]!.body).toContain(r.link);
+    expect(await listPendingApprovals(db, other, new Date(), k)).not.toContainEqual(expect.objectContaining({ detail: expect.stringContaining(mail) })); // nothing waits for the other owner
+    // Only an owner, only a reviewer, and never through the two-person path.
+    await expect(inviteStaffAlone(db, { invitedBy: sponsor, name: "X", email: email(), role: "reviewer" }, { delivery: d }, new Date(), k)).rejects.toMatchObject({ code: "not_authorized_to_initiate" });
+    await expect(inviteStaffAlone(db, { invitedBy: owner, name: "X", email: email(), role: "sponsor" }, { delivery: d }, new Date(), k)).rejects.toMatchObject({ code: "invalid" });
+    await expect(proposeStaff(db, { proposedBy: owner, name: "X", email: email(), role: "reviewer" }, new Date(), k)).rejects.toMatchObject({ code: "invalid" });
+
+    const { secret } = await acceptInvite(db, { token: tokenOf(r.link), password: PASSWORD }, {}, new Date(), k);
+    const at = new Date();
+    expect((await confirmTotp(db, { token: tokenOf(r.link), code: totpAtStep(secret, Math.floor(at.getTime() / STEP_MS)) }, {}, at, k)).roles).toEqual(["reviewer"]);
+    const who = (await db.query<{ person_id: string }>("SELECT person_id FROM staff_invites WHERE token_hash = $1", [hashToken(tokenOf(r.link))])).rows[0]!.person_id;
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'staff.invited_alone' AND entity_id = $1", [who])).rows).toHaveLength(1);
+
+    await expect(deactivateAlone(db, { deactivatedBy: sponsor, personId: who, role: "reviewer" }, new Date(), k)).rejects.toMatchObject({ code: "not_authorized_to_initiate" });
+    await expect(deactivateAlone(db, { deactivatedBy: owner, personId: sponsor, role: "sponsor" }, new Date(), k)).rejects.toMatchObject({ code: "invalid" });
+    await deactivateAlone(db, { deactivatedBy: owner, personId: who, role: "reviewer" }, new Date(), k);
+    expect(await rolesOf(db, who)).toEqual([]);
+    await expect(deactivateAlone(db, { deactivatedBy: owner, personId: who, role: "reviewer" }, new Date(), k)).rejects.toMatchObject({ code: "already_inactive" });
   });
 
   it("nothing is granted until the invited person sets up their account; then they hold exactly that role", async () => {

@@ -18,6 +18,9 @@ import { statementOverview } from "@/lib/statements";
 import { bankChecks } from "@/lib/bank";
 import { laterSupportToDecide, laterSupportTotals } from "@/lib/later-support";
 import { openSupportRequests } from "@/lib/wellbeing";
+import { STATUS_LABELS } from "@/lib/claim-status";
+import { openIncidents } from "@/lib/incidents";
+import { EXCEPTION_REASONS, exceptionalDecisions } from "@/lib/exceptions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Money" };
@@ -35,6 +38,9 @@ export default async function MoneyOverview() {
   // Requirements v1.1: possible later support (not set aside, so not in the pool figures) and, for owners, well-being requests.
   const [laterTotals, laterToDecide] = [await laterSupportTotals(db), await laterSupportToDecide(db)];
   const wellbeing = p.roles.includes("owner") ? await openSupportRequests(db) : null;
+  const incidents = p.roles.includes("owner") ? await openIncidents(db) : null;
+  // FR-14: decisions past the usual rules, with the decider's rationale, for the sponsors to see.
+  const exceptions = await exceptionalDecisions(db, { limit: 10 });
   const payable = ready.filter((r) => r.hold === null).length;
   return (
     <MoneyFrame p={p} current="/staff/sponsor/money" title={t("Money")} subtitle={t("The pool, what is waiting to be paid, and anything that needs you today.")}>
@@ -67,6 +73,7 @@ export default async function MoneyOverview() {
         <Stat value={unaccounted.length} label={t("claims with money not accounted for")} href="/staff/sponsor/money/recovery" />
         <Stat value={`${formatRupees(today.usedPaise)} / ${formatRupees(today.limitPaise)}`} label={t("paid today, against the daily limit")} />
         {wellbeing !== null ? <Stat value={wellbeing} label={t("students asking for someone to talk to")} href="/staff/owner/wellbeing" /> : null}
+        {incidents !== null ? <Stat value={incidents} label={t("incidents reported, not yet looked at")} href="/staff/owner/incidents" /> : null}
         <Stat value={statement.latest ? t("{n} days old", { n: statement.latest.daysOld }) : t("none yet")} label={t("latest bank statement")} href="/staff/sponsor/money/statements" />
       </div>
 
@@ -108,6 +115,15 @@ export default async function MoneyOverview() {
           { header: t("Up to"), cell: (l) => formatRupees(l.amountPaise) },
           { header: t("Depends on"), cell: (l) => l.condition },
           { header: t("Noted on"), cell: (l) => fmtDate(l.proposedAt) },
+        ]} />
+      ) : null}
+      {exceptions.length > 0 ? (
+        <DataTable caption={t("Recent exceptional decisions")} rowKey={(x) => `${x.claimId}${x.decidedAt.toISOString()}`} rows={exceptions} columns={[
+          { header: t("Claim"), cell: (x) => <a href={`/staff/trace/claims/${x.claimId}`}>{x.ref}</a> },
+          { header: t("Decision"), cell: (x) => `${t(STATUS_LABELS[x.toStatus as keyof typeof STATUS_LABELS] ?? x.toStatus)}${x.amountPaise !== null ? ` ${formatRupees(x.amountPaise)}` : ""}` },
+          { header: t("Why exceptional"), cell: (x) => x.reasons.map((r) => t(EXCEPTION_REASONS[r])).join("; ") },
+          { header: t("Rationale"), cell: (x) => x.rationale },
+          { header: t("When"), cell: (x) => fmtDate(x.decidedAt) },
         ]} />
       ) : null}
     </MoneyFrame>

@@ -11,6 +11,7 @@ import { ClaimError, createDraft, getClaim, transition } from "./claims";
 import { TAKES_DOCUMENTS } from "./claim-status";
 import { billKey, checkAndFlag, claimFileHashes, lockFraudKeys } from "./fraud";
 import { CLAIM_FORM } from "./claim-form-limits";
+import { CLAIM_FORM_DOCUMENT_KINDS, DOCUMENT_WORDS, documentSlots, missingDocuments } from "./claim-documents";
 import { openEmergency } from "./emergency";
 import { routeClaim } from "./routing";
 import type { Claim } from "./claims";
@@ -38,7 +39,7 @@ import { withTransaction } from "./tx";
  */
 export { CLAIM_FORM } from "./claim-form-limits";
 /** What a student can attach on the claim form. Completion proof and bank photos have their own screens. */
-export const CLAIM_FORM_DOCUMENT_KINDS = ["bill", "claim_proof", "completion_proof"] as const;
+export { CLAIM_FORM_DOCUMENT_KINDS };
 /** How far ahead a course end date may be. */
 const COURSE_END_MAX_YEARS = 5;
 
@@ -225,11 +226,10 @@ export async function missingForSubmit(db: Db, view: DraftView, now = new Date()
     if (!details.billNumber) out.push("the bill number");
     if (!details.vendor) out.push("who sold it (the seller)");
     if (!details.billDate) out.push("the date on the bill");
-    const kinds = new Set((await documentsFor(db, "claim", claim.id)).map((d) => d.kind));
-    if (!kinds.has("bill")) out.push("a photo or PDF of the bill");
-    // A course paid back in one payment needs the receipt AND the certificate that the course was completed.
-    if (isCourseCategory(category) && !kinds.has("completion_proof")) out.push("a photo or PDF of the completion certificate");
   }
+  // The documents the claim needs (claim-documents.ts: the bill, a course's certificate, a quotation when the category asks).
+  const missing = missingDocuments({ emergency: category.emergency, course: isCourseCategory(category), quotationRequired: category.quotationRequired }, claim.claimType, (await documentsFor(db, "claim", claim.id)).map((d) => d.kind));
+  for (const kind of missing) out.push(`a photo or PDF of the ${DOCUMENT_WORDS[kind].toLowerCase()}`);
   return out;
 }
 
@@ -321,6 +321,13 @@ export async function attachDocument(
     if (!TAKES_DOCUMENTS.includes(claim.status)) throw new ClaimError("illegal_move", "Documents can no longer be added to this claim");
     // After submitting, what was sent stays as it was: a new document may be added, an old one is not replaced.
     if (p.documentId && claim.status !== "draft") throw new ClaimError("illegal_move", "A document already sent cannot be replaced. Add a new one instead");
+    // A new file is of a kind this claim takes (a proof, sent with an answer, fits any claim).
+    if (!p.documentId && p.kind && p.kind !== "claim_proof") {
+      const category = (await getCategoryVersion(db, claim.categoryVersionId))!;
+      if (!documentSlots({ emergency: category.emergency, course: isCourseCategory(category), quotationRequired: category.quotationRequired }, claim.claimType).some((x) => x.kind === p.kind)) {
+        throw new ClaimError("incomplete", `This kind of claim does not take a ${DOCUMENT_WORDS[p.kind].toLowerCase()}`);
+      }
+    }
     const attached = await documentsFor(db, "claim", p.claimId);
     if (p.documentId) {
       if (!attached.some((d) => d.documentId === p.documentId)) throw new ClaimError("not_found", "Unknown document");

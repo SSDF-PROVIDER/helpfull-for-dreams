@@ -17,7 +17,7 @@ import { k } from "./helpers";
 import { makeStaff, makeStudent } from "./students-helper";
 
 /** A new category in force, with the period and Max the test needs (names are unique, so runs never clash). */
-export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; minRupees?: number; typicalRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean; health?: boolean; openFrom?: string; openUntil?: string } = {}): Promise<string> {
+export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRupees?: number; minRupees?: number; typicalRupees?: number; claimTypes?: CategoryData["claimTypes"]; emergency?: boolean; health?: boolean; openFrom?: string; openUntil?: string; quotationRequired?: boolean; reviewCycle?: CategoryData["reviewCycle"]; reviewDay?: number } = {}): Promise<string> {
   const [a, b] = [await makeStaff(db, "sponsor"), await makeStaff(db, "sponsor")];
   const max = o.maxRupees ?? 100_000;
   const id = await proposeCategoryChange(db, { proposedBy: a, op: "create", reason: "test", data: {
@@ -25,6 +25,7 @@ export async function categoryWith(db: Pool, o: { period?: SupportPeriod; maxRup
     minPaise: rupees(o.minRupees ?? Math.min(100, max)), typicalPaise: rupees(o.typicalRupees ?? Math.min(1000, max)), maxPaise: rupees(max),
     claimTypes: o.claimTypes ?? ["reimbursement", "advance"], health: o.health ?? false, emergency: o.emergency ?? false,
     openFrom: o.openFrom ?? null, openUntil: o.openUntil ?? null,
+    quotationRequired: o.quotationRequired ?? false, reviewCycle: o.reviewCycle ?? null, reviewDay: o.reviewDay ?? null,
   } }, new Date(), k);
   return (await approveCategoryChange(db, { id, approvedBy: b }, new Date(), k)).categoryId;
 }

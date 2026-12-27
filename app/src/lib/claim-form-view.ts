@@ -14,6 +14,7 @@ import { formatRupees } from "./money";
 import { currentRuleSet } from "./settings";
 import { lastDayBefore } from "./time";
 import { isCourseCategory } from "./domain";
+import { reviewCycleWords } from "./review-cycles";
 
 /** A category as the claim form shows it to this student: what is left of it and which kinds of claim are blocked now. */
 export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowance: Allowance, now = new Date()): WizardCategory {
@@ -29,7 +30,7 @@ export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowanc
     // A per-incident category shares nothing between claims, so there is no "left" to show.
     leftText: c.supportPeriod === "per_incident" ? "" : t("{left} left.", { left: formatRupees(allowance.leftPaise) }),
     leftPaise: allowance.leftPaise, perIncident: c.supportPeriod === "per_incident",
-    claimTypes: c.claimTypes, emergency: c.emergency, course: isCourseCategory(c), blocked,
+    claimTypes: c.claimTypes, emergency: c.emergency, course: isCourseCategory(c), quotationRequired: c.quotationRequired === true, reviewText: c.reviewCycle && c.reviewDay ? reviewCycleWords(c.reviewCycle, c.reviewDay) : "", blocked,
   };
 }
 
@@ -37,7 +38,7 @@ export function toWizardCategory(c: CategoryVersion, facts: BlockFacts, allowanc
 export async function loadWizardContext(db: Db, studentPersonId: string, now = new Date()) {
   const [categories, facts, rules] = await Promise.all([listCategories(db), blockFacts(db, studentPersonId, now), currentRuleSet(db)]);
   const allowance = await allowanceForAll(db, studentPersonId, categories, now);
-  const terms: WizardTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days, emergencyProofDays: rules.values.emergency_proof_days };
+  const terms: WizardTerms = { firstPartPct: rules.values.course_first_part_pct, proofDays: rules.values.course_proof_due_days, leadDays: rules.values.instalment_lead_days, emergencyProofDays: rules.values.emergency_proof_days };
   return { categories, wizardCategories: categories.map((c) => toWizardCategory(c, facts, allowance.get(c.categoryId)!, now)), allowance, facts, terms };
 }
 

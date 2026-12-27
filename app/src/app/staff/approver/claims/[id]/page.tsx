@@ -1,14 +1,13 @@
 import { notFound } from "next/navigation";
 import { t } from "@/i18n";
-import { Alert, Badge, Card, DataTable, PageHeader, fmtDate } from "@/components/ui";
+import { Alert, Badge, Card, DataTable, fmtDate } from "@/components/ui";
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
-import { ClaimRequestCard, PlanTable } from "@/components/claim-views";
+import { PlanTable } from "@/components/claim-views";
 import { MessageList } from "@/components/message-list";
 import { netPaid } from "@/lib/bill-checks";
 import { claimNotes, isClaimId } from "@/lib/claims";
 import { REFLECTION_KEYS, REFLECTION_QUESTIONS, listReflections } from "@/lib/course-proof";
-import { STATUS_LABELS } from "@/lib/claim-status";
 import { getPool } from "@/lib/db";
 import { DomainError } from "@/lib/domain-error";
 import { MESSAGE_LIMITS, MessageError, threadFor } from "@/lib/messaging";
@@ -17,18 +16,37 @@ import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
 import { postCheckPanel } from "@/lib/post-checks";
 import { DECIDABLE, REJECT_REASONS, reviewClaim } from "@/lib/review";
+import { ADVICE, REVIEW_TEXT } from "@/lib/reviewers";
+import type { Advice } from "@/lib/reviewers";
+import { ClaimReviewSummary, exceptionFields } from "@/components/claim-review";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Review a claim" };
 
 export default async function ReviewClaim({ params }: { params: Promise<{ id: string }> }) {
-  const p = await requireStaff({ roles: ["approver", "sponsor"] });
+  const p = await requireStaff({ roles: ["approver", "sponsor", "reviewer"] });
   const { id } = await params;
   if (!isClaimId(id)) notFound();
   const v = await reviewClaim(getPool(), { claimId: id, personId: p.personId, roles: p.roles }).catch((e: unknown) => {
     if (e instanceof DomainError) notFound();
     throw e;
   });
+  // A reviewer (requirements v1.1, section 2) reads the claim and gives advice: no decision, message, bill or payment.
+  if (v.as === "reviewer") {
+    return (
+      <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
+        <ClaimReviewSummary v={v} />
+        {v.ask ? (
+          <Card title={t("Your advice")}>
+            <ApiForm endpoint={`/api/reviewer/asks/${v.ask.id}`} submitLabel={t("Send my advice")} success={t("Sent. The sponsor has been told.")} then="redirect" redirectTo="/staff/reviewer" fields={[
+              { name: "advice", label: t("I advise"), type: "select", required: true, options: (Object.keys(ADVICE) as Advice[]).map((k) => ({ value: k, label: t(ADVICE[k]) })) },
+              { name: "note", label: t("Why"), type: "textarea", required: true, minLength: REVIEW_TEXT.noteMin, maxLength: REVIEW_TEXT.noteMax },
+            ]} />
+          </Card>
+        ) : null}
+      </AppShell>
+    );
+  }
   // The conversation with the student: the claim's own approver and the sponsors have it. A second approver does not, and sees no card.
   const thread = await threadFor(getPool(), { claimId: v.claim.id, viewer: { personId: p.personId, role: v.as } }).catch((e: unknown) => { if (e instanceof MessageError) return null; throw e; });
   const c = v.claim, endpoint = `/api/approver/claims/${c.id}/decision`, asked = c.amountRequestedPaise ?? 0;
@@ -50,43 +68,7 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
   const hasTotal = v.details.totalCostPaise != null;
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
-      <PageHeader title={`${c.ref}: ${formatRupees(asked)}`} subtitle={`${v.categoryName} - ${t(c.claimType)} - ${t(STATUS_LABELS[c.status])}${v.dueAt ? ` - ${t("decide by {when}", { when: fmtDate(v.dueAt) })}` : ""}`} />
-      {v.emergency ? <Alert kind="warning" title={t("Emergency")}><p>{t("Never blocked by open bills; check them below.")}{v.details.emergencyKind ? ` ${t("Kind")}: ${t(v.details.emergencyKind)}` : ""}</p></Alert> : null}
-      {v.flags.length > 0 || v.student.flagged ? (
-        <Alert kind="warning" title={t("Flags")}>
-          <ul>
-            {v.student.flagged ? <li>{t("This student is flagged: every claim is checked by a person.")}</li> : null}
-            {v.flags.map((f, i) => <li key={i}>{f.detail}{f.matchedRef ? ` (${f.matchedRef})` : ""}</li>)}
-          </ul>
-        </Alert>
-      ) : null}
-      <div className="grid" style={{ marginTop: "1rem" }}>
-        <Card title={t("Student")}>
-          <p>{v.student.name ?? "?"} - {v.student.studentId ?? "?"}</p>
-          <p className="muted">{t("Bank")}: {v.student.bankLast4 ? `••••${v.student.bankLast4}` : t("not verified")}</p>
-        </Card>
-        <ClaimRequestCard request={v.details} showEmergencyKind={false}>
-          <p className="muted">{t("Typical")} {formatRupees(v.typicalPaise)} - {t("Max")} {formatRupees(v.categoryMaxPaise)} - {t("allowance left")} {formatRupees(v.allowanceLeftPaise)}</p>
-        </ClaimRequestCard>
-        <Card title={t("Documents")}>
-          {v.documents.length === 0 ? <p className="muted">{t("None attached.")}</p> : <ul>{v.documents.map((d) => <li key={d.versionId}>{d.scanStatus === "clean" ? <a href={`/staff/approver/claims/${c.id}/documents/${d.versionId}`}>{t(d.kind)} (v{d.version})</a> : <>{t(d.kind)} (v{d.version}) <Badge tone="warn">{t(d.scanStatus)}</Badge></>}</li>)}</ul>}
-          <p className="muted">{t("Opened in the watermarked viewer: your name and the time are on every page, and each opening is recorded.")}</p>
-        </Card>
-      </div>
-      <div className="stack" style={{ marginTop: "1rem" }}>
-        <DataTable caption={t("Open bills")} rowKey={(r) => r.ref} rows={v.openBills} empty={t("No open bills.")} columns={[
-          { header: t("Claim"), cell: (r) => r.ref },
-          { header: t("Status"), cell: (r) => (r.overdue ? <Badge tone="danger">{t("Overdue")}</Badge> : t(STATUS_LABELS[r.status])) },
-          { header: t("Due"), cell: (r) => fmtDate(r.dueAt) },
-        ]} />
-        <DataTable caption={t("Past claims")} rowKey={(r) => r.ref} rows={v.pastClaims} empty={t("No past claims.")} columns={[
-          { header: t("Claim"), cell: (r) => r.ref },
-          { header: t("Category"), cell: (r) => r.categoryName },
-          { header: t("Amount"), cell: (r) => (r.amountPaise === null ? "-" : formatRupees(r.amountPaise)) },
-          { header: t("Status"), cell: (r) => t(STATUS_LABELS[r.status]) },
-          { header: t("Submitted"), cell: (r) => fmtDate(r.submittedAt) },
-        ]} />
-      </div>
+      <ClaimReviewSummary v={v} />
       {thread ? (
         <div className="stack" style={{ marginTop: "1rem" }}>
           <Card title={t("Messages with the student")}>
@@ -213,7 +195,11 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
             <Alert kind="info" title={t("No approver could take this claim")}><p>{t("If you approve it, a second sponsor or an approver must also approve.")}</p></Alert>
           ) : null}
           <Card title={second ? t("Confirm the approval") : t("Approve")}>
-            <ApiForm endpoint={endpoint} submitLabel={t("Approve {amount}", { amount: formatRupees(second ? approved : asked) })} success={t("Approved.")} then="redirect" redirectTo={back} fields={[{ name: "kind", label: "", type: "hidden", value: "approve" }]} />
+            <ApiForm endpoint={endpoint} submitLabel={t("Approve {amount}", { amount: formatRupees(second ? approved : asked) })} success={t("Approved.")} then="redirect" redirectTo={back} fields={[
+              { name: "kind", label: "", type: "hidden", value: "approve" },
+              // A second approval confirms the first decision, which already carries its rationale (FR-14).
+              ...(second ? [] : exceptionFields(v, asked)),
+            ]} />
           </Card>
           {second ? null : (
           <Card title={t("Approve part")}>
@@ -223,6 +209,7 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
               { name: "amountRupees", label: t("Amount to approve (₹)"), type: "number", step: "0.01", required: !hasTotal, hint: hasTotal ? t("Or leave it empty and give a share below.") : undefined },
               ...(hasTotal ? [{ name: "sharePct", label: t("Or a share of the total cost {total} (%)", { total: formatRupees(v.details.totalCostPaise!) }), type: "number" as const, step: "1", min: "1", hint: t("For example 60 for 60:40. The amount is worked out from it.") }] : []),
               { name: "note", label: t("Why only part"), type: "textarea", required: true, maxLength: 1000 },
+              ...exceptionFields(v, undefined),
             ]} />
           </Card>
           )}
@@ -231,6 +218,7 @@ export default async function ReviewClaim({ params }: { params: Promise<{ id: st
               { name: "kind", label: "", type: "hidden", value: "reject" },
               { name: "reason", label: t("Reason"), type: "select", required: true, options: Object.entries(REJECT_REASONS).map(([value, label]) => ({ value, label: t(label) })) },
               { name: "note", label: t("Explain to the student"), type: "textarea", required: true, maxLength: 1000 },
+              ...(second ? [] : exceptionFields(v, null)),
             ]} />
           </Card>
           {c.status !== "appealed" && !second ? (

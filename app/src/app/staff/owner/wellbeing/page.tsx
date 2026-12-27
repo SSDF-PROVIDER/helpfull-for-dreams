@@ -4,7 +4,7 @@ import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ActionButton } from "@/components/client/action-button";
 import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
-import { HELP_NOW, listSupportRequests } from "@/lib/wellbeing";
+import { EMERGENCY_NUMBER, HELP_NOW, listSupportRequests } from "@/lib/wellbeing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Well-being requests" };
@@ -21,7 +21,7 @@ export default async function WellbeingRequests() {
       <Alert kind="info" title={t("How to respond")}>
         <ul>
           <li>{t("Contact the student the way they asked, soon. Listen; do not diagnose or treat.")}</li>
-          <li>{t("Point them to professional help: {lines}. If there is any risk to life, call 112 at once.", { lines: HELP_NOW.map((h) => `${h.phone}`).join(", ") })}</li>
+          <li>{t("Point them to professional help: {lines}. If there is any risk to life, call {emergency} at once.", { lines: HELP_NOW.map((h) => h.phone).join(", "), emergency: EMERGENCY_NUMBER })}</li>
           <li>{t("Keep it apart from their claims: a request never changes a decision. Write down nothing about what was said.")}</li>
         </ul>
       </Alert>

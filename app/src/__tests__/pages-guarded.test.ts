@@ -30,13 +30,14 @@ describe("pages check who is signed in", () => {
   });
   it("the staff menu never offers admins claims, money or reports", async () => {
     const { staffNav } = await import("../components/shell");
-    const labels = staffNav(["admin"]).map((i) => i.label.toLowerCase()).join(" ");
+    // Everyone may report an incident (FR-15): that link is not about the fund's reports.
+    const labels = staffNav(["admin"]).filter((i) => i.href !== "/staff/incident").map((i) => i.label.toLowerCase()).join(" ");
     for (const banned of ["claim", "payment", "money", "report", "donation"]) expect(labels).not.toContain(banned);
     expect(staffNav(["admin"]).some((i) => i.href.startsWith("/staff/owner"))).toBe(false);
     expect(staffNav(["owner"]).some((i) => i.href === "/staff/owner/team")).toBe(true);
     expect(staffNav(["sponsor"]).some((i) => i.href === "/staff/sponsor/categories")).toBe(true);
     expect(staffNav(["admin", "approver"]).some((i) => i.href.startsWith("/staff/sponsor"))).toBe(false);
-    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff/approver", "/staff/approver/history", "/staff/approvals", "/staff/reports", "/staff/audit"]); // reports: their own activity only
+    expect(staffNav(["approver"]).map((i) => i.href)).toEqual(["/staff/approver", "/staff/approver/history", "/staff/approvals", "/staff/incident", "/staff/reports", "/staff/audit"]); // reports: their own activity only
   });
   it("a sponsor, and the owner who is always a sponsor, start on Money; an approver on their claims; an admin at home", async () => {
     const { roleLabel, staffNav, staffStart } = await import("../components/shell");

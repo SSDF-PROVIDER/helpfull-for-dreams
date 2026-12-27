@@ -7,6 +7,8 @@ import { CLAIM_TYPES, SUPPORT_PERIODS } from "./domain";
 import type { ClaimType, SupportPeriod } from "./domain";
 import { DomainError } from "./domain-error";
 import { istDate, istDayRange } from "./time";
+import { reviewCycleProblems, reviewCycleWords } from "./review-cycles";
+import type { ReviewCycle } from "./review-cycles";
 import { ADVISORY_LOCKS } from "./locks";
 import { formatRupees } from "./money";
 import { approveAndExecute, assertMayInitiate, rejectAction, requestAction } from "./two-person";
@@ -32,6 +34,11 @@ export interface CategoryData {
   /** Takes claims only from / until these India dates (YYYY-MM-DD, inclusive); null is no limit. Never set on an Emergency category. */
   openFrom?: string | null;
   openUntil?: string | null;
+  /** FR-04: an advance or a course (paid before the bill exists) needs a quotation before it is sent. */
+  quotationRequired?: boolean;
+  /** Section 7: routine claims wait for the category's review day (see review-cycles.ts). Never on an Emergency category. */
+  reviewCycle?: ReviewCycle | null;
+  reviewDay?: number | null;
 }
 
 export interface CategoryVersion extends CategoryData {
@@ -63,6 +70,7 @@ export class CategoryError extends DomainError {
 const FIELD_LABELS: Record<keyof CategoryData, string> = {
   name: "name", group: "group", description: "what it covers", supportPeriod: "support period", minPaise: "Min", typicalPaise: "Typical", maxPaise: "Max", claimTypes: "claim types", health: "health flag", emergency: "emergency flag",
   openFrom: "open for claims from", openUntil: "open for claims until",
+  quotationRequired: "quotation needed", reviewCycle: "review cycle", reviewDay: "review day",
 };
 const DATA_KEYS = Object.keys(FIELD_LABELS) as (keyof CategoryData)[];
 
@@ -101,12 +109,16 @@ export function categoryProblems(d: Partial<CategoryData>): string[] {
   if (d.emergency && (d.openFrom || d.openUntil)) out.push("an emergency category is always open: leave its dates empty");
   if (typeof d.health !== "boolean") out.push("health flag: yes or no");
   if (typeof d.emergency !== "boolean") out.push("emergency flag: yes or no");
+  if (d.quotationRequired !== undefined && typeof d.quotationRequired !== "boolean") out.push("quotation needed: yes or no");
+  out.push(...reviewCycleProblems(d.reviewCycle ?? null, d.reviewDay ?? null));
+  if (d.emergency && d.reviewCycle) out.push("an emergency category is never held for a review day: leave its review cycle empty");
   return out;
 }
 
 const clean = (d: CategoryData): CategoryData => ({
   ...d, name: d.name.trim(), group: d.group.trim(), description: (d.description ?? "").trim(), claimTypes: CLAIM_TYPES.filter((t) => d.claimTypes.includes(t)),
   openFrom: d.openFrom || null, openUntil: d.openUntil || null,
+  quotationRequired: d.quotationRequired === true, reviewCycle: d.reviewCycle || null, reviewDay: d.reviewCycle ? d.reviewDay ?? null : null,
 });
 
 // ---------- reading ----------
@@ -114,12 +126,14 @@ interface Row {
   id: string; category_id: string; version: number; name: string; group_name: string; description: string; support_period: SupportPeriod;
   min_paise: string; typical_paise: string; max_paise: string; claim_types: ClaimType[]; health: boolean; emergency: boolean; retired: boolean; reason: string | null; created_at: Date;
   open_from: string | null; open_until: string | null;
+  quotation_required: boolean; review_cycle: ReviewCycle | null; review_day: number | null;
 }
-const COLUMNS = "id, category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, reason, created_at, to_char(open_from, 'YYYY-MM-DD') AS open_from, to_char(open_until, 'YYYY-MM-DD') AS open_until";
+const COLUMNS = "id, category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, reason, created_at, to_char(open_from, 'YYYY-MM-DD') AS open_from, to_char(open_until, 'YYYY-MM-DD') AS open_until, quotation_required, review_cycle, review_day";
 const toVersion = (r: Row): CategoryVersion => ({
   id: r.id, categoryId: r.category_id, version: r.version, name: r.name, group: r.group_name, description: r.description, supportPeriod: r.support_period,
   minPaise: Number(r.min_paise), typicalPaise: Number(r.typical_paise), maxPaise: Number(r.max_paise), claimTypes: r.claim_types, health: r.health, emergency: r.emergency,
   retired: r.retired, reason: r.reason, createdAt: r.created_at, openFrom: r.open_from, openUntil: r.open_until,
+  quotationRequired: r.quotation_required, reviewCycle: r.review_cycle, reviewDay: r.review_day,
 });
 
 /** Whether a category takes new claims on this day (India date), and if not, why in words. Emergency is always open. */
@@ -179,7 +193,8 @@ function changedFields(current: CategoryData, data: Partial<CategoryData>): Part
     // Compared the way it will be saved: spaces at the ends of text are dropped, so adding one is not a change.
     const given = typeof data[k] === "string" ? (data[k] as string).trim() : data[k];
     const same = k === "claimTypes" ? sameClaimTypes(current.claimTypes, data.claimTypes ?? [])
-      : k === "openFrom" || k === "openUntil" ? (current[k] || null) === (given || null) // empty and none are the same
+      : k === "openFrom" || k === "openUntil" || k === "reviewCycle" || k === "reviewDay" ? (current[k] || null) === (given || null) // empty and none are the same
+      : k === "quotationRequired" ? (current[k] === true) === (given === true)
       : current[k] === given;
     if (!same) out[k] = data[k];
   }
@@ -248,9 +263,9 @@ export async function approveCategoryChange(pool: Pool, p: { id: string; approve
     const version = (r.current?.version ?? 0) + 1;
     const n = r.next;
     const ins = await db.query<{ id: string }>(
-      `INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, created_by, approved_by, action_id, reason, created_at, open_from, open_until)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
-      [categoryId, version, n.name, n.group, n.description, n.supportPeriod, n.minPaise, n.typicalPaise, n.maxPaise, n.claimTypes, n.health, n.emergency, r.retired, action.initiatedBy, p.approvedBy, action.id, action.reason, now, n.openFrom ?? null, n.openUntil ?? null],
+      `INSERT INTO category_versions (category_id, version, name, group_name, description, support_period, min_paise, typical_paise, max_paise, claim_types, health, emergency, retired, created_by, approved_by, action_id, reason, created_at, open_from, open_until, quotation_required, review_cycle, review_day)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING id`,
+      [categoryId, version, n.name, n.group, n.description, n.supportPeriod, n.minPaise, n.typicalPaise, n.maxPaise, n.claimTypes, n.health, n.emergency, r.retired, action.initiatedBy, p.approvedBy, action.id, action.reason, now, n.openFrom ?? null, n.openUntil ?? null, n.quotationRequired === true, n.reviewCycle ?? null, n.reviewDay ?? null],
     );
     const diff = payload.op === "edit" ? Object.fromEntries(Object.keys(r.changed).map((k) => [k, { from: r.current![k as keyof CategoryData], to: r.changed[k as keyof CategoryData] }])) : undefined;
     await appendAudit(db, { actorPersonId: p.approvedBy, actorRole: "sponsor", action: `category.${VERB[payload.op]}`, entityType: "category", entityId: categoryId!, reason: JSON.stringify({ name: n.name, version, proposedBy: action.initiatedBy, changes: diff }) }, keys);
@@ -267,6 +282,8 @@ function showValue(key: keyof CategoryData, v: unknown): string {
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (key === "supportPeriod") return String(v).replaceAll("_", " ");
   if (key === "openFrom" || key === "openUntil") return v ? String(v) : "(no date)";
+  if (key === "reviewCycle") return v ? String(v) : "(none: claims go to the approvers at once)";
+  if (key === "reviewDay") return v == null ? "(none)" : String(v);
   return v === "" ? "(empty)" : `"${String(v)}"`;
 }
 
@@ -276,7 +293,7 @@ export async function describeCategoryChange(db: Db, payload: CategoryPayload): 
   switch (payload.op) {
     case "create": {
       const d = payload.data ?? {};
-      return `Add "${d.name ?? "?"}" in ${d.group ?? "?"}, ${d.supportPeriod ? showValue("supportPeriod", d.supportPeriod) : "?"}: Min ${showValue("minPaise", d.minPaise ?? 0)}, Typical ${showValue("typicalPaise", d.typicalPaise ?? 0)}, Max ${showValue("maxPaise", d.maxPaise ?? 0)}; claim types ${(d.claimTypes ?? []).join(", ")}${d.health ? "; health" : ""}${d.emergency ? "; emergency" : ""}${d.openFrom || d.openUntil ? `; takes claims ${d.openFrom ?? "…"} to ${d.openUntil ?? "…"}` : ""}`;
+      return `Add "${d.name ?? "?"}" in ${d.group ?? "?"}, ${d.supportPeriod ? showValue("supportPeriod", d.supportPeriod) : "?"}: Min ${showValue("minPaise", d.minPaise ?? 0)}, Typical ${showValue("typicalPaise", d.typicalPaise ?? 0)}, Max ${showValue("maxPaise", d.maxPaise ?? 0)}; claim types ${(d.claimTypes ?? []).join(", ")}${d.health ? "; health" : ""}${d.emergency ? "; emergency" : ""}${d.openFrom || d.openUntil ? `; takes claims ${d.openFrom ?? "…"} to ${d.openUntil ?? "…"}` : ""}${d.quotationRequired ? "; quotation needed" : ""}${d.reviewCycle ? `; reviewed ${reviewCycleWords(d.reviewCycle, d.reviewDay ?? null)}` : ""}`;
     }
     case "retire": return `Retire "${cur?.name ?? "?"}": it will take no new claims`;
     case "restore": return `Reopen "${cur?.name ?? "?"}" for new claims`;

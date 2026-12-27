@@ -10,7 +10,7 @@ export const metadata = { title: "Document" };
 
 // The watermarked viewer: the document is shown in the page, with the PDF toolbar hidden and no download link.
 export default async function DocumentViewer({ params }: { params: Promise<{ id: string; versionId: string }> }) {
-  const p = await requireStaff({ roles: ["approver", "sponsor"] });
+  const p = await requireStaff({ roles: ["approver", "sponsor", "reviewer"] });
   const { id, versionId } = await params;
   if (!isClaimId(id) || !isClaimId(versionId)) notFound();
   return (

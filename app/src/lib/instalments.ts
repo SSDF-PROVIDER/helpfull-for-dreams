@@ -5,6 +5,7 @@ import { getKeys } from "./crypto";
 import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { reservedFor } from "./ledger";
+import { ruleSetVersion } from "./settings";
 import { formatRupees } from "./money";
 import { istDate } from "./time";
 import { withTransaction } from "./tx";
@@ -16,9 +17,10 @@ import { withTransaction } from "./tx";
  * due as 30,000 + 40,000 + 40,000 + 40,000 pays 18,000 + 24,000 + 24,000 + 24,000, and the student pays the rest of each.
  *
  * The whole share is set aside when the claim is approved (it is a promise), and each part is paid from it: a part can
- * be paid from 7 days before its date. The LAST part waits for the completion certificate or the learning reflection.
+ * be paid from a few days before its date (the `instalment_lead_days` rule of the rules the claim was sent under). The
+ * LAST part waits for the completion certificate or the learning reflection.
  */
-export const INSTALMENTS = { min: 2, max: 12, leadDays: 7, reasonMin: 3, reasonMax: 300 } as const;
+export const INSTALMENTS = { min: 2, max: 12, reasonMin: 3, reasonMax: 300 } as const;
 
 export interface Instalment { dueOn: string; amountPaise: number }
 export interface PlanPart {
@@ -28,6 +30,8 @@ export interface PlanPart {
   /** What the institute asks for on this date, and the fund's part of it. */
   institutePaise: number; fundPaise: number;
   paid: boolean;
+  /** The first day this part may be paid: `leadDays` before its date. */
+  payableFrom: string;
 }
 export interface Plan {
   totalPaise: number;
@@ -38,6 +42,8 @@ export interface Plan {
   parts: PlanPart[];
   /** The next part to pay, or null when all are paid. */
   next: PlanPart | null;
+  /** How many days before an institute date its part may be paid (the claim's own rules). */
+  leadDays: number;
 }
 
 export class InstalmentError extends DomainError {
@@ -81,8 +87,8 @@ export async function shareOfTotalCost(db: Db, claimId: string, pct: number): Pr
 
 /** The claim's schedule as it stands, or null when it is not a course paid on institute dates. */
 export async function planOf(db: Db, claimId: string): Promise<Plan | null> {
-  const r = (await db.query<{ claim_type: string; amount_requested_paise: string | null; amount_approved_paise: string | null; instalments: Instalment[] | null }>(
-    `SELECT c.claim_type, c.amount_requested_paise, c.amount_approved_paise, d.instalments
+  const r = (await db.query<{ claim_type: string; amount_requested_paise: string | null; amount_approved_paise: string | null; instalments: Instalment[] | null; rule_version: number }>(
+    `SELECT c.claim_type, c.amount_requested_paise, c.amount_approved_paise, d.instalments, c.rule_version
        FROM claims c LEFT JOIN claim_details d ON d.claim_id = c.id WHERE c.id = $1`, [claimId])).rows[0];
   if (!r || r.claim_type !== "staged" || !r.instalments || r.instalments.length < INSTALMENTS.min) return null;
   const fundPaise = Number(r.amount_approved_paise ?? r.amount_requested_paise ?? 0);
@@ -92,13 +98,14 @@ export async function planOf(db: Db, claimId: string): Promise<Plan | null> {
     "SELECT DISTINCT ON (part_no) part_no, to_char(due_on, 'YYYY-MM-DD') AS due_on FROM instalment_date_changes WHERE claim_id = $1 ORDER BY part_no, changed_at DESC", [claimId],
   )).rows.map((m) => [m.part_no, m.due_on]));
   const paid = new Set((await db.query<{ tranche_no: number }>("SELECT tranche_no FROM payments WHERE claim_id = $1 AND status <> 'returned'", [claimId])).rows.map((p) => p.tranche_no));
-  const parts = list.map((p, i) => ({ no: i + 1, dueOn: moved.get(i + 1) ?? p.dueOn, sentDueOn: p.dueOn, institutePaise: p.amountPaise, fundPaise: shares[i]!, paid: paid.has(i + 1) }));
+  const leadDays = (await ruleSetVersion(db, r.rule_version))!.values.instalment_lead_days;
+  const parts = list.map((p, i) => {
+    const dueOn = moved.get(i + 1) ?? p.dueOn;
+    return { no: i + 1, dueOn, sentDueOn: p.dueOn, institutePaise: p.amountPaise, fundPaise: shares[i]!, paid: paid.has(i + 1), payableFrom: shiftDate(dueOn, -leadDays) };
+  });
   const totalPaise = scheduleTotal(list);
-  return { totalPaise, fundPaise, sharePct: Math.round((fundPaise * 100) / totalPaise), parts, next: parts.find((p) => !p.paid) ?? null };
+  return { totalPaise, fundPaise, sharePct: Math.round((fundPaise * 100) / totalPaise), parts, next: parts.find((p) => !p.paid) ?? null, leadDays };
 }
-
-/** The first day a part may be paid: 7 days before the institute's date. */
-export const payableFrom = (part: PlanPart): string => shiftDate(part.dueOn, -INSTALMENTS.leadDays);
 
 const activeTakings = async (db: Db, claimId: string): Promise<number> =>
   Number((await db.query<{ s: string | null }>("SELECT sum(amount_paise) AS s FROM deduction_takings WHERE claim_id = $1 AND undone_at IS NULL", [claimId])).rows[0]!.s ?? 0);
@@ -121,11 +128,11 @@ export async function stillToSetAside(db: Db, claimId: string, plan: Plan): Prom
   return Math.max(0, plan.fundPaise - paid - (await activeTakings(db, claimId)) - (await reservedFor(db, claimId)));
 }
 
-/** Why the next part cannot be paid yet (its date is more than 7 days away), or null. */
+/** Why the next part cannot be paid yet (its date is further away than the lead days), or null. */
 export async function notDueYet(db: Db, claimId: string, now = new Date()): Promise<{ dueOn: string; from: string; no: number; count: number } | null> {
   const plan = await planOf(db, claimId);
   if (!plan?.next) return null;
-  const from = payableFrom(plan.next);
+  const from = plan.next.payableFrom;
   return istDate(now) < from ? { dueOn: plan.next.dueOn, from, no: plan.next.no, count: plan.parts.length } : null;
 }
 

@@ -5,13 +5,14 @@ import { ApiForm } from "@/components/client/api-form";
 import { CONFIDENTIALITY_AGREEMENTS, CURRENT_CONFIDENTIALITY, confidentialityStatus } from "@/lib/confidentiality";
 import { getPool } from "@/lib/db";
 import { requireStaff } from "@/lib/page-auth";
+import { CONFIDENTIAL_ROLES } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Confidentiality agreement" };
 
-// Every approver reads and accepts this before they can open a claim. Shown again when the wording changes.
+// Every approver and reviewer reads and accepts this before they can open a claim. Shown again when the wording changes.
 export default async function ApproverAgreement() {
-  const p = await requireStaff({ roles: ["approver"], beforeAgreement: true });
+  const p = await requireStaff({ roles: [...CONFIDENTIAL_ROLES], beforeAgreement: true });
   const have = await confidentialityStatus(getPool(), p.personId);
   const accepted = have?.version === CURRENT_CONFIDENTIALITY;
   return (

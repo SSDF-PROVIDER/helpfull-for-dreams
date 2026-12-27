@@ -38,6 +38,7 @@ export const SETTINGS = {
   course_first_part_pct: { kind: "int", default: 60, min: 40, max: 60, unit: "percent", description: "Share of a course paid before completion (60, or 40)" },
   course_proof_due_days: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Days after the course ends to submit proof" },
   course_unfinished_per_student: { kind: "int", default: 1, min: 1, max: 5, unit: "courses", description: "Unfinished staged courses per student" },
+  instalment_lead_days: { kind: "int", default: 7, min: 0, max: 30, unit: "days", description: "A course on the institute's dates: each part can be paid from this many days before its date" },
   academic_year_start_month: { kind: "int", default: 6, min: 1, max: 12, unit: "month", scope: "global", description: "Month the academic year starts (6 = June); allowances reset and graduation happens then" },
   graduation_review_days_before: { kind: "int", default: 30, min: 1, max: 120, unit: "days", description: "Admin gets the graduation review list, and final-year students a notice, this many days before the rollover" },
   graduate_claim_window_years: { kind: "int", default: 3, min: 0, max: 10, unit: "years", description: "Years after the passing year a graduate can still claim" },
@@ -65,6 +66,9 @@ export const SETTINGS = {
   payment_records_years: { kind: "int", default: 8, min: 1, max: 30, unit: "years", description: "Payment proofs and bank statements" },
   ledger_audit_years: { kind: "int", default: 8, min: 1, max: 30, unit: "years", description: "Ledger and audit log" },
   fallback_proof_days: { kind: "int", default: 90, min: 1, max: 365, unit: "days", description: "Sign-up proof images are kept this long after the decision" },
+  // private requests (owners only)
+  wellbeing_open_per_student: { kind: "int", default: 3, min: 1, max: 10, unit: "requests", scope: "global", description: "Well-being requests one student can have open at a time" },
+  incident_open_per_reporter: { kind: "int", default: 3, min: 1, max: 20, unit: "reports", scope: "global", description: "Incident reports one person can have open at a time" },
 } as const satisfies Record<string, IntDef | EnumDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

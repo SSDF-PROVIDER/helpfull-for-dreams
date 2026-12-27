@@ -3,7 +3,7 @@ import { Alert, Card, PageHeader } from "@/components/ui";
 import { AppShell, studentNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
 import { requireStudent } from "@/lib/page-auth";
-import { HELP_NOW, WELLBEING } from "@/lib/wellbeing";
+import { EMERGENCY_NUMBER, HELP_NOW, WELLBEING, helpNowNumbers } from "@/lib/wellbeing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Someone to talk to" };
@@ -19,7 +19,7 @@ export default async function Wellbeing() {
       <PageHeader title={t("Someone to talk to")} subtitle={t("If things feel hard, you do not have to manage alone.")} />
       <div className="stack">
         <Alert kind="error" title={t("If you might hurt yourself, or you are in danger now")}>
-          <p>{t("Call 112 now, or go to the nearest hospital. Tell someone near you.")}</p>
+          <p>{t("Call {emergency} now, or go to the nearest hospital. Tell someone near you.", { emergency: EMERGENCY_NUMBER })}</p>
         </Alert>
         <Card title={t("Help you can call any time")}>
           <ul>{HELP_NOW.map((h) => <li key={h.phone}>{t(h.name)}: <a href={`tel:${h.phone}`}><strong>{h.phone}</strong></a>{h.alt ? <> {t("or")} <a href={`tel:${h.alt.replaceAll("-", "")}`}>{h.alt}</a></> : null}</li>)}</ul>
@@ -27,7 +27,7 @@ export default async function Wellbeing() {
         </Card>
         <Card title={t("Ask the fund to contact you")}>
           <p>{t("Only the fund's founders read this. Approvers never see it. It is not part of any claim, and it does not change any decision, for better or worse.")}</p>
-          <ApiForm endpoint="/api/student/wellbeing" submitLabel={t("Send privately")} success={t("Sent. Someone will contact you soon. If you need help now, call 14416 or 112.")} fields={[
+          <ApiForm endpoint="/api/student/wellbeing" submitLabel={t("Send privately")} success={t("Sent. Someone will contact you soon. If you need help now, call {numbers}.", { numbers: helpNowNumbers() })} fields={[
             { name: "message", label: t("Anything you want to tell us (optional)"), type: "textarea", maxLength: WELLBEING.messageMax, hint: t("Only what you are comfortable sharing. You do not need to give medical details.") },
             { name: "contactBy", label: t("How may we contact you?"), type: "select", required: true, options: [
               { value: "phone", label: t("A phone call") }, { value: "email", label: t("An email") }, { value: "either", label: t("Either") },

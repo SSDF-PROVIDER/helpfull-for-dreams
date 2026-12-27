@@ -16,6 +16,8 @@ import { AFTER_APPROVAL, laterSupportForClaim } from "@/lib/later-support";
 import { formatRupees } from "@/lib/money";
 import { requireStaff } from "@/lib/page-auth";
 import { accessOf } from "@/lib/review";
+import { ADVICE, ASKABLE, REVIEW_TEXT, activeReviewers, reviewsOfClaim } from "@/lib/reviewers";
+import { EXCEPTION_REASONS, exceptionalDecisions } from "@/lib/exceptions";
 import { canTrace, claimTrace } from "@/lib/trace";
 import type { TraceItem } from "@/lib/trace";
 
@@ -44,6 +46,10 @@ export default async function ClaimTracePage({ params }: { params: Promise<{ id:
   const beingPaid = !["draft", "rejected", "cancelled", "expired", "settled", "returned", "adjusted", "written_off"].includes(c.status);
   // Any claim the fund approved, by a person or automatically (an automatic approval stores no approved amount).
   const canPropose = sponsor && !health && AFTER_APPROVAL.includes(c.status);
+  // Requirements v1.1: reviewers' advice (section 2) and exceptional decisions (FR-14), for the sponsors.
+  const reviews = sponsor ? await reviewsOfClaim(getPool(), c.id) : [];
+  const reviewers = sponsor && !health && ASKABLE.includes(c.status) ? await activeReviewers(getPool()) : [];
+  const exceptions = sponsor ? await exceptionalDecisions(getPool(), { claimId: c.id }) : [];
   return (
     <AppShell home="/staff" nav={staffNav(p.roles)} roleLabel={roleLabel(p.roles)}>
       <PageHeader title={t("Trace: {ref}", { ref: c.ref })} subtitle={t("Everything that happened to this claim, oldest first.")} />
@@ -103,6 +109,33 @@ export default async function ClaimTracePage({ params }: { params: Promise<{ id:
                 ]} />
               </details>
             ) : null}
+          </Card>
+        ) : null}
+        {sponsor && (reviews.length > 0 || reviewers.length > 0) ? (
+          <Card title={t("Reviewers' advice")}>
+            <p className="muted">{t("A reviewer reads only this claim, while your question is open, and advises. They decide nothing. Never a health claim.")}</p>
+            {reviews.map((r) => (
+              <div key={r.id} className="stack" style={{ marginBottom: "1rem" }}>
+                <p><strong>{r.reviewerName}</strong> · {fmtDate(r.askedAt)}: {r.question}</p>
+                {r.advice ? <p><Badge tone={r.advice === "approve" ? "ok" : r.advice === "decline" ? "danger" : "info"}>{t(ADVICE[r.advice])}</Badge> {r.adviceNote}</p>
+                  : r.withdrawnAt ? <p className="muted">{t("Withdrawn")}</p>
+                  : <div className="row"><span className="muted">{t("Waiting for the advice")}</span> <ActionButton endpoint={`/api/sponsor/reviews/${r.id}`} method="DELETE" label={t("Withdraw the question")} variant="ghost" successText={t("Withdrawn.")} /></div>}
+              </div>
+            ))}
+            {reviewers.length > 0 ? (
+              <details className="more">
+                <summary>{t("Ask a reviewer")}</summary>
+                <ApiForm endpoint={`/api/sponsor/claims/${c.id}/reviewers`} submitLabel={t("Ask")} success={t("Asked. The reviewer has been told.")} fields={[
+                  { name: "reviewerPersonId", label: t("Reviewer"), type: "select", required: true, options: reviewers.map((r) => ({ value: r.personId, label: r.name })) },
+                  { name: "question", label: t("What would you like advice on?"), type: "textarea", required: true, maxLength: REVIEW_TEXT.questionMax },
+                ]} />
+              </details>
+            ) : null}
+          </Card>
+        ) : null}
+        {exceptions.length > 0 ? (
+          <Card title={t("Exceptional decisions")}>
+            <ul>{exceptions.map((x) => <li key={x.decidedAt.toISOString()}>{fmtDate(x.decidedAt)}: {t(STATUS_LABELS[x.toStatus as keyof typeof STATUS_LABELS] ?? x.toStatus)}{x.amountPaise !== null ? ` ${formatRupees(x.amountPaise)}` : ""} ({x.reasons.map((r) => t(EXCEPTION_REASONS[r])).join("; ")}). {x.rationale}</li>)}</ul>
           </Card>
         ) : null}
         <DataTable<TraceItem> caption={t("History")} rows={tr.items} rowKey={(r) => `${r.at.getTime()}-${r.kind}-${r.text}`} empty={t("Nothing recorded yet.")} columns={[
