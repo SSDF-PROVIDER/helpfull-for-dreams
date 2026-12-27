@@ -6,6 +6,7 @@ import { Alert, Button, SelectField, TextField } from "@/components/ui";
 import { useApi } from "./api";
 import { errorText } from "./messages";
 import { useStepUp } from "./step-up";
+import { InviteLink } from "./invite-link";
 import { toast } from "./toast";
 
 // ---- roll list: choose the college CSV, preview, then confirm ----
@@ -180,13 +181,7 @@ export function ApproveRequest({ id, kind }: { id: string; kind: string }) {
       {state.kind === "error" ? <Alert kind="error" title={state.text} /> : null}
       {state.kind === "done" ? (
         <Alert kind="success" title={state.text}>
-          {state.link ? (
-            <div className="stack">
-              <p>{state.emailed ? t("The invite was also emailed to them.") : t("The invite could not be emailed. Give them this link yourself (it works once and expires in 3 days):")}</p>
-              <p className="mono">{state.link}</p>
-              <Button variant="secondary" onClick={() => { void navigator.clipboard?.writeText(state.link!); }}>{t("Copy the link")}</Button>
-            </div>
-          ) : null}
+          {state.link ? <InviteLink link={state.link} emailed={state.emailed ?? false} /> : null}
         </Alert>
       ) : (
         <div className="row">

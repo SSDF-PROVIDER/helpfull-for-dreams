@@ -10,8 +10,8 @@ import { parseEnv } from "./env";
 import { isEmail, normalizeEmail } from "./identity";
 import { rupeesText } from "./money";
 import { getFields } from "./personal-data";
-import { CREATABLE_ROLES } from "./permissions";
-import type { Role } from "./permissions";
+import { CREATABLE_ROLES, ONE_OWNER_ROLES, isOneOwnerRole } from "./permissions";
+import type { CreatableRole, OneOwnerRole, Role } from "./permissions";
 import { revokeAllSessions } from "./sessions";
 import { issueInvite, prepareStaffPerson, AuthError } from "./staff-auth";
 import { SETTINGS, approveRuleChange, currentRuleSet, scopeOf } from "./settings";
@@ -21,7 +21,8 @@ import type { Kind } from "./two-person";
 import { withTransaction } from "./tx";
 
 /**
- * Owner functions (issue #29): create and deactivate sponsors and admins (always two owners), the global
+ * Owner functions (issue #29): create and deactivate sponsors, admins and volunteers (always two owners; one owner
+ * alone for a reviewer: ONE_OWNER_ROLES), the global
  * settings, and reading the audit log. Admin functions for students are in students-admin.ts.
  */
 export class StaffAdminError extends Error {
@@ -32,8 +33,49 @@ export class StaffAdminError extends Error {
 }
 
 const CREATABLE: readonly Role[] = CREATABLE_ROLES;
-/** The two-person kind that invites each role ("staff.create_sponsor", ...). */
-const createKind = (role: (typeof CREATABLE_ROLES)[number]): Kind => `staff.create_${role}`;
+/** The two-person kind that invites each role that needs a second owner ("staff.create_sponsor", ...). */
+const createKind = (role: Exclude<CreatableRole, OneOwnerRole>): Kind => `staff.create_${role}`;
+
+/** The checks every new team member passes, alone or with a second owner. Returns the email, normalized. */
+function checkNewStaff(p: { name: string; email: string; role: string }): string {
+  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", `Owners create ${CREATABLE.join(", ")}`);
+  const email = normalizeEmail(p.email);
+  if (!p.name.trim() || p.name.length > 120) throw new StaffAdminError("invalid", "Enter the person's name");
+  if (!isEmail(email)) throw new StaffAdminError("invalid", "Enter a valid email address");
+  return email;
+}
+
+/** Stores the person (encrypted) and refuses someone who already holds the role. */
+async function preparePerson(db: Db, p: { name: string; role: string }, email: string, keys: Keys): Promise<string> {
+  const personId = await prepareStaffPerson(db, { name: p.name.trim(), email }, keys);
+  if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = $2 AND status = 'active'", [personId, p.role])).rows.length > 0) {
+    throw new AuthError("account_exists", `This person is already an active ${p.role}`);
+  }
+  return personId;
+}
+
+/** Throws unless the person is an active owner (who may add or remove a reviewer alone). */
+async function assertOwner(db: Db, personId: string): Promise<void> {
+  if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = 'owner' AND status = 'active'", [personId])).rows.length === 0) {
+    throw new TwoPersonError("not_authorized_to_initiate", "Only an owner may do this");
+  }
+}
+
+export interface InviteSent { link: string; expiresAt: Date; emailed: boolean }
+
+/** The invite's link, emailed to the person when email is set up; the owner still has it on screen otherwise. */
+async function sendInvite(pool: Pool, inv: { personId: string; token: string; expiresAt: Date }, deps: { delivery?: Delivery }, keys: Keys): Promise<InviteSent> {
+  const link = `${parseEnv().PUBLIC_BASE_URL}/staff/accept?token=${inv.token}`;
+  let emailed = false;
+  try {
+    const email = (await getFields(pool, inv.personId, ["email"], keys)).email;
+    if (email) {
+      await (deps.delivery ?? getDelivery()).send({ channel: "email", to: email, subject: "You are invited to SSDF", body: `You have been invited to help run SSDF. Set up your account here (the link works once and expires in 3 days): ${link}` });
+      emailed = true;
+    }
+  } catch { /* the owner still has the link on screen */ }
+  return { link, expiresAt: inv.expiresAt, emailed };
+}
 
 export interface StaffMember { personId: string; name: string | null; email: string | null; roles: { role: Role; status: string }[]; lastLoginAt: Date | null; setUp: boolean }
 
@@ -62,40 +104,42 @@ export async function listStaff(db: Db, keys: Keys = getKeys()): Promise<StaffMe
 export async function proposeStaff(
   pool: Pool, p: { proposedBy: string; name: string; email: string; role: string }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<string> {
-  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", `Owners create ${CREATABLE.join(", ")}`);
-  const kind = createKind(p.role as (typeof CREATABLE_ROLES)[number]);
+  const email = checkNewStaff(p);
+  if (isOneOwnerRole(p.role)) throw new StaffAdminError("invalid", `One owner invites a ${p.role} alone: no second owner is needed`);
+  const kind = createKind(p.role as Exclude<CreatableRole, OneOwnerRole>);
   await assertMayInitiate(pool, kind, p.proposedBy);
-  const email = normalizeEmail(p.email);
-  if (!p.name.trim() || p.name.length > 120) throw new StaffAdminError("invalid", "Enter the person's name");
-  if (!isEmail(email)) throw new StaffAdminError("invalid", "Enter a valid email address");
   return withTransaction(pool, async (db) => {
-    const personId = await prepareStaffPerson(db, { name: p.name.trim(), email }, keys);
-    if ((await db.query("SELECT 1 FROM users WHERE person_id = $1 AND role = $2 AND status = 'active'", [personId, p.role])).rows.length > 0) {
-      throw new AuthError("account_exists", `This person is already an active ${p.role}`);
-    }
+    const personId = await preparePerson(db, p, email, keys);
     return requestAction(db, { kind, initiatedBy: p.proposedBy, subject: personId, payload: { personId, role: p.role } }, now, keys);
   });
+}
+
+/** An owner invites a reviewer alone (ONE_OWNER_ROLES): the invite exists at once, and the audit log records who sent it. */
+export async function inviteStaffAlone(
+  pool: Pool, p: { invitedBy: string; name: string; email: string; role: string }, deps: { delivery?: Delivery } = {}, now = new Date(), keys: Keys = getKeys(),
+): Promise<InviteSent> {
+  const email = checkNewStaff(p);
+  if (!isOneOwnerRole(p.role)) throw new StaffAdminError("invalid", `A ${p.role} needs a second owner to approve: only ${ONE_OWNER_ROLES.join(", ")} can be invited alone`);
+  const inv = await withTransaction(pool, async (db) => {
+    await assertOwner(db, p.invitedBy);
+    const personId = await preparePerson(db, p, email, keys);
+    const issued = await issueInvite(db, { personId, roles: [p.role as Role], invitedBy: p.invitedBy }, {}, now, keys);
+    await appendAudit(db, { actorPersonId: p.invitedBy, actorRole: "owner", action: "staff.invited_alone", entityType: "staff", entityId: personId, reason: p.role }, keys);
+    return { personId, ...issued };
+  });
+  return sendInvite(pool, inv, deps, keys);
 }
 
 /** The second owner approves; the invite is issued. The link is shown to the approver and emailed to the person when email is set up. */
 export async function approveStaff(
   pool: Pool, p: { id: string; approvedBy: string }, deps: { delivery?: Delivery } = {}, now = new Date(), keys: Keys = getKeys(),
-): Promise<{ link: string; expiresAt: Date; emailed: boolean }> {
+): Promise<InviteSent> {
   const out = await approveAndExecute(pool, p, async (db, action) => {
     const { personId, role } = action.payload as { personId: string; role: Role };
     const inv = await issueInvite(db, { personId, roles: [role], invitedBy: action.initiatedBy }, {}, now, keys);
     return { personId, ...inv };
   }, now, keys);
-  const link = `${parseEnv().PUBLIC_BASE_URL}/staff/accept?token=${out.token}`;
-  let emailed = false;
-  try {
-    const email = (await getFields(pool, out.personId, ["email"], keys)).email;
-    if (email) {
-      await (deps.delivery ?? getDelivery()).send({ channel: "email", to: email, subject: "You are invited to SSDF", body: `You have been invited to help run SSDF. Set up your account here (the link works once and expires in 3 days): ${link}` });
-      emailed = true;
-    }
-  } catch { /* the approver still has the link on screen */ }
-  return { link, expiresAt: out.expiresAt, emailed };
+  return sendInvite(pool, out, deps, keys);
 }
 
 /** An owner proposes deactivating a sponsor or admin. A second owner must approve. */
@@ -103,14 +147,42 @@ export async function proposeDeactivation(
   pool: Pool, p: { proposedBy: string; personId: string; role: string }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<string> {
   await assertMayInitiate(pool, "staff.deactivate", p.proposedBy);
-  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", `Only ${CREATABLE.join(", ")} can be deactivated here`);
-  if (p.personId === p.proposedBy) throw new StaffAdminError("self", "You cannot deactivate yourself");
+  checkDeactivation(p);
+  if (isOneOwnerRole(p.role)) throw new StaffAdminError("invalid", `One owner removes a ${p.role} alone: no second owner is needed`);
   return withTransaction(pool, async (db) => {
-    const row = (await db.query<{ status: string }>("SELECT status FROM users WHERE person_id = $1 AND role = $2", [p.personId, p.role])).rows[0];
-    if (!row) throw new StaffAdminError("not_staff", `That person is not a ${p.role}`);
-    if (row.status !== "active") throw new StaffAdminError("already_inactive", `That ${p.role} is already ${row.status}`);
+    await assertActiveRole(db, p);
     return requestAction(db, { kind: "staff.deactivate", initiatedBy: p.proposedBy, subject: p.personId, payload: { personId: p.personId, role: p.role } }, now, keys);
   });
+}
+
+/** An owner removes a reviewer alone (ONE_OWNER_ROLES); they are signed out at once. */
+export async function deactivateAlone(pool: Pool, p: { deactivatedBy: string; personId: string; role: string }, now = new Date(), keys: Keys = getKeys()): Promise<void> {
+  checkDeactivation({ proposedBy: p.deactivatedBy, ...p });
+  if (!isOneOwnerRole(p.role)) throw new StaffAdminError("invalid", `Removing a ${p.role} needs a second owner to approve`);
+  await withTransaction(pool, async (db) => {
+    await assertOwner(db, p.deactivatedBy);
+    await assertActiveRole(db, p);
+    await deactivateRole(db, { personId: p.personId, role: p.role as Role, by: p.deactivatedBy, reason: `${p.role}; alone` }, now, keys);
+  });
+}
+
+function checkDeactivation(p: { proposedBy: string; personId: string; role: string }): void {
+  if (!CREATABLE.includes(p.role as Role)) throw new StaffAdminError("invalid", `Only ${CREATABLE.join(", ")} can be deactivated here`);
+  if (p.personId === p.proposedBy) throw new StaffAdminError("self", "You cannot deactivate yourself");
+}
+
+async function assertActiveRole(db: Db, p: { personId: string; role: string }): Promise<void> {
+  const row = (await db.query<{ status: string }>("SELECT status FROM users WHERE person_id = $1 AND role = $2", [p.personId, p.role])).rows[0];
+  if (!row) throw new StaffAdminError("not_staff", `That person is not a ${p.role}`);
+  if (row.status !== "active") throw new StaffAdminError("already_inactive", `That ${p.role} is already ${row.status}`);
+}
+
+/** Takes the role away and signs the person out everywhere. */
+async function deactivateRole(db: Db, p: { personId: string; role: Role; by: string; reason: string }, now: Date, keys: Keys): Promise<void> {
+  const r = await db.query("UPDATE users SET status = 'deactivated' WHERE person_id = $1 AND role = $2 AND status = 'active' RETURNING id", [p.personId, p.role]);
+  if (r.rows.length === 0) throw new StaffAdminError("already_inactive", "Already deactivated");
+  await revokeAllSessions(db, p.personId, now);
+  await appendAudit(db, { actorPersonId: p.by, actorRole: "owner", action: "staff.deactivated", entityType: "staff", entityId: p.personId, reason: p.reason }, keys);
 }
 
 /**
@@ -124,10 +196,7 @@ export async function approveDeactivation(pool: Pool, p: { id: string; approvedB
       const left = (await db.query<{ n: number }>("SELECT count(DISTINCT person_id)::int AS n FROM users WHERE role = 'sponsor' AND status = 'active' AND person_id <> $1", [personId])).rows[0]!.n;
       if (left < 2) throw new StaffAdminError("last_sponsors", "At least two sponsors must stay active, or payments cannot be confirmed");
     }
-    const r = await db.query("UPDATE users SET status = 'deactivated' WHERE person_id = $1 AND role = $2 AND status = 'active' RETURNING id", [personId, role]);
-    if (r.rows.length === 0) throw new StaffAdminError("already_inactive", "Already deactivated");
-    await revokeAllSessions(db, personId, now);
-    await appendAudit(db, { actorPersonId: p.approvedBy, actorRole: "owner", action: "staff.deactivated", entityType: "staff", entityId: personId, reason: `${role}; proposed by ${action.initiatedBy}` }, keys);
+    await deactivateRole(db, { personId, role, by: p.approvedBy, reason: `${role}; proposed by ${action.initiatedBy}` }, now, keys);
   }, now, keys);
 }
 
@@ -174,7 +243,6 @@ export async function approvePending(pool: Pool, p: { id: string; approvedBy: st
   switch (row.kind) {
     case "staff.create_sponsor":
     case "staff.create_volunteer":
-    case "staff.create_reviewer":
     case "staff.create_admin": return { kind: row.kind, ...(await approveStaff(pool, p, deps, now, keys)) };
     case "staff.deactivate": await approveDeactivation(pool, p, now, keys); return { kind: row.kind };
     case "approver.create": {

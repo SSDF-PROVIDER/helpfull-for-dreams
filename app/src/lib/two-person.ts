@@ -29,7 +29,6 @@ export const KINDS = {
   "staff.create_sponsor": { description: "Create a sponsor", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
   "staff.create_volunteer": { description: "Invite a volunteer (pays approved amounts only)", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
   "staff.create_admin": { description: "Create an admin", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
-  "staff.create_reviewer": { description: "Invite a reviewer (advises on the claims a sponsor gives them)", initiators: ["owner"], approvers: ["owner"], matrix: "staff.create_and_settings" },
   "approver.create": { description: "Create an approver", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },
   "approver.raise_limit": { description: "Raise an approver's limit or daily cap, health-clear them, or renew their term", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },
   "approver.deactivate": { description: "Deactivate an approver", initiators: ["sponsor"], approvers: ["sponsor"], matrix: "approvers.manage" },

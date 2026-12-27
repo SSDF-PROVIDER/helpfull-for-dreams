@@ -9,6 +9,14 @@ export type Role = (typeof ROLES)[number];
 export const STAFF_ROLES = ROLES.filter((r) => r !== "student") as Exclude<Role, "student">[];
 /** The staff roles an owner can create (two owners must approve). */
 export const CREATABLE_ROLES = ["sponsor", "admin", "volunteer", "reviewer"] as const;
+export type CreatableRole = (typeof CREATABLE_ROLES)[number];
+/**
+ * Roles one owner adds or removes alone, with no second owner (decided 2026-12-27): a reviewer only advises on the
+ * claims a sponsor gives them and never decides or pays. Every other role an owner creates needs a second owner.
+ */
+export const ONE_OWNER_ROLES = ["reviewer"] as const satisfies readonly CreatableRole[];
+export type OneOwnerRole = (typeof ONE_OWNER_ROLES)[number];
+export const isOneOwnerRole = (r: string): r is OneOwnerRole => (ONE_OWNER_ROLES as readonly string[]).includes(r);
 /** Roles that read students' claims and so accept the confidentiality agreement first (issue #47). */
 export const CONFIDENTIAL_ROLES = ["approver", "reviewer"] as const satisfies readonly Role[];
 
