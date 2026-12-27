@@ -1,5 +1,6 @@
 #!/bin/bash
-# Puts the database back from the backups, and pauses payments until two sponsors have compared them with the bank.
+# Puts the database back from the backups, and pauses payments until the sponsors have compared them with the bank
+# (two sponsors, or the owner alone in one-owner mode).
 #   ./restore.sh                              the newest state
 #   ./restore.sh "2026-12-11 10:30:00+05:30"  just before a mistake
 set -euo pipefail
@@ -22,5 +23,5 @@ db worker npx tsx scripts/restore-check.ts || { echo "THE CHECK FAILED. The site
 db worker npx tsx scripts/after-restore.ts
 docker compose up -d
 ./backup.sh
-echo "Restored. Payments are paused. A sponsor now imports the latest bank statement and records every payment missing here; then two sponsors sign off."
+echo "Restored. Payments are paused. A sponsor now imports the latest bank statement and records every payment missing here; then two sponsors sign off (or the owner alone, in one-owner mode)."
 echo "When all is well, remove the old copy: docker volume rm ssdf_db-before-restore"
