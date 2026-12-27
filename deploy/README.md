@@ -21,14 +21,16 @@ Oracle asks for a bank card to check who you are, and the home region cannot be 
    sudo ./prepare-server.sh
    ```
    Sign out and in again.
-4. **Settings:** `./setup.sh` asks for the address and the email account and makes the secret keys. It also asks where the backups go; leave that empty if you have no storage account yet. **Copy `deploy/.env` and `deploy/backup.env` into a password manager that two owners can open.** If the keys are lost, nobody can read the data or the backups again.
+4. **Settings:** `./setup.sh` asks for the address, the email account that sends the codes, and the support email students write to (it is shown on the sign-in and help screens). It makes the secret keys, and asks where the backups go; leave that empty if you have no storage account yet. **Copy `deploy/.env` and `deploy/backup.env` into a password manager the owner can open** (and give a second owner access when there is one). If the keys are lost, nobody can read the data or the backups again.
 5. **Start:** `docker compose up -d --build && ./backup.sh` (10 to 20 minutes the first time). The second part makes the first backup. Then open `https://<your address>`. The virus scanner needs a few minutes more.
 6. **First owner:** this prints a link. Open it and scan the QR code with an authenticator app.
    ```
    docker compose run --rm worker npx tsx scripts/bootstrap-owner.ts "Full Name" email@example.org
    ```
-   For the second owner, run it again with `--force` at the end. With only one owner and sponsor the site runs in **one-owner mode**: the owner gives the second step themselves, and it is recorded as done alone. It ends by itself when a second sponsor finishes setting up. Owners can also invite **volunteers** from Team: they only pay amounts already approved, and a sponsor confirms each payment.
-   **Claim categories:** once an owner has set up their account, propose the 15 starting categories (11 from the cost survey, 4 from requirements v1.1). A second owner or sponsor approves each one under "Waiting for you", within 7 days; in one-owner mode the owner approves them there themselves:
+   The owner is a sponsor too. **One owner is enough to start** (one-owner mode, below). A second owner, later, is invited the same way: run the command again with `--force` at the end.
+   **One-owner mode:** while the owner is the only owner and the only sponsor, every step that normally needs a second person (approving a category, a rule change, a write-off, confirming a payment, signing off a reconciliation, resuming payments) the owner gives themselves. Each one is recorded in the audit log as done alone. Nothing needs to be switched on or off: it ends by itself the moment a second sponsor (or owner) finishes setting up their account, and from then on every such step needs two different people again.
+   **Team** (owner's menu): invite sponsors, admins and volunteers (each needs a second owner's approval, which in one-owner mode the owner gives under "Waiting for you"), and **reviewers**, whom the owner invites or removes alone. Volunteers only pay amounts already approved, and a sponsor confirms each payment; reviewers only advise on claims a sponsor gives them. **Approvers** are invited by a sponsor, from Approvers.
+   **Claim categories:** once an owner has set up their account, propose the 15 starting categories (11 from the cost survey, 4 from requirements v1.1). Approve each one under "Waiting for you" within 7 days (in one-owner mode the owner does this themselves; with a second sponsor, they do):
    ```
    docker compose run --rm worker npx tsx scripts/load-categories.ts owner@example.org
    ```
@@ -39,13 +41,14 @@ Oracle asks for a bank card to check who you are, and the home region cannot be 
 - **New version:** `./update.sh` backs up first, then updates the code, the database and the site.
 - **Backups run by themselves:** a full one every night at 2 AM India time (14 kept) and every change within 5 minutes, all encrypted. The owners are alerted in the app and by email when one is late. Details: `../ops/backup/README.md`.
 - **Restore test:** every month, on another machine: `ops/backup/restore-test.sh backup.env`. The owners are reminded after 35 days.
-- **Restore:** `./restore.sh` brings back the newest state, or the state at a given time. It pauses payments until two sponsors have compared them with the bank statement.
+- **Restore:** `./restore.sh` brings back the newest state, or the state at a given time. It pauses payments until the sponsors have compared them with the bank statement (two sponsors, or the owner alone in one-owner mode).
 - **Looking for a problem:** `docker compose ps`, `docker compose logs --tail 100 app`.
 
 ## Before real students sign up
 - [ ] Try 5 to 10 real ID cards from several departments.
 - [ ] Privacy notice and terms agreed (`plan-v0/phase-0/privacy-notice-and-terms-draft.md` is a draft).
-- [ ] Two owners and two sponsors signed in, as payments need two people.
+- [ ] The owner signed in, set up with their authenticator app, and able to open "Waiting for you". One owner is enough (one-owner mode); add a second sponsor when you can, so that money steps are checked by two people again.
+- [ ] At least one approver invited, or the owner decides the claims themselves as a sponsor.
 - [ ] A backup restored once on another machine.
 
 ## Known limits
