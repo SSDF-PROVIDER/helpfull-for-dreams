@@ -59,7 +59,8 @@ export function ApiForm({ endpoint, fields, submitLabel, method = "POST", succes
       else {
         const raw = f.value ?? String(fd.get(f.name) ?? "");
         if (raw === "" && !f.required && !f.sendEmpty) continue;
-        body[f.name] = f.bool ? raw === "true" : f.rupees ? Math.round(Number(raw) * 100) : f.type === "number" || f.numeric ? Number(raw) : raw;
+        // An empty field sent on purpose stays empty ("none"), whatever its type.
+        body[f.name] = raw === "" ? "" : f.bool ? raw === "true" : f.rupees ? Math.round(Number(raw) * 100) : f.type === "number" || f.numeric ? Number(raw) : raw;
       }
     }
     for (const [group, names] of Object.entries(nest ?? {})) {

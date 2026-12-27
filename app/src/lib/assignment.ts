@@ -11,6 +11,7 @@ import type { Db } from "./db-types";
 import { notify, notifyRole } from "./notifications";
 import { getFields } from "./personal-data";
 import { DAY_MS, HOUR_MS, istDate, istWeekday, startOfIstDay } from "./time";
+import { heldUntil } from "./review-cycles";
 import { withTransaction } from "./tx";
 
 /**
@@ -111,6 +112,8 @@ export async function assignClaim(db: Db, claimId: string, now: Date, keys: Keys
   // A course's second approval and appeal are the sponsors' (#54).
   if ((isSecond || isAppeal) && isCourseClaim(c, category)) return { to: "none" };
   if (!isBill && !isSecond && !isAppeal && (await latestRoute(db, c.id)) !== "approver") return { to: "none" };
+  // A category reviewed on a cycle: a new claim waits for its review day (this job assigns it then). Never an Emergency.
+  if (!isBill && !isSecond && !isAppeal && c.submittedAt && heldUntil(category, c.submittedAt, now)) return { to: "none" };
   const amountPaise = c.amountApprovedPaise ?? c.amountRequestedPaise ?? 0;
   const exclude = new Set(o.exclude ?? []);
   const first = isSecond ? await firstApprover(db, c.id) : null;

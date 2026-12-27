@@ -6,6 +6,7 @@ import { getPool } from "@/lib/db";
 import { CLAIM_TYPES, SUPPORT_PERIODS } from "@/lib/domain";
 import { json } from "@/lib/http";
 import { AMOUNT_PROBLEM, parseRupees } from "@/lib/money";
+import { REVIEW_CYCLES } from "@/lib/review-cycles";
 import { domainErrorResponse } from "@/lib/route-errors";
 
 // The form speaks rupees and tick boxes; the function speaks paise and a list of claim types.
@@ -20,14 +21,19 @@ const body = z.object({
   min: money, typical: money, max: money,
   allowAdvance: z.boolean().optional(), allowStaged: z.boolean().optional(), health: z.boolean().optional(), emergency: z.boolean().optional(),
   openFrom: z.string().max(10).optional(), openUntil: z.string().max(10).optional(), // "" is no date
+  quotationRequired: z.boolean().optional(),
+  reviewCycle: z.union([z.enum(REVIEW_CYCLES), z.literal("")]).optional(), // "" is none
+  reviewDay: z.union([z.number(), z.literal("")]).optional(),
 });
 
 // A sponsor proposes adding, changing, retiring or reopening a category. A different sponsor must approve it.
 export const POST = withPermission("rules.manage", async (req, { principal }) => {
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "invalid" }, 400);
-  const { op, categoryId, reason, min, typical, max, allowAdvance, allowStaged, openFrom, openUntil, ...rest } = parsed.data;
+  const { op, categoryId, reason, min, typical, max, allowAdvance, allowStaged, openFrom, openUntil, reviewCycle, reviewDay, ...rest } = parsed.data;
   const data: Partial<CategoryData> = { ...rest };
+  if (reviewCycle !== undefined) data.reviewCycle = reviewCycle || null;
+  if (reviewDay !== undefined) data.reviewDay = reviewDay === "" ? null : reviewDay;
   if (openFrom !== undefined) data.openFrom = openFrom || null;
   if (openUntil !== undefined) data.openUntil = openUntil || null;
   const bad: string[] = [];

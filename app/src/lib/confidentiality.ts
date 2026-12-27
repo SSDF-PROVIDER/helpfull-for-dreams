@@ -5,6 +5,7 @@ import { getKeys } from "./crypto";
 import type { Keys } from "./crypto";
 import { DomainError } from "./domain-error";
 import { latestConsent, recordConsent } from "./notifications";
+import { CONFIDENTIAL_ROLES } from "./permissions";
 import { versionedText } from "./versioned-text";
 import { withTransaction } from "./tx";
 
@@ -23,7 +24,16 @@ const AGREEMENT = versionedText({
     "I understand that every time I open a student, a claim or a document it is recorded with my name, and that the sponsors can see this record.",
     "I understand that the sponsors can pause or remove me as an approver at any time.",
   ],
-}, "2026-1");
+  // Requirements v1.1: reviewers, who advise on the claims a sponsor gives them, accept the same agreement.
+  "2026-2": [
+    "I will keep everything I see about students (their names, IDs, bank details, claims and documents) confidential. I will use it only to decide or advise on claims for the fund, and I will not share it, copy it, photograph it or keep it after my role ends.",
+    "If I know the student on a claim, or have any other reason I could not be fair, I will tell a sponsor and I will not decide or advise on that claim.",
+    "I will decide or advise on the evidence and the Fund Rules, and not on what I know about the student from outside.",
+    "I will not contact students about their claims outside the app, and I will not ask them for money, gifts or favours.",
+    "I understand that every time I open a student, a claim or a document it is recorded with my name, and that the sponsors can see this record.",
+    "I understand that the sponsors can pause or remove me at any time.",
+  ],
+}, "2026-2");
 
 export const CONFIDENTIALITY_AGREEMENTS = AGREEMENT.versions;
 export type ConfidentialityVersion = keyof typeof CONFIDENTIALITY_AGREEMENTS;
@@ -54,7 +64,7 @@ export const confidentialityStatus = (db: Db, personId: string) => latestConsent
 export async function acceptConfidentiality(
   pool: Pool, p: { personId: string; roles: readonly string[]; version: string; accepted: boolean; ip?: string | null }, now = new Date(), keys: Keys = getKeys(),
 ): Promise<{ version: ConfidentialityVersion; acceptedAt: Date }> {
-  if (!p.roles.includes("approver")) throw new ConfidentialityError("not_approver", "Only approvers accept this agreement", 403);
+  if (!p.roles.some((r) => (CONFIDENTIAL_ROLES as readonly string[]).includes(r))) throw new ConfidentialityError("not_approver", "Only approvers and reviewers accept this agreement", 403);
   if (!p.accepted) throw new ConfidentialityError("not_accepted", "Please read the agreement and tick that you accept it");
   if (p.version !== CURRENT_CONFIDENTIALITY) throw new ConfidentialityError("stale_version", "The agreement has changed. Please read the new one and accept it", 409);
   return withTransaction(pool, async (db) => {

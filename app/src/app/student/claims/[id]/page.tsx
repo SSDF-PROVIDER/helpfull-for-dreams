@@ -20,7 +20,8 @@ import { loadWizardContext, toWizardDraft } from "@/lib/claim-form-view";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import { CURRENT_DECLARATION, declarationText } from "@/lib/declaration";
 import { getPool } from "@/lib/db";
-import type { DocumentKind } from "@/lib/domain";
+import { DOCUMENT_WORDS } from "@/lib/claim-documents";
+import { heldUntil } from "@/lib/review-cycles";
 import { documentsFor } from "@/lib/documents";
 import { MESSAGE_LIMITS, threadFor, ticketsOfStudent } from "@/lib/messaging";
 import { PlanTable } from "@/components/claim-views";
@@ -38,7 +39,6 @@ import { REFLECTION_KEYS, REFLECTION_LIMITS, REFLECTION_QUESTIONS, proofOptions 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "My claim" };
 
-const DOCUMENT_WORDS: Record<DocumentKind, string> = { bill: "Bill", claim_proof: "Proof", completion_proof: "Completion certificate", bank_proof: "Bank document", payment_proof: "Payment screenshot" };
 
 export default async function MyClaim({ params }: { params: Promise<{ id: string }> }) {
   const p = await requireStudent();
@@ -76,6 +76,8 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
   const declaration = details.declarationVersion ? declarationText(details.declarationVersion) : null;
   // The approver's question is the reason on the latest move to "More information needed".
   const question = actions.includes("edit_resubmit") ? [...timeline].reverse().find((i) => i.to === "info_requested")?.reason ?? null : null;
+  // A category reviewed on a cycle: the day this claim reaches the approvers (requirements v1.1, section 7).
+  const reviewOn = claim.status === "awaiting_approver" && claim.submittedAt ? heldUntil(category, claim.submittedAt, new Date()) : null;
   const bad = claim.status === "rejected" || claim.status === "cancelled" || claim.status === "expired";
   return (
     <AppShell home="/student" nav={nav} roleLabel={t("Student")}>
@@ -86,7 +88,8 @@ export default async function MyClaim({ params }: { params: Promise<{ id: string
           <p><Badge tone={bad ? "danger" : "info"}>{t(STATUS_LABELS[claim.status])}</Badge></p>
           <p>{formatRupees(claim.amountRequestedPaise ?? 0)}{claim.amountApprovedPaise !== null ? ` · ${t("approved {amount}", { amount: formatRupees(claim.amountApprovedPaise) })}` : ""} · {details.purpose}</p>
           {claim.submittedAt ? <p className="muted">{t("Submitted on {when}", { when: fmtDate(claim.submittedAt) })}</p> : null}
-          {plan ? <p>{t("Paid on the institute's dates: the fund's share of each date is paid from 7 days before it, and the last part after your completion certificate or learning reflection.")}</p> : null}
+          {reviewOn ? <p>{t("Claims in {category} are looked at together on a review day. Yours will be looked at on {date}.", { category: category.name, date: reviewOn })}</p> : null}
+          {plan ? <p>{t("Paid on the institute's dates: the fund's share of each date is paid from {days} days before it, and the last part after your completion certificate or learning reflection.", { days: plan.leadDays })}</p> : null}
           {course && !plan ? <p>{t("Paid in two parts: {pct}% after approval, the rest after your completion certificate or your learning reflection, due by {date}.", { pct: course.firstPartPct, date: lastDayBefore(course.proofDueAt) })}</p> : null}
           {details.billNumber ? <p className="muted">{t("Bill")} {details.billNumber} · {details.vendor} · {details.billDate}</p> : null}
         </Card>

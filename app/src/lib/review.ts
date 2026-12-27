@@ -2,7 +2,6 @@ import { postCheckRole } from "./post-checks";
 import type { Pool } from "pg";
 import { ApproverError, approvedToday, assertMayApprove, getApprover, returnStudentClaims, touchApprover } from "./approvers";
 import { logView } from "./audit";
-import { allowanceFor } from "./allowance";
 import { getCategoryVersion } from "./categories";
 import { getClaim, transition } from "./claims";
 import type { Claim } from "./claims";
@@ -29,6 +28,10 @@ import { latestRouting, needsSecondApproval, routeRulesOf } from "./routing";
 import { ruleSetVersion } from "./settings";
 import { withTransaction } from "./tx";
 import { isCourseClaim } from "./domain";
+import { exceptionFacts, exceptionReasons, exceptionalDecisions, recordException, requireRationale } from "./exceptions";
+import type { ExceptionFacts, ExceptionalDecision } from "./exceptions";
+import { openAskFor, reviewsOfClaim } from "./reviewers";
+import type { ClaimReview } from "./reviewers";
 import type { ClaimType } from "./domain";
 
 /**
@@ -74,6 +77,9 @@ export type Decision =
   /** Decide later (requirements v1.1, FR-06): back in the queue at the start of `until` (India date, YYYY-MM-DD). */
   | { kind: "defer"; until: string; note: string };
 
+/** FR-14: the decider marks a decision exceptional, or explains one the rules make exceptional. */
+export interface ExceptionInput { marked?: boolean; rationale?: string }
+
 /** How far ahead a decision may be deferred. */
 export const DEFER_MAX_DAYS = 90;
 
@@ -115,6 +121,12 @@ export interface ReviewView {
   details: ClaimRequest;
   documents: { documentId: string; versionId: string; kind: string; version: number; scanStatus: string }[];
   allowanceLeftPaise: number;
+  /** What makes a decision on it exceptional (FR-14), and the exceptional decisions already made on it. */
+  exceptionFacts: ExceptionFacts;
+  exceptions: ExceptionalDecision[];
+  reviews: ClaimReview[];
+  /** For a reviewer: the question the sponsor put to them, and its id to answer. */
+  ask: { id: string; question: string } | null;
   pastClaims: { ref: string; categoryName: string; amountPaise: number | null; status: ClaimStatus; submittedAt: Date | null }[];
   openBills: { ref: string; status: ClaimStatus; dueAt: Date | null; overdue: boolean }[];
   dueAt: Date | null;
@@ -123,6 +135,8 @@ export interface ReviewView {
 }
 
 export type DeciderRole = "approver" | "sponsor";
+/** Who may OPEN a claim: a decider, or a reviewer asked to advise on it (who reads it and decides nothing). */
+export type ViewerRole = DeciderRole | "reviewer";
 export interface Decider { personId: string; roles: readonly string[] }
 
 /**
@@ -152,6 +166,16 @@ export async function accessOf(db: Db, c: Claim, who: Decider): Promise<DeciderR
   // A staged course's completion proof is verified by a sponsor (#74): they open the claim to see the proof.
   if (c.status === "proof_submitted" && c.claimType === "staged") return "sponsor";
   return null;
+}
+
+/**
+ * In what role this person may open (read) the claim: as a decider (`accessOf`), or as a reviewer with an open ask on it
+ * (reviewers.ts). Deciding still goes through `accessOf` alone, so a reviewer can never decide.
+ */
+export async function viewAccessOf(db: Db, c: Claim, who: Decider): Promise<ViewerRole | null> {
+  const as = await accessOf(db, c, who);
+  if (as) return as;
+  return who.roles.includes("reviewer") && (await openAskFor(db, c.id, who.personId)) ? "reviewer" : null;
 }
 
 /** Staged courses whose completion proof waits for a sponsor's review, oldest first (#74). */
@@ -186,10 +210,10 @@ async function courseTerms(db: Db, c: Claim, category: { claimTypes: readonly Cl
 }
 
 /** The claim as the person deciding it reviews it (see `accessOf`); the opening is logged. */
-export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, now = new Date(), ctx: RequestCtx = {}, keys: Keys = getKeys()): Promise<ReviewView & { as: DeciderRole }> {
+export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, now = new Date(), ctx: RequestCtx = {}, keys: Keys = getKeys()): Promise<ReviewView & { as: ViewerRole }> {
   return withTransaction(pool, async (db) => {
     const c = await getClaim(db, p.claimId);
-    const as = c ? await accessOf(db, c, p) : null;
+    const as = c ? await viewAccessOf(db, c, p) : null;
     if (!c || !as) throw new ReviewError("not_found", "This claim is not in your queue", 404); // never reveal a claim that is not theirs
     const category = (await getCategoryVersion(db, c.categoryVersionId))!;
 
@@ -199,7 +223,7 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
     const flaggedStudent = (await db.query("SELECT 1 FROM student_flags WHERE person_id = $1 LIMIT 1", [c.studentPersonId])).rows.length > 0;
     const d = await claimRequest(db, c.id);
     const docs = (await documentsFor(db, "claim", c.id)).map((x) => ({ documentId: x.documentId, versionId: x.id, kind: x.kind, version: x.version, scanStatus: x.scanStatus }));
-    const allowance = await allowanceFor(db, c.studentPersonId, category, c.submittedAt ?? now, { exceptClaimId: c.id });
+    const facts = await exceptionFacts(db, c, now);
     const past = (await db.query<{ ref: string; name: string; amount: string | null; status: ClaimStatus; submitted_at: Date | null }>(
       `SELECT c.ref, v.name, COALESCE(c.amount_approved_paise, c.amount_requested_paise) AS amount, c.status, c.submitted_at
          FROM claims c JOIN category_versions v ON v.id = c.category_version_id
@@ -214,11 +238,17 @@ export async function reviewClaim(pool: Pool, p: { claimId: string } & Decider, 
     if (as === "approver") await touchApprover(db, p.personId, now);
     return {
       as, claim: c, emergency: category.emergency, health: category.health, categoryName: category.name, categoryMaxPaise: category.maxPaise, typicalPaise: category.typicalPaise,
-      student: { personId: c.studentPersonId, name: f.name, studentId: f.student_id, bankLast4: bank?.account_last4 ?? null, flagged: flaggedStudent },
+      // A reviewer advises on the need, not the payment: no bank details.
+      student: { personId: c.studentPersonId, name: f.name, studentId: f.student_id, bankLast4: as === "reviewer" ? null : bank?.account_last4 ?? null, flagged: flaggedStudent },
       flags: await claimFlags(db, c.id),
       details: d,
       documents: docs,
-      allowanceLeftPaise: allowance.leftPaise,
+      allowanceLeftPaise: facts.allowanceLeftPaise,
+      exceptionFacts: facts,
+      exceptions: await exceptionalDecisions(db, { claimId: c.id }),
+      // Advice from reviewers, for the deciders; a reviewer sees only the question put to them.
+      reviews: as === "reviewer" ? [] : await reviewsOfClaim(db, c.id, keys),
+      ask: as === "reviewer" ? await openAskFor(db, c.id, p.personId) : null,
       pastClaims: past.map((r) => ({ ref: r.ref, categoryName: r.name, amountPaise: r.amount === null ? null : Number(r.amount), status: r.status, submittedAt: r.submitted_at })),
       openBills: bills.map((b) => ({ ref: b.ref, status: b.status, dueAt: b.bill_due_at, overdue: b.status === "bill_overdue" || (b.status === "paid" && b.bill_due_at !== null && b.bill_due_at <= now) })),
       dueAt: due,
@@ -258,7 +288,7 @@ export async function acceptPartial(pool: Pool, p: { claimId: string; studentPer
  * the second person confirms or rejects (and never is the first). A conflict of interest is an approver's: it is
  * recorded against the student and the claim goes back to round-robin.
  */
-export async function decideClaim(pool: Pool, p: { claimId: string; decision: Decision } & Decider, now = new Date(), keys: Keys = getKeys()): Promise<Decided> {
+export async function decideClaim(pool: Pool, p: { claimId: string; decision: Decision; exception?: ExceptionInput } & Decider, now = new Date(), keys: Keys = getKeys()): Promise<Decided> {
   const d = p.decision;
   // The inputs are checked before anything is locked.
   const note = d.kind === "approve" ? null : d.kind === "ask_info" ? text(d.question, "your question") : d.kind === "reject" ? text(d.note, "why it is rejected") : text(d.note, d.kind === "conflict" ? "what the conflict is" : d.kind === "defer" ? "why it is deferred" : "why only part is approved");
@@ -292,8 +322,12 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
       return { status: "approved", amountApprovedPaise: amount, funded };
     };
     const reject = async (): Promise<Decided> => {
+      // A rejection is exceptional only when the decider marks it so.
+      const reasons = exceptionReasons(await exceptionFacts(db, c, now), null, p.exception?.marked === true);
+      const rationale = requireRationale(reasons, p.exception?.rationale);
       const reason = `${REJECT_REASONS[(d as { reason: RejectReason }).reason]}: ${note}`;
       await transition(db, { claimId: c.id, to: "rejected", actor, reason }, now, keys);
+      if (rationale) await recordException(db, { claimId: c.id, toStatus: "rejected", amountPaise: null, reasons, rationale, decidedBy: p.personId, decidedAs: as, now });
       await tell("claim.rejected", { reason });
       return { status: "rejected", amountApprovedPaise: null };
     };
@@ -341,6 +375,14 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
     const amount = d.kind === "approve" ? requested : d.amountPaise;
     if (d.kind === "approve_part" && amount >= requested) throw new ReviewError("invalid", "A part approval is less than the amount asked for; to approve all of it, approve");
     if (as === "approver") await assertMayApprove(db, p.personId, amount, now);
+    // FR-14: past the usual rules (flagged, over the allowance, the whole cost) or marked so, it needs the decider's rationale.
+    const facts = await exceptionFacts(db, c, now);
+    const reasons = exceptionReasons(facts, amount, p.exception?.marked === true);
+    const rationale = requireRationale(reasons, p.exception?.rationale, facts);
+    const recorded = async (r: Decided): Promise<Decided> => {
+      if (rationale) await recordException(db, { claimId: c.id, toStatus: r.status, amountPaise: amount, reasons, rationale, decidedBy: p.personId, decidedAs: as, now });
+      return r;
+    };
     await db.query("UPDATE claims SET amount_approved_paise = $2 WHERE id = $1", [c.id, amount]);
     const rules = routeRulesOf((await ruleSetVersion(db, c.ruleVersion))!.values);
     // A course claim is a sponsor's to decide: they stand in for no one, so a second sponsor is needed only over the threshold (#54).
@@ -351,14 +393,14 @@ export async function decideClaim(pool: Pool, p: { claimId: string; decision: De
       // To another approver at once if one is free (the job tells the sponsors if not); a course claim's second approval is another sponsor's, never an approver's.
       if (!course) await assignClaim(db, c.id, now, keys, { noFallback: true });
       else await notifyRole(db, "sponsor", { template: "claim.course_second", vars: { claim: c.ref }, dedupeKey: `course-second:${c.id}:${now.getTime()}`, except: [p.personId] }, now);
-      return { status: "awaiting_second_approval", amountApprovedPaise: amount };
+      return recorded({ status: "awaiting_second_approval", amountApprovedPaise: amount });
     }
     if (d.kind === "approve_part") {
       // The student accepts (or cancels) within the reply time; the claim's timer handles no reply.
       await transition(db, { claimId: c.id, to: "partly_approved", actor, reason: note }, now, keys);
       await tell("claim.partly_approved", { amount: rsText(amount), asked: rsText(requested), reason: note! });
-      return { status: "partly_approved", amountApprovedPaise: amount };
+      return recorded({ status: "partly_approved", amountApprovedPaise: amount });
     }
-    return approveInFull(amount);
+    return recorded(await approveInFull(amount));
   });
 }

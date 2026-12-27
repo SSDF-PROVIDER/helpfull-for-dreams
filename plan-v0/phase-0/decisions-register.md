@@ -46,6 +46,7 @@ These are **every** value the app can be set to, with the starting value it ship
 | `course_first_part_pct` | Share of a course paid before completion (60, or 40) | 60% | 40% to 60% | | |
 | `course_proof_due_days` | Days after the course ends to submit proof | 30 days | 1 to 120 days | | |
 | `course_unfinished_per_student` | Unfinished staged courses per student | 1 course | 1 to 5 courses | | |
+| `instalment_lead_days` | A course on the institute's dates: each part can be paid from this many days before its date | 7 days | 0 to 30 days | | |
 | `academic_year_start_month` | Month the academic year starts (6 = June); allowances reset and graduation happens then | month 6 | 1 to 12 (month of the year) | | |
 | `graduation_review_days_before` | Admin gets the graduation review list, and final-year students a notice, this many days before the rollover | 30 days | 1 to 120 days | | |
 | `graduate_claim_window_years` | Years after the passing year a graduate can still claim | 3 years | 0 to 10 years | | |
@@ -71,6 +72,8 @@ These are **every** value the app can be set to, with the starting value it ship
 | `payment_records_years` | Payment proofs and bank statements | 8 years | 1 to 30 years | | |
 | `ledger_audit_years` | Ledger and audit log | 8 years | 1 to 30 years | | |
 | `fallback_proof_days` | Sign-up proof images are kept this long after the decision | 90 days | 1 to 365 days | | |
+| `wellbeing_open_per_student` | Well-being requests one student can have open at a time | 3 requests | 1 to 10 requests | | |
+| `incident_open_per_reporter` | Incident reports one person can have open at a time | 3 reports | 1 to 20 reports | | |
 
 ## Items that are not app settings
 

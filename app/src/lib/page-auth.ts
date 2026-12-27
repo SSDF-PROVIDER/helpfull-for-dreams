@@ -4,6 +4,7 @@ import { AUTH } from "./auth-config";
 import { getPool } from "./db";
 import type { Principal } from "./authz";
 import { hasAcceptedConfidentiality } from "./confidentiality";
+import { CONFIDENTIAL_ROLES } from "./permissions";
 import type { Role } from "./permissions";
 import { resolveSession } from "./sessions";
 
@@ -28,7 +29,7 @@ export async function requireStaff(opts: { roles?: Role[]; beforeAgreement?: boo
   if (!p) redirect("/staff/login");
   if (!isStaff(p)) redirect("/student");
   if (opts.roles && !p.roles.some((r) => opts.roles!.includes(r))) notFound();
-  if (!opts.beforeAgreement && p.roles.includes("approver") && !(await hasAcceptedConfidentiality(getPool(), p.personId))) redirect("/staff/approver/agreement");
+  if (!opts.beforeAgreement && p.roles.some((r) => (CONFIDENTIAL_ROLES as readonly string[]).includes(r)) && !(await hasAcceptedConfidentiality(getPool(), p.personId))) redirect("/staff/approver/agreement");
   return p;
 }
 

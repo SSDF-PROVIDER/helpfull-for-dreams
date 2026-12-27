@@ -6,6 +6,8 @@ import { Alert, Badge, Button, CheckboxField, FileField, TextAreaField, TextFiel
 import { EMERGENCY_KINDS, EMERGENCY_KIND_WORDS } from "@/lib/domain";
 import type { ClaimType, EmergencyKind } from "@/lib/domain";
 import { formatRupees, rupees } from "@/lib/money";
+import { DOCUMENT_WORDS, documentSlots, missingDocuments } from "@/lib/claim-documents";
+import type { ClaimFormDocumentKind } from "@/lib/claim-documents";
 import { lastDayBefore } from "@/lib/time";
 import { useApi } from "./api";
 import { errorText } from "./messages";
@@ -17,6 +19,10 @@ export interface WizardCategory {
   leftPaise: number; perIncident: boolean;
   /** A course category can also be paid back in one payment, which needs the completion certificate. */
   course: boolean;
+  /** An advance or a course in this category needs a quotation (FR-04). */
+  quotationRequired?: boolean;
+  /** "every Monday" when the category is reviewed on a cycle, else empty. */
+  reviewText?: string;
   /** Kinds of claim that are blocked for this student right now, with the reason in words. */
   blocked: Partial<Record<ClaimType, string>>;
 }
@@ -29,7 +35,7 @@ export interface WizardDraft {
 }
 export interface WizardDeclaration { version: string; paragraphs: readonly string[] }
 /** Numbers the form quotes to the student, from the rules now in force: how a course is paid, and how long an emergency has to send proof. */
-export interface WizardTerms { firstPartPct: number; proofDays: number; emergencyProofDays: number }
+export interface WizardTerms { firstPartPct: number; proofDays: number; emergencyProofDays: number; leadDays: number }
 
 type Step = "category" | "type" | "details" | "documents" | "review";
 /** Amounts in the form are rupees. */
@@ -77,7 +83,11 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
   // A draft keeps the category and kind it was started with: they are chosen only until the first save. The steps stay counted, so the
   // counter does not jump when the draft is saved (#152); they just cannot be gone back to, and the details say why.
   const locked = Boolean(claimId);
-  const steps: Step[] = [...STEPS_BEFORE_DRAFT, "details", ...(isReimbursement ? (["documents"] as Step[]) : []), "review"];
+  // The documents this claim takes and the ones still missing: the same list the server checks (claim-documents.ts).
+  const slots = category && claimType ? documentSlots(category, claimType) : [];
+  const missing = category && claimType ? missingDocuments(category, claimType, documents.map((d) => d.kind)) : [];
+  // A reimbursement always has its documents step; an advance or a course has one for its quotation (never an Emergency, proved afterwards).
+  const steps: Step[] = [...STEPS_BEFORE_DRAFT, "details", ...(isReimbursement || (slots.length > 0 && !category?.emergency) ? (["documents"] as Step[]) : []), "review"];
   // A saved draft opens at its details; coming from a category on the home page, the category is already chosen.
   const [step, setStep] = useState<Step>(draft ? "details" : startCategoryId && categories.some((c) => c.id === startCategoryId) ? "type" : "category");
   const index = steps.indexOf(step);
@@ -137,7 +147,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
 
   async function saveAndLeave() { if (await save()) { toast(t("Draft saved.")); router.push("/student"); } }
 
-  async function upload(e: React.FormEvent<HTMLFormElement>, kind: "bill" | "completion_proof") {
+  async function upload(e: React.FormEvent<HTMLFormElement>, kind: ClaimFormDocumentKind) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
@@ -163,8 +173,6 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
     router.refresh();
   }
 
-  const needsBill = isReimbursement && !category?.emergency && !documents.some((d) => d.kind === "bill");
-  const needsCertificate = isReimbursement && Boolean(category?.course) && !documents.some((d) => d.kind === "completion_proof");
   const title: Record<Step, string> = { category: t("What are you claiming for?"), type: t("Which kind of claim?"), details: t("The details"), documents: t("Your documents"), review: t("Check and send") };
 
   return (
@@ -184,6 +192,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
                 <div><label htmlFor={`cat-${c.id}`}><strong>{c.name}</strong> <span className="muted">({c.group})</span></label>
                   {c.description ? <p className="hint">{c.description}</p> : null}
                   <p className="hint">{t("Up to {max} {period}.", { max: c.maxText, period: c.period })} {c.leftText}{c.emergency ? ` ${t("For emergencies.")}` : ""}</p>
+                  {c.reviewText ? <p className="hint">{t("Claims are looked at together {when}.", { when: t(c.reviewText) })}</p> : null}
                   {blocked ? <p className="hint"><strong>{t("Not available now:")}</strong> {blocked}</p> : null}</div>
               </div>
             );
@@ -243,7 +252,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
           {isCourse ? (
             <fieldset className="stack">
               <legend><strong>{t("The institute's payment dates (optional)")}</strong></legend>
-              <p className="hint">{t("If the institute asks for the fee in parts, copy its dates and amounts here. The fund then pays its share of each part, from 7 days before each date; the last part after your certificate or reflection.")}</p>
+              <p className="hint">{t("If the institute asks for the fee in parts, copy its dates and amounts here. The fund then pays its share of each part, from {days} days before each date; the last part after your certificate or reflection.", { days: terms.leadDays })}</p>
               {instalments.map((x, n) => (
                 <div className="row" key={n}>
                   <TextField label={t("Date {n}", { n: n + 1 })} name={`due-${n}`} type="date" value={x.dueOn} onChange={(e) => setInstalments(instalments.map((y, i) => (i === n ? { ...y, dueOn: e.target.value } : y)))} />
@@ -283,12 +292,13 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
       {step === "documents" ? (
         <div className="stack">
           <p>{t("Send a clear photo or PDF. Use the camera on your phone if you like.")}</p>
-          {(category?.course ? (["bill", "completion_proof"] as const) : (["bill"] as const)).map((kind) => {
+          {slots.map(({ kind, required }) => {
             const mine = documents.filter((d) => d.kind === kind);
-            const label = kind === "bill" ? t("Bill") : t("Completion certificate");
+            const label = t(DOCUMENT_WORDS[kind]);
             return (
               <section key={kind} className="card" aria-labelledby={`docs-${kind}`}>
-                <h3 id={`docs-${kind}`}>{kind === "bill" ? t("Your bill") : t("Your completion certificate")}</h3>
+                <h3 id={`docs-${kind}`}>{t("Your {what}", { what: label.toLowerCase() })}{required ? null : ` (${t("optional")})`}</h3>
+                {kind === "quotation" ? <p className="hint">{t("The seller's or institute's price before you pay, on their letterhead or as a printout.")}</p> : null}
                 {mine.length > 0 ? (
                   <ul className="stack" style={{ listStyle: "none", padding: 0 }}>
                     {mine.map((d, n) => <li key={d.documentId}>{label} {n + 1} · {t("version {v}", { v: d.version })} {d.checking ? <Badge tone="info">{t("Being checked")}</Badge> : <Badge tone="ok">{t("Added")}</Badge>}</li>)}
@@ -315,12 +325,11 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
             {filledDates.length > 0 ? <div><dt className="muted">{t("The institute's dates")}</dt><dd>{filledDates.map((x) => `${x.dueOn || "-"}: ${typedRupees(x.amount) !== null ? rupeesText(typedRupees(x.amount)!) : "-"}`).join(" · ")}</dd></div> : null}
             {category?.emergency && emergencyKind ? <div><dt className="muted">{t("Kind of emergency")}</dt><dd>{t(EMERGENCY_KIND_WORDS[emergencyKind])}</dd></div> : null}
             {isCourse ? <div><dt className="muted">{t("Course")}</dt><dd>{filledDates.length > 0
-              ? t("Ends on {date}. If approved, the fund's share of each institute date is paid from 7 days before it; the last part after your completion certificate or learning reflection.", { date: courseEndDate || "-" })
+              ? t("Ends on {date}. If approved, the fund's share of each institute date is paid from {days} days before it; the last part after your completion certificate or learning reflection.", { date: courseEndDate || "-", days: terms.leadDays })
               : t("Ends on {date}. {pct}% is paid after approval, the rest after your completion certificate (due {days} days later).", { date: courseEndDate || "-", pct: terms.firstPartPct, days: terms.proofDays })}</dd></div> : null}
             {isReimbursement && !category?.emergency ? <div><dt className="muted">{t("Bill")}</dt><dd>{[billNumber, vendor, billDate].filter(Boolean).join(" · ") || "-"} · {t("{n} file(s)", { n: documents.length })}</dd></div> : null}
           </dl>
-          {needsBill ? <Alert kind="warning" title={t("Your bill is missing.")}><p>{t("Go back and add a photo or PDF of the bill.")}</p></Alert> : null}
-          {needsCertificate ? <Alert kind="warning" title={t("Your completion certificate is missing.")}><p>{t("A course paid back in one payment needs the receipt and the certificate. Go back and add the certificate.")}</p></Alert> : null}
+          {missing.map((kind) => <Alert key={kind} kind="warning" title={t("Your {what} is missing.", { what: t(DOCUMENT_WORDS[kind]).toLowerCase() })}><p>{t("Go back and add a photo or PDF of the {what}.", { what: t(DOCUMENT_WORDS[kind]).toLowerCase() })}</p></Alert>)}
           <section className="card" aria-labelledby="declaration-title">
             <h3 id="declaration-title">{t("Declaration")}</h3>
             {declaration.paragraphs.map((p) => <p key={p}>{p}</p>)}
@@ -332,7 +341,7 @@ export function ClaimWizard({ categories, declaration, terms, draft, startCatego
       <div className="row">
         {canGoBack ? <Button variant="secondary" onClick={() => { setError(null); setStep(steps[index - 1]!); }} disabled={busy}>{t("Back")}</Button> : null}
         {step === "review"
-          ? <Button onClick={submit} disabled={busy || !accepted || needsBill || needsCertificate}>{busy ? t("Please wait...") : t("Submit the claim")}</Button>
+          ? <Button onClick={submit} disabled={busy || !accepted || missing.length > 0}>{busy ? t("Please wait...") : t("Submit the claim")}</Button>
           : <Button onClick={next} disabled={busy}>{busy ? t("Please wait...") : t("Next")}</Button>}
         {step === "details" || step === "documents" || step === "review" ? <Button variant="ghost" onClick={saveAndLeave} disabled={busy}>{t("Save the draft and leave")}</Button> : null}
       </div>

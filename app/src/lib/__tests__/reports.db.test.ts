@@ -133,7 +133,8 @@ describe.skipIf(!hasDb)("reports (#77)", () => {
       const plain = await submittedClaim(db, await student(db), cat, "advance", 400);
       const turnedDown = await submittedClaim(db, await student(db), cat, "advance", 300);
       const asked = await submittedClaim(db, await student(db), cat, "advance", 300);
-      await decide(flagged.id, ap, { kind: "approve" });
+      // Approving a flagged student's claim is an exceptional decision: it needs its reason (FR-14).
+      await decideClaim(db, { claimId: flagged.id, personId: ap, roles: ["approver"], decision: { kind: "approve" }, exception: { rationale: "Spoke to the student; the bill is real." } }, new Date(), k);
       await decide(plain.id, ap, { kind: "approve" });
       await decide(turnedDown.id, ap, { kind: "reject", reason: REASON, note: "not covered" });
       await decide(asked.id, ap, { kind: "ask_info", question: "Which semester?" });

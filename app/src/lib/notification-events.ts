@@ -9,7 +9,7 @@ import type { TemplateKey } from "./notification-templates";
  * One event is not sent as a message, and says why: the roll-list import mismatches are shown to the admin on the import screen
  * as they import.
  */
-export type Recipient = "student" | "approver" | "sponsor" | "admin" | "owner";
+export type Recipient = "student" | "approver" | "sponsor" | "admin" | "owner" | "reviewer";
 export interface NotificationEvent {
   to: Recipient;
   /** The event, in the plan's words. */
@@ -52,6 +52,9 @@ export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = [
   { to: "approver", event: "Daily summary", templates: ["approver.daily_summary"], sms: false },
   // ---- sponsor
   { to: "owner", event: "A student asked for well-being support (no details in the message)", templates: ["wellbeing.request"], sms: false },
+  { to: "owner", event: "An incident was reported (no details in the message)", templates: ["incident.reported"], sms: false },
+  { to: "reviewer", event: "A sponsor asks your advice on a claim", templates: ["review.asked"], sms: false },
+  { to: "sponsor", event: "A reviewer gave their advice on a claim (the claim's approver is told too)", templates: ["review.advised"], sms: false },
   { to: "sponsor", event: "Ready to pay (daily digest, with what waits for their confirmation)", templates: ["sponsor.daily_digest"], sms: false },
   { to: "sponsor", event: "Emergency ready to pay (at once)", templates: ["emergency.ready_to_pay"], sms: true },
   { to: "sponsor", event: "Payment or donation waiting for your confirmation", templates: ["sponsor.daily_digest", "donation.to_confirm", "return.to_confirm"], sms: false },

@@ -3,6 +3,7 @@ import { Alert, Badge, Card, DataTable, LinkButton, PageHeader } from "@/compone
 import { AppShell, roleLabel, staffNav } from "@/components/shell";
 import { ApiForm } from "@/components/client/api-form";
 import { categoryFields, periodLabel } from "@/components/category-fields";
+import { reviewCycleWords } from "@/lib/review-cycles";
 import { listCategories, openState } from "@/lib/categories";
 import type { CategoryVersion } from "@/lib/categories";
 import { getPool } from "@/lib/db";
@@ -23,7 +24,7 @@ export default async function Categories() {
           { header: t("Name"), cell: (c) => <><strong>{c.name}</strong><br /><span className="muted">{c.group}</span></> },
           { header: t("Max renews"), cell: (c) => periodLabel(c.supportPeriod) },
           { header: t("Min / Typical / Max"), cell: (c) => `${formatRupees(c.minPaise)} / ${formatRupees(c.typicalPaise)} / ${formatRupees(c.maxPaise)}` },
-          { header: t("Kinds of claim"), cell: (c) => <span className="row">{c.claimTypes.map((k) => <Badge key={k}>{k}</Badge>)}{c.health ? <Badge tone="info">{t("health")}</Badge> : null}{c.emergency ? <Badge tone="warn">{t("emergency")}</Badge> : null}</span> },
+          { header: t("Kinds of claim"), cell: (c) => <span className="row">{c.claimTypes.map((k) => <Badge key={k}>{k}</Badge>)}{c.health ? <Badge tone="info">{t("health")}</Badge> : null}{c.emergency ? <Badge tone="warn">{t("emergency")}</Badge> : null}{c.quotationRequired ? <Badge>{t("quotation")}</Badge> : null}{c.reviewCycle ? <Badge tone="info">{t("reviewed {when}", { when: t(reviewCycleWords(c.reviewCycle, c.reviewDay ?? null)) })}</Badge> : null}</span> },
           { header: t("Status"), cell: (c) => {
             if (c.retired) return <Badge tone="danger">{t("Retired")}</Badge>;
             const w = openState(c);

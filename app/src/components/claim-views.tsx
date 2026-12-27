@@ -3,7 +3,6 @@ import { t } from "@/i18n";
 import { Badge, Card, DataTable, fmtDate } from "@/components/ui";
 import { STATUS_LABELS } from "@/lib/claim-status";
 import type { ClaimRequest, ClaimRow } from "@/lib/claim-lists";
-import { payableFrom } from "@/lib/instalments";
 import type { Plan } from "@/lib/instalments";
 import { formatRupees } from "@/lib/money";
 
@@ -45,7 +44,7 @@ export function PlanTable({ plan, decided }: { plan: Plan; decided: boolean }) {
         { header: t("The institute asks"), cell: (x) => formatRupees(x.institutePaise) },
         { header: decided ? t("The fund pays") : t("The fund would pay"), cell: (x) => formatRupees(x.fundPaise) },
         { header: t("The student pays"), cell: (x) => formatRupees(x.institutePaise - x.fundPaise) },
-        { header: t("Paid"), cell: (x) => (x.paid ? <Badge tone="ok">{t("Paid")}</Badge> : x.no === plan.parts.length ? t("after the certificate or reflection") : t("from {date}", { date: payableFrom(x) })) },
+        { header: t("Paid"), cell: (x) => (x.paid ? <Badge tone="ok">{t("Paid")}</Badge> : x.no === plan.parts.length ? t("after the certificate or reflection") : t("from {date}", { date: x.payableFrom })) },
       ]} />
   );
 }

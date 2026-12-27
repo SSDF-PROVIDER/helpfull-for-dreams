@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { CLAIM_FORM_DOCUMENT_KINDS } from "./claim-documents";
 import { appendAudit } from "./audit";
 import { CLAIM_STATUSES, isClosed } from "./claim-status";
 import { getKeys } from "./crypto";
@@ -87,11 +88,11 @@ async function purgeOldDocuments(pool: Pool, now: Date, only?: RetentionScope): 
     // Claim files: the claim closed more than claim_documents_years ago (its last status change is when it closed).
     const claimDocs = (await db.query<{ id: string }>(
       `SELECT d.id FROM documents d JOIN claims c ON c.id::text = d.subject_id
-        WHERE d.subject_type = 'claim' AND d.kind IN ('claim_proof', 'bill', 'completion_proof') AND c.status = ANY($1)
+        WHERE d.subject_type = 'claim' AND d.kind = ANY($5) AND c.status = ANY($1)
           AND (SELECT max(e.occurred_at) FROM claim_events e WHERE e.claim_id = c.id AND e.kind = 'status') <= $2
           AND EXISTS (SELECT 1 FROM document_versions x WHERE x.document_id = d.id AND x.purged_at IS NULL)
           AND ($4::uuid[] IS NULL OR c.student_person_id = ANY($4))
-        LIMIT $3`, [CLOSED, yearsBefore(now, v.claim_documents_years), BATCH, only?.persons ?? null])).rows.map((r) => r.id);
+        LIMIT $3`, [CLOSED, yearsBefore(now, v.claim_documents_years), BATCH, only?.persons ?? null, CLAIM_FORM_DOCUMENT_KINDS])).rows.map((r) => r.id);
     // Payment screenshots: recorded more than payment_records_years ago.
     const payDocs = (await db.query<{ id: string }>(
       `SELECT p.screenshot_document_id AS id FROM payments p JOIN claims c ON c.id = p.claim_id

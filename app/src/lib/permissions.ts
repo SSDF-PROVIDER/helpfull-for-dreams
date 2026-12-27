@@ -3,12 +3,14 @@
  * table; tests check every entry for every role. Change the plan and this file
  * together.
  */
-export const ROLES = ["student", "approver", "sponsor", "admin", "owner", "volunteer"] as const;
+export const ROLES = ["student", "approver", "sponsor", "admin", "owner", "volunteer", "reviewer"] as const;
 export type Role = (typeof ROLES)[number];
 /** Everyone except students. A person with a student account can never hold one of these. */
 export const STAFF_ROLES = ROLES.filter((r) => r !== "student") as Exclude<Role, "student">[];
 /** The staff roles an owner can create (two owners must approve). */
-export const CREATABLE_ROLES = ["sponsor", "admin", "volunteer"] as const;
+export const CREATABLE_ROLES = ["sponsor", "admin", "volunteer", "reviewer"] as const;
+/** Roles that read students' claims and so accept the confidentiality agreement first (issue #47). */
+export const CONFIDENTIAL_ROLES = ["approver", "reviewer"] as const satisfies readonly Role[];
 
 export interface Grant {
   /** "own" = only the person's own records; "limited" = a reduced view described in `note`. */
@@ -45,13 +47,20 @@ export const MATRIX = {
   // the payee's bank details on the Pay list only: no claim, no document (so no medical attachment), and they change no amount.
   "payments.disburse": { row: "Pay approved amounts and record the proof of transfer", grants: { sponsor: {}, volunteer: { scope: "limited", note: "the Pay list only: no claims, documents or amounts to change" } } },
   "wellbeing.handle": { row: "Read and follow up students' well-being requests", grants: { owner: {} } },
+  // Requirements v1.1, section 2: a reviewer reads only the claims a sponsor gave them, and advises; they decide nothing.
+  "claim.open_assigned": { row: "Open a claim given to you, and its documents in the watermarked viewer", grants: { approver: { scope: "own" }, sponsor: {}, reviewer: { scope: "own", note: "only the claims a sponsor asked them to advise on, never a health claim" } } },
+  "claim.advise": { row: "Advise on a claim a sponsor gave you (approve, decline or not sure)", grants: { reviewer: { scope: "own" } } },
+  "claim.ask_reviewer": { row: "Ask a reviewer to advise on a claim", grants: { sponsor: {} } },
+  // FR-15: anyone may report an incident; only the owners read and handle reports.
+  "incident.report": { row: "Report an incident (a threat, harassment, a safety or privacy problem)", grants: { student: { scope: "own" }, approver: { scope: "own" }, sponsor: { scope: "own" }, admin: { scope: "own" }, owner: {}, volunteer: { scope: "own" }, reviewer: { scope: "own" } } },
+  "incident.handle": { row: "Read and handle incident reports", grants: { owner: {} } },
   "money.refund_writeoff_reconcile": { row: "Refunds, write-offs, reconciliation", grants: { sponsor: { twoPerson: true } } },
   "payments.pause": { row: "Pause all payments", grants: { sponsor: {} } },
   "payments.resume": { row: "Resume all payments", grants: { sponsor: { twoPerson: true } } },
   "approvers.manage": { row: "Create / limit / deactivate approvers", grants: { sponsor: { twoPerson: true } } },
   "tickets.handle": { row: "Help tickets and grievances", grants: { sponsor: {} } },
   "staff.create_and_settings": { row: "Create sponsors and admins, global settings", grants: { owner: { twoPerson: true } } },
-  "audit.view": { row: "Full audit log, reports", grants: { approver: { scope: "own", note: "own activity" }, sponsor: {}, admin: { scope: "own", note: "own actions" }, owner: {}, volunteer: { scope: "own", note: "own actions" } } },
+  "audit.view": { row: "Full audit log, reports", grants: { approver: { scope: "own", note: "own activity" }, sponsor: {}, admin: { scope: "own", note: "own actions" }, owner: {}, volunteer: { scope: "own", note: "own actions" }, reviewer: { scope: "own", note: "own actions" } } },
 } as const satisfies Record<string, Entry>;
 
 export type Action = keyof typeof MATRIX;
@@ -68,8 +77,9 @@ export type Decision =
  * gives the same access is not held up.
  */
 export function reliesOnApproverRole(roles: readonly Role[], action: Action): boolean {
-  if (!roles.includes("approver")) return false;
-  const [with_, without] = [authorize(roles, action), authorize(roles.filter((r) => r !== "approver"), action)];
+  const confidential = (r: Role) => (CONFIDENTIAL_ROLES as readonly Role[]).includes(r);
+  if (!roles.some(confidential)) return false;
+  const [with_, without] = [authorize(roles, action), authorize(roles.filter((r) => !confidential(r)), action)];
   return with_.allowed && (!without.allowed || without.scope !== with_.scope || without.twoPerson !== with_.twoPerson);
 }
 

@@ -21,6 +21,7 @@
     "restore-check": "tsx scripts/restore-check.ts",
     "dlt-templates": "tsx scripts/dlt-templates.ts",
     "rule-values": "tsx scripts/rule-values.ts",
+    "signoff": "tsx scripts/signoff.ts",
     "i18n:extract": "tsx scripts/i18n-extract.ts"
   },
   "dependencies": {

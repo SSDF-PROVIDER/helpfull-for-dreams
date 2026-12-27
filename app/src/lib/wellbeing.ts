@@ -6,6 +6,7 @@ import type { Db } from "./db-types";
 import { DomainError } from "./domain-error";
 import { notifyRole } from "./notifications";
 import { dataKey, getFields } from "./personal-data";
+import { currentRuleSet } from "./settings";
 import { withTransaction } from "./tx";
 
 /**
@@ -18,7 +19,8 @@ import { withTransaction } from "./tx";
  *   The audit log records that a request was made or handled, never what it says.
  * - The fund does not diagnose or treat: the owner listens and points to professional help.
  */
-export const WELLBEING = { messageMax: 1000, contactBy: ["phone", "email", "either"] as const, openPerStudent: 3 } as const;
+/** How many a student may have open at a time is the `wellbeing_open_per_student` setting. */
+export const WELLBEING = { messageMax: 1000, contactBy: ["phone", "email", "either"] as const } as const;
 export type ContactBy = (typeof WELLBEING.contactBy)[number];
 const FIELD = "wellbeing_message";
 
@@ -27,6 +29,10 @@ export const HELP_NOW = [
   { name: "Tele-MANAS (free, 24 hours, Government of India mental-health line)", phone: "14416", alt: "1-800-891-4416" },
   { name: "Emergency (police, ambulance, fire)", phone: "112", alt: null },
 ] as const;
+/** The number for a risk to life (police, ambulance, fire). */
+export const EMERGENCY_NUMBER = HELP_NOW[HELP_NOW.length - 1].phone;
+/** "14416 or 112": the numbers to call at once, in words. */
+export const helpNowNumbers = (): string => HELP_NOW.map((h) => h.phone).join(" or ");
 
 export class WellbeingError extends DomainError {
   constructor(code: "invalid" | "not_found" | "too_many" | "not_allowed", message: string) {
@@ -41,7 +47,7 @@ export async function requestSupport(pool: Pool, p: { personId: string; message:
   if (!WELLBEING.contactBy.includes(p.contactBy)) throw new WellbeingError("invalid", "Choose how we may contact you");
   return withTransaction(pool, async (db) => {
     const open = Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM wellbeing_requests WHERE person_id = $1 AND status = 'open'", [p.personId])).rows[0]!.n);
-    if (open >= WELLBEING.openPerStudent) throw new WellbeingError("too_many", "Your earlier requests are still open: someone will contact you. If you need help now, call 14416 or 112.");
+    if (open >= (await currentRuleSet(db)).values.wellbeing_open_per_student) throw new WellbeingError("too_many", `Your earlier requests are still open: someone will contact you. If you need help now, call ${helpNowNumbers()}.`);
     // An empty message is fine: "please contact me" is enough. It is still stored encrypted, so nothing is in plain text.
     const enc = encryptValue(await dataKey(db, p.personId, keys), p.personId, FIELD, message);
     const id = (await db.query<{ id: string }>("INSERT INTO wellbeing_requests (person_id, message_enc, contact_by, created_at) VALUES ($1,$2,$3,$4) RETURNING id", [p.personId, enc, p.contactBy, now])).rows[0]!.id;
