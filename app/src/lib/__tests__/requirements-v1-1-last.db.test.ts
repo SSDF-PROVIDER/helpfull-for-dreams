@@ -160,6 +160,14 @@ describe.skipIf(!hasDb)("requirements v1.1, the last part", () => {
     await expect(reviewClaim(db, { claimId: c.id, ...reviewer(r) }, new Date(), {}, k)).rejects.toMatchObject({ code: "not_found" }); // answered: closed to them
     expect((await reviewClaim(db, { claimId: c.id, ...approver(a) }, new Date(), {}, k)).reviews).toMatchObject([{ advice: "approve", adviceNote: "Good course; the student has tried the free one." }]);
 
+    // A claim decided before the reviewer answers is closed to them: they no longer read it or advise.
+    const r2 = await makeStaff(db, "reviewer");
+    const ask3 = await askReviewer(db, { claimId: c.id, sponsorPersonId: s, reviewerPersonId: r2, question: "A second view?" }, new Date(), k);
+    expect((await reviewClaim(db, { claimId: c.id, ...reviewer(r2) }, new Date(), {}, k)).ask).toMatchObject({ id: ask3 });
+    await decideClaim(db, { claimId: c.id, ...approver(a), decision: { kind: "approve" } }, new Date(), k);
+    await expect(reviewClaim(db, { claimId: c.id, ...reviewer(r2) }, new Date(), {}, k)).rejects.toMatchObject({ code: "not_found" });
+    await expect(giveAdvice(db, { reviewId: ask3, reviewerPersonId: r2, advice: "approve", note: "Looks fine to me." }, new Date(), k)).rejects.toThrow(/decided before your advice/);
+
     // A withdrawn question closes the claim to the reviewer; a health claim is never given to one.
     const ask2 = await askReviewer(db, { claimId: other.id, sponsorPersonId: s, reviewerPersonId: r, question: "Thoughts?" }, new Date(), k);
     await withdrawAsk(db, { reviewId: ask2, sponsorPersonId: s }, new Date(), k);

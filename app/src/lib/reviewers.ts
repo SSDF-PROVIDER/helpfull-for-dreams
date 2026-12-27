@@ -44,8 +44,11 @@ const nameOf = async (db: Db, personId: string, keys: Keys): Promise<string> =>
 /** The open ask this reviewer has on this claim, if any: what lets them open it. */
 export async function openAskFor(db: Db, claimId: string, reviewerPersonId: string): Promise<{ id: string; question: string } | null> {
   if (!(await hasRole(db, reviewerPersonId, "reviewer"))) return null;
+  // Only while the claim still waits for a decision: once it is decided, the reviewer no longer reads it.
   return (await db.query<{ id: string; question: string }>(
-    "SELECT id, question FROM claim_reviews WHERE claim_id = $1 AND reviewer_person_id = $2 AND advised_at IS NULL AND withdrawn_at IS NULL", [claimId, reviewerPersonId])).rows[0] ?? null;
+    `SELECT r.id, r.question FROM claim_reviews r JOIN claims c ON c.id = r.claim_id
+      WHERE r.claim_id = $1 AND r.reviewer_person_id = $2 AND r.advised_at IS NULL AND r.withdrawn_at IS NULL AND c.status = ANY($3::text[])`,
+    [claimId, reviewerPersonId, ASKABLE])).rows[0] ?? null;
 }
 
 /** A sponsor asks a reviewer to advise on a claim. Returns the ask's id. */
@@ -78,6 +81,8 @@ export async function giveAdvice(pool: Pool, p: { reviewId: string; reviewerPers
       "SELECT claim_id, asked_by, advised_at, withdrawn_at FROM claim_reviews WHERE id = $1 AND reviewer_person_id = $2 FOR UPDATE", [p.reviewId, p.reviewerPersonId])).rows[0];
     if (!r || !(await hasRole(db, p.reviewerPersonId, "reviewer"))) throw new ReviewerError("not_found", "Unknown request");
     if (r.advised_at || r.withdrawn_at) throw new ReviewerError("not_allowed", r.advised_at ? "You have already given your advice" : "This request was withdrawn");
+    const status = (await db.query<{ status: ClaimStatus }>("SELECT status FROM claims WHERE id = $1", [r.claim_id])).rows[0]!.status;
+    if (!ASKABLE.includes(status)) throw new ReviewerError("not_allowed", "The claim was decided before your advice: nothing more is needed");
     await db.query("UPDATE claim_reviews SET advice = $2, advice_note = $3, advised_at = $4 WHERE id = $1", [p.reviewId, p.advice, note, now]);
     await appendAudit(db, { actorPersonId: p.reviewerPersonId, actorRole: "reviewer", action: "review.advised", entityType: "claim", entityId: r.claim_id, reason: p.advice }, keys);
     const c = (await db.query<{ ref: string; assigned_approver_id: string | null }>("SELECT ref, assigned_approver_id FROM claims WHERE id = $1", [r.claim_id])).rows[0]!;
