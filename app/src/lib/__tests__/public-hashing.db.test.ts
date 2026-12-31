@@ -19,7 +19,7 @@ const hashed = vi.mocked(hashPassword);
 describe.skipIf(!hasDb)("public requests that hash a password", () => {
   const db = testPool();
   afterAll(() => db.end());
-  beforeEach(() => hashed.mockClear());
+  beforeEach(() => { hashed.mockClear(); });
 
   it("password reset: not for an unknown student or a wrong code, and a weak password leaves the code usable", async () => {
     const { id } = await makeStudent(db);
