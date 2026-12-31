@@ -2,12 +2,14 @@ import { AUTH } from "./auth-config";
 
 export const json = (body: unknown, status = 200, headers: HeadersInit = {}) => Response.json(body, { status, headers });
 
+/** The cookie's value, or null when it is missing or not validly encoded. */
 export function readCookie(req: Request, name: string): string | null {
   const header = req.headers.get("cookie");
   if (!header) return null;
   for (const part of header.split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === name) return decodeURIComponent(v.join("="));
+    if (k !== name) continue;
+    try { return decodeURIComponent(v.join("=")); } catch { return null; }
   }
   return null;
 }
@@ -28,10 +30,10 @@ export const requestCtx = (req: Request) => ({
   requestId: req.headers.get("x-request-id") ?? null,
 });
 
-/** Blocks cross-site form posts: if an Origin header is sent it must match the app's own address. */
+/** Blocks cross-site form posts: if an Origin header is sent it must match the app's own address. "null" and anything that is not an address are refused. */
 export function sameOrigin(req: Request, baseUrl: string): boolean {
   const origin = req.headers.get("origin");
-  return origin === null || new URL(origin).host === new URL(baseUrl).host;
+  return origin === null || (URL.canParse(origin) && new URL(origin).origin === new URL(baseUrl).origin);
 }
 
 /** A file to download: never cached, never sniffed as another type. */

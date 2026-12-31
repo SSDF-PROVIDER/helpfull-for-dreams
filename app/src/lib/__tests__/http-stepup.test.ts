@@ -10,6 +10,7 @@ describe("http helpers", () => {
   it("reads cookies", () => {
     expect(readCookie(req({ headers: { cookie: "a=1; ssdf_session=tok%2Fen; b=2" } }), "ssdf_session")).toBe("tok/en");
     expect(readCookie(req(), "ssdf_session")).toBeNull();
+    expect(readCookie(req({ headers: { cookie: "ssdf_session=%E0%A4%A" } }), "ssdf_session")).toBeNull(); // not valid encoding
   });
   it("session cookie is HttpOnly and SameSite, Secure in production", () => {
     expect(sessionCookie("t", false)).toMatch(/HttpOnly; SameSite=Lax$/);
@@ -20,10 +21,20 @@ describe("http helpers", () => {
     expect(sameOrigin(req({ headers: { origin: "https://ssdf.example.org" } }), base)).toBe(true);
     expect(sameOrigin(req({ headers: { origin: "https://evil.example" } }), base)).toBe(false);
     expect(sameOrigin(req(), base)).toBe(true);
+    for (const origin of ["null", "not-a-url", "http://ssdf.example.org", "https://ssdf.example.org:8443"]) expect(sameOrigin(req({ headers: { origin } }), base), origin).toBe(false);
   });
   it("takes the first forwarded address", () => {
     expect(clientIp(req({ headers: { "x-forwarded-for": "1.2.3.4, 10.0.0.1" } }))).toBe("1.2.3.4");
     expect(clientIp(req())).toBe("unknown");
+  });
+});
+
+describe("malformed headers", () => {
+  it("answer 403 or 401, never a server error", async () => {
+    setPrincipalResolver(null); // the real one, which reads the session cookie
+    const handler = withPermission("money.record_pay_confirm", () => Response.json({ ok: true }));
+    for (const origin of ["null", "not-a-url"]) expect((await handler(req({ method: "POST", headers: { origin } }), {})).status).toBe(403);
+    expect((await handler(req({ headers: { cookie: "ssdf_session=%E0%A4%A" } }), {})).status).toBe(401);
   });
 });
 
