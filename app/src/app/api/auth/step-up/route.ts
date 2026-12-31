@@ -14,7 +14,6 @@ export const POST = withSession(async (req, principal) => {
   switch (result) {
     case "ok": return json({ ok: true });
     case "invalid_code": return json({ error: "invalid_code" }, 401);
-    case "locked": return json({ error: "rate_limited" }, 429);
     case "signed_out": return json({ error: "unauthenticated" }, 401, { "Set-Cookie": clearSessionCookie(parseEnv().APP_ENV === "production") });
   }
 });

@@ -3,15 +3,16 @@ import { POST as resetRoute } from "@/app/api/auth/student/forgot/reset/route";
 import { POST as acceptRoute } from "@/app/api/auth/staff/invite/accept/route";
 import { POST as confirmRoute } from "@/app/api/auth/staff/invite/confirm/route";
 import { RATE } from "../limits";
-import { hashPassword } from "../password";
-import { acceptInvite, createStaffInvite } from "../staff-auth";
-import { forgotReset, forgotStart } from "../student-auth";
+import { hashPassword, verifyPassword } from "../password";
+import { acceptInvite, confirmTotp, createStaffInvite, login } from "../staff-auth";
+import { forgotReset, forgotStart, studentLogin } from "../student-auth";
+import { STEP_MS, totpAtStep } from "../totp";
 import { PASSWORD, hasDb, k, testPool } from "./helpers";
 import { Capture, ip, makeStudent } from "./students-helper";
 
 vi.mock("../password", async (original) => {
   const real = await original<typeof import("../password")>();
-  return { ...real, hashPassword: vi.fn(real.hashPassword) };
+  return { ...real, hashPassword: vi.fn(real.hashPassword), verifyPassword: vi.fn(real.verifyPassword) };
 });
 const hashed = vi.mocked(hashPassword);
 
@@ -42,6 +43,26 @@ describe.skipIf(!hasDb)("public requests that hash a password", () => {
     const inv = await createStaffInvite(db, { invitedBy: null, name: "H", email: `hash${Date.now()}@example.org`, roles: ["admin"] }, {}, new Date(), k);
     await acceptInvite(db, { token: inv.token, password: PASSWORD }, {}, new Date(), k);
     expect(hashed).toHaveBeenCalledTimes(1);
+  });
+
+  it("signing in does the slow password check for a locked account too, so the speed of the answer does not tell that it exists", async () => {
+    const checked = vi.mocked(verifyPassword), now = new Date();
+    const email = `slow${Date.now()}@example.org`;
+    const inv = await createStaffInvite(db, { invitedBy: null, name: "S", email, roles: ["admin"] }, {}, now, k);
+    const { secret } = await acceptInvite(db, { token: inv.token, password: PASSWORD }, {}, now, k);
+    await confirmTotp(db, { token: inv.token, code: totpAtStep(secret, Math.floor(now.getTime() / STEP_MS)) }, {}, now, k);
+    const { id, personId } = await makeStudent(db);
+    const until = new Date(now.getTime() + 600_000);
+    await db.query("UPDATE staff_credentials SET locked_until = $2 WHERE person_id = $1", [inv.personId, until]);
+    await db.query("UPDATE student_credentials SET locked_until = $2 WHERE person_id = $1", [personId, until]);
+    for (const signIn of [
+      () => login(db, { email, password: PASSWORD, totp: "000000" }, { ip: ip() }, now, k), () => login(db, { email: "nobody@example.org", password: PASSWORD, totp: "000000" }, { ip: ip() }, now, k),
+      () => studentLogin(db, { studentId: id, password: PASSWORD }, { ip: ip() }, now, k), () => studentLogin(db, { studentId: "NOBODY-HERE", password: PASSWORD }, { ip: ip() }, now, k),
+    ]) {
+      checked.mockClear();
+      expect((await signIn()).ok).toBe(false);
+      expect(checked).toHaveBeenCalledTimes(1);
+    }
   });
 
   const own = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";

@@ -3,7 +3,7 @@ import { AUTH } from "../auth-config";
 import { verifyChain } from "../audit";
 import { createPerson } from "../personal-data";
 import { resolveSession, stepUpValid } from "../sessions";
-import { AuthError, acceptInvite, confirmTotp, createStaffInvite, login, logout, stepUp } from "../staff-auth";
+import { AuthError, acceptInvite, confirmTotp, createStaffInvite, issueInvite, login, logout, stepUp } from "../staff-auth";
 import { STEP_MS, totpAtStep } from "../totp";
 import { rolesOf } from "../users";
 import { PASSWORD, hasDb, mins, testKeys, testPool } from "./helpers";
@@ -161,24 +161,47 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     return { ...s, token: r.token, t2, confirm, alive: async (at: Date) => (await resolveSession(db, r.token, at)) !== null };
   }
 
-  it("step-up: guessing codes locks the account and ends that session, and the right code no longer works", async () => {
+  it("step-up: too many wrong codes end that session, and a right code no longer helps it", async () => {
     const s = await staleSession("9.9.7.1");
     for (let i = 1; i < AUTH.lockAfterFailures; i++) expect(await s.confirm(wrongCode(s.secret, s.t2), s.t2)).toBe("invalid_code");
     expect(await s.alive(s.t2)).toBe(true);
     expect(await s.confirm(wrongCode(s.secret, s.t2), s.t2)).toBe("signed_out");
     expect(await s.alive(s.t2)).toBe(false);
-    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("locked");
+    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("signed_out");
+    // the person can sign in again at once: a stolen session cannot lock them out
+    expect((await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, s.t2) }, { ip: "9.9.7.5" }, s.t2, k)).ok).toBe(true);
   });
 
-  it("step-up: a lock caused by somebody else's wrong passwords refuses the code but keeps the session, until the lock ends", async () => {
+  it("step-up: guesses sent all at once get no more tries, and a right code starts the count again", async () => {
+    const s = await staleSession("9.9.7.6");
+    for (let i = 1; i < AUTH.lockAfterFailures; i++) await s.confirm(wrongCode(s.secret, s.t2), s.t2);
+    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("ok");
+    const t3 = mins(s.t2, 2);
+    const answers = await Promise.all(Array.from({ length: 20 }, () => s.confirm(wrongCode(s.secret, t3), t3)));
+    expect(answers.filter((a) => a === "invalid_code")).toHaveLength(AUTH.lockAfterFailures - 1);
+  });
+
+  it("step-up: somebody else's wrong passwords neither block nor sign out a person who is signed in", async () => {
     const s = await staleSession("9.9.7.2");
     for (let i = 0; i < AUTH.lockAfterFailures; i++) await login(db, { email: s.email, password: "wrong password here", totp: "000000" }, { ip: "9.9.7.3" }, s.t2, k);
-    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("locked");
+    expect((await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, s.t2) }, { ip: "9.9.7.4" }, s.t2, k)).ok).toBe(false); // locked for signing in
+    expect(await s.confirm(wrongCode(s.secret, s.t2), s.t2)).toBe("invalid_code");
+    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("ok");
     expect(await s.alive(s.t2)).toBe(true);
-    const open = new Date(s.t2.getTime() + AUTH.lockMs + 1000);
-    expect(await s.confirm(code(s.secret, open), open)).toBe("ok");
-    const ev = await db.query("SELECT 1 FROM audit_events WHERE action = 'staff.step_up_failed' AND actor_person_id = $1 AND reason = 'locked'", [s.personId]);
-    expect(ev.rows.length).toBe(1);
+  });
+
+  it("an older invite link stops working once the person has set up their account", async () => {
+    const t = new Date(), email = `twice${Date.now()}@example.org`;
+    const invite = () => createStaffInvite(db, { invitedBy: null, name: "Twice", email, roles: ["sponsor"] }, {}, t, k);
+    const old = await invite(), started = await invite(), used = await invite();
+    const half = await acceptInvite(db, { token: started.token, password: "somebody else's passphrase" }, {}, t, k);
+    const { secret } = await acceptInvite(db, { token: used.token, password: PASSWORD }, {}, t, k);
+    await confirmTotp(db, { token: used.token, code: code(secret, t) }, {}, t, k);
+    await expect(acceptInvite(db, { token: old.token, password: "an attacker's passphrase" }, {}, t, k)).rejects.toMatchObject({ code: "invalid_invite" });
+    for (const s of [half.secret, secret]) await expect(confirmTotp(db, { token: started.token, code: code(s, t) }, {}, t, k)).rejects.toMatchObject({ code: "invalid_invite" });
+    await expect(issueInvite(db, { personId: used.personId, roles: ["admin"], invitedBy: null }, {}, t, k)).rejects.toMatchObject({ code: "account_exists" });
+    expect((await db.query("SELECT 1 FROM staff_invites WHERE person_id = $1 AND accepted_at IS NULL AND expires_at > $2", [used.personId, t])).rows).toHaveLength(0);
+    expect((await login(db, { email, password: PASSWORD, totp: code(secret, later(t)) }, { ip: "9.9.7.7" }, later(t), k)).ok).toBe(true);
   });
 
   it("setup: the right code is refused while locked, and someone who mistyped can sign in as soon as they finish", async () => {

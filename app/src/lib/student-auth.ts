@@ -146,7 +146,10 @@ export async function studentLogin(
       return { ok: false };
     };
     if (!personId || !row) { await verifyPassword(p.password, await dummyHash()); return fail("unknown"); }
-    if (row.locked_until && row.locked_until > now) return fail("locked");
+    if (row.locked_until && row.locked_until > now) {
+      await verifyPassword(p.password, await dummyHash()); // a quick answer would tell that the account exists
+      return fail("locked");
+    }
     const ok = await verifyPassword(p.password, row.password_hash);
     if (!ok || row.must_reset || row.status === "suspended" || row.user_status !== "active") {
       const r = await fail(!ok ? "bad_password" : "not_allowed");
