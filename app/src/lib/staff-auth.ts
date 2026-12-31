@@ -14,6 +14,7 @@ import type { Role } from "./permissions";
 import { createSession, hashToken, markStepUp, newToken, revokeSession } from "./sessions";
 import { newTotpSecret, otpauthUri, verifyTotp } from "./totp";
 import { withTransaction } from "./tx";
+import { lockRate } from "./rate-limit";
 import { assignRole } from "./users";
 
 export class AuthError extends DomainError {
@@ -149,8 +150,18 @@ async function registerFailure(db: Db, personId: string, now: Date, ctx: Request
   }
 }
 
-const recordAttempt = (db: Db, ip: string, ok: boolean, now: Date) =>
-  db.query("INSERT INTO auth_attempts (ip, at, ok) VALUES ($1, $2, $3)", [ip, now, ok]);
+/**
+ * Takes one of the address's sign-in tries, or returns null when it has had too many failures. The try counts as a failure
+ * until the sign-in succeeds, so many at once cannot all pass before the first one is counted.
+ */
+const takeAttempt = (pool: Pool, ip: string, now: Date): Promise<string | null> =>
+  withTransaction(pool, async (db) => {
+    await lockRate(db, `staffLoginPerIp:${ip}`);
+    const since = new Date(now.getTime() - AUTH.ipWindowMs);
+    const recent = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM auth_attempts WHERE ip = $1 AND ok = false AND at > $2", [ip, since]);
+    if ((recent.rows[0]?.n ?? 0) >= AUTH.ipFailureLimit) return null;
+    return (await db.query<{ id: string }>("INSERT INTO auth_attempts (ip, at, ok) VALUES ($1, $2, false) RETURNING id", [ip, now])).rows[0]!.id;
+  });
 
 /**
  * Sign in with password AND authenticator code. Every failure returns the same
@@ -159,10 +170,8 @@ const recordAttempt = (db: Db, ip: string, ok: boolean, now: Date) =>
 export async function login(
   pool: Pool, p: { email: string; password: string; totp: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
 ): Promise<LoginResult> {
-  const ip = ctx.ip ?? "unknown";
-  const since = new Date(now.getTime() - AUTH.ipWindowMs);
-  const recent = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM auth_attempts WHERE ip = $1 AND ok = false AND at > $2", [ip, since]);
-  if ((recent.rows[0]?.n ?? 0) >= AUTH.ipFailureLimit) return loginFail;
+  const attempt = await takeAttempt(pool, ctx.ip ?? "unknown", now);
+  if (!attempt) return loginFail;
 
   return withTransaction(pool, async (db): Promise<LoginResult> => {
     const personId = await findPersonByLookup(db, "email", p.email, keys);
@@ -172,7 +181,6 @@ export async function login(
       : undefined;
 
     const fail = async (reason: string): Promise<LoginResult> => {
-      await recordAttempt(db, ip, false, now);
       await appendAudit(db, { actorPersonId: null, action: "staff.login_failed", entityType: "staff", entityId: personId ?? "unknown", reason, ...auditCtx(ctx) }, keys);
       return loginFail;
     };
@@ -197,7 +205,7 @@ export async function login(
     await db.query("UPDATE staff_credentials SET failed_attempts = 0, locked_until = NULL, last_login_at = $2, totp_last_step = $3 WHERE person_id = $1", [personId, now, totp.step]);
     const { token, sessionId } = await createSession(db, personId, ctx, now);
     await markStepUp(db, sessionId, now); // signing in counts as a fresh check
-    await recordAttempt(db, ip, true, now);
+    await db.query("UPDATE auth_attempts SET ok = true WHERE id = $1", [attempt]);
     await appendAudit(db, { actorPersonId: personId, actorRole: roles.rows.map((r) => r.role).join(","), action: "staff.login", entityType: "session", entityId: sessionId, ...auditCtx(ctx) }, keys);
     return { ok: true, token, personId, roles: roles.rows.map((r) => r.role) };
   });
