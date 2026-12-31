@@ -51,6 +51,21 @@ Oracle asks for a bank card to check who you are, and the home region cannot be 
 - [ ] At least one approver invited, or the owner decides the claims themselves as a sponsor.
 - [ ] A backup restored once on another machine.
 
+## Visitors' addresses
+The rate limits and the audit log use the visitor's address, which Caddy passes to the app.
+- **Never open port 3000 to the internet.** Anyone who reaches the app without going through Caddy can claim any address.
+- **Behind a CDN** (for example Cloudflare's proxy), Caddy sees the CDN's address for everybody, so all visitors would share the same limits. Add this at the top of `Caddyfile`, with the CDN's published address ranges. **Both lines are needed:** without `trusted_proxies_strict` a visitor can choose the address the app sees.
+  ```
+  {
+  	servers {
+  		trusted_proxies static <the CDN's address ranges>
+  		trusted_proxies_strict
+  	}
+  }
+  ```
+  Then run `docker compose up -d --no-deps --force-recreate caddy`: Caddy does not notice the change by itself.
+  In the cloud's firewall, also open ports 80 and 443 only to those ranges.
+
 ## Known limits
 - Without a storage account the backups are on the same server, and are lost with it.
 - One server: if it stops, the site stops until it is back.

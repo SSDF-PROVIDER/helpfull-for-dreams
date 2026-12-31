@@ -3,5 +3,8 @@
 	request_body {
 		max_size 50MB
 	}
-	reverse_proxy app:3000
+	reverse_proxy app:3000 {
+		# exactly one address reaches the app (it is used for rate limits and the audit log). Behind a CDN: see README.md
+		header_up X-Forwarded-For {client_ip}
+	}
 }

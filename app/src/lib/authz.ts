@@ -29,8 +29,8 @@ const sessionResolver: Resolver = async (req) => {
 };
 
 let resolver: Resolver = sessionResolver;
-export function setPrincipalResolver(r: Resolver): void {
-  resolver = r;
+export function setPrincipalResolver(r: Resolver | null): void {
+  resolver = r ?? sessionResolver;
 }
 
 /** Whether an approver has accepted the confidentiality agreement in force. Replaceable in tests, like the principal resolver. */

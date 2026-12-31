@@ -19,4 +19,6 @@ export const ADVISORY_LOCKS = {
   payments: 72_024_006,
   /** Statement imports, matching and corrections: one at a time, so a line is matched once and reconciled in order. */
   statements: 72_024_007,
+  /** One rate limit for one address or person at a time, so a burst cannot all read the same count. (Paired with a number made from the limit's key.) */
+  rateLimits: 72_024_011,
 } as const;

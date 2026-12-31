@@ -146,7 +146,10 @@ export async function studentLogin(
       return { ok: false };
     };
     if (!personId || !row) { await verifyPassword(p.password, await dummyHash()); return fail("unknown"); }
-    if (row.locked_until && row.locked_until > now) return fail("locked");
+    if (row.locked_until && row.locked_until > now) {
+      await verifyPassword(p.password, await dummyHash()); // a quick answer would tell that the account exists
+      return fail("locked");
+    }
     const ok = await verifyPassword(p.password, row.password_hash);
     if (!ok || row.must_reset || row.status === "suspended" || row.user_status !== "active") {
       const r = await fail(!ok ? "bad_password" : "not_allowed");
@@ -193,11 +196,12 @@ export async function forgotReset(
 ): Promise<boolean> {
   const problems = passwordProblems(p.newPassword);
   if (problems.length > 0) throw new StudentAuthError("invalid_input", "Password is not strong enough", problems);
-  const hash = await hashPassword(p.newPassword);
+  if (!(await allowRate(pool, "resetPerIp", ipSubject(ctx), now))) throw new StudentAuthError("rate_limited", "Too many tries. Try again later.");
   return withTransaction(pool, async (db) => {
     const personId = await findPersonByLookup(db, "student_id", p.studentId, keys);
     if (!personId) return false;
     if (!(await checkOtp(db, keys, personId, "reset", p.code, now))) return false;
+    const hash = await hashPassword(p.newPassword); // slow on purpose, so only for a request with the right code
     await db.query("UPDATE student_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL, must_reset = false WHERE person_id = $1", [personId, hash]);
     await revokeAllSessions(db, personId, now);
     await appendAudit(db, { actorPersonId: personId, actorRole: "student", action: "student.password_reset", entityType: "student", entityId: personId, ...auditCtx(ctx) }, keys);
