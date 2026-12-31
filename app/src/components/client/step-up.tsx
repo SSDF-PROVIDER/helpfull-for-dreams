@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from "react";
 import { t } from "@/i18n";
 import { Alert, Button, TextField } from "@/components/ui";
+import { errorText } from "./messages";
 
 /**
  * Sensitive actions need a fresh authenticator code (valid 10 minutes). When the server answers
@@ -38,7 +39,10 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     const res = await fetch("/api/auth/step-up", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
     setBusy(false);
     if (res.ok) { const r = resolver.current; resolver.current = null; dialog.current?.close(); r?.(true); }
-    else setError(t("That code is not correct. Wait for a new code in your authenticator app and try again."));
+    else {
+      const code = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+      setError(code && code !== "invalid_code" ? errorText(code) : t("That code is not correct. Wait for a new code in your authenticator app and try again."));
+    }
   }
 
   return (

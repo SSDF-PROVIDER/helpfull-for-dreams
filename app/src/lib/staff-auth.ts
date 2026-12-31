@@ -18,13 +18,15 @@ import { lockRate } from "./rate-limit";
 import { assignRole } from "./users";
 
 export class AuthError extends DomainError {
-  declare code: "invalid_invite" | "weak_password" | "invalid_code" | "account_exists" | "bad_roles";
+  declare code: "invalid_invite" | "weak_password" | "invalid_code" | "account_exists" | "bad_roles" | "rate_limited";
   constructor(code: AuthError["code"], message: string, public details: string[] = []) {
-    super(code, message, 400, { details });
+    super(code, message, code === "rate_limited" ? 429 : 400, { details });
   }
 }
 
 export type { RequestCtx };
+
+const isLocked = (lockedUntil: Date | null, now: Date): boolean => lockedUntil !== null && lockedUntil > now;
 
 const loginFail = { ok: false as const, error: "invalid" as const };
 export type LoginResult = typeof loginFail | { ok: true; token: string; personId: string; roles: Role[] };
@@ -121,15 +123,16 @@ export async function confirmTotp(
   const out = await withTransaction(pool, async (db) => {
     const inv = await liveInvite(db, p.token, now);
     const secret = await getField(db, inv.person_id, "totp_secret", keys);
-    const cred = await db.query("SELECT 1 FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [inv.person_id]);
-    if (!secret || cred.rows.length === 0) throw new AuthError("invalid_invite", "Set a password first");
+    const cred = (await db.query<{ locked_until: Date | null }>("SELECT locked_until FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [inv.person_id])).rows[0];
+    if (!secret || !cred) throw new AuthError("invalid_invite", "Set a password first");
+    if (isLocked(cred.locked_until, now)) throw new AuthError("rate_limited", "Too many wrong codes. Try again later.");
     const r = verifyTotp(secret, p.code, now.getTime(), null);
     if (!r.ok) {
       await registerFailure(db, inv.person_id, now, ctx, keys);
       failed = true;
       return null;
     }
-    await db.query("UPDATE staff_credentials SET totp_enabled_at = $2, totp_last_step = $3, updated_at = $2 WHERE person_id = $1", [inv.person_id, now, r.step]);
+    await db.query("UPDATE staff_credentials SET totp_enabled_at = $2, totp_last_step = $3, failed_attempts = 0, locked_until = NULL, updated_at = $2 WHERE person_id = $1", [inv.person_id, now, r.step]);
     await db.query("UPDATE staff_invites SET accepted_at = $2 WHERE id = $1", [inv.id, now]);
     for (const role of inv.roles) await assignRole(db, inv.person_id, role);
     await appendAudit(db, { actorPersonId: inv.person_id, action: "staff.activated", entityType: "staff", entityId: inv.person_id, reason: inv.roles.join(","), ...auditCtx(ctx) }, keys);
@@ -139,15 +142,15 @@ export async function confirmTotp(
   return out;
 }
 
-/** Counts a failed attempt against the account and locks it after too many. */
-async function registerFailure(db: Db, personId: string, now: Date, ctx: RequestCtx, keys: Keys) {
+/** Counts a failed attempt against the account and locks it after too many. Returns whether this one locked it. */
+async function registerFailure(db: Db, personId: string, now: Date, ctx: RequestCtx, keys: Keys): Promise<boolean> {
   const { rows } = await db.query<{ failed_attempts: number }>(
     "UPDATE staff_credentials SET failed_attempts = failed_attempts + 1 WHERE person_id = $1 RETURNING failed_attempts", [personId],
   );
-  if ((rows[0]?.failed_attempts ?? 0) >= AUTH.lockAfterFailures) {
-    await db.query("UPDATE staff_credentials SET failed_attempts = 0, locked_until = $2 WHERE person_id = $1", [personId, new Date(now.getTime() + AUTH.lockMs)]);
-    await appendAudit(db, { actorPersonId: null, action: "staff.locked", entityType: "staff", entityId: personId, ...auditCtx(ctx) }, keys);
-  }
+  if ((rows[0]?.failed_attempts ?? 0) < AUTH.lockAfterFailures) return false;
+  await db.query("UPDATE staff_credentials SET failed_attempts = 0, locked_until = $2 WHERE person_id = $1", [personId, new Date(now.getTime() + AUTH.lockMs)]);
+  await appendAudit(db, { actorPersonId: null, action: "staff.locked", entityType: "staff", entityId: personId, ...auditCtx(ctx) }, keys);
+  return true;
 }
 
 /**
@@ -189,7 +192,7 @@ export async function login(
       await verifyPassword(p.password, await dummyHash()); // same time as a real account
       return fail("unknown_or_inactive");
     }
-    if (cred.locked_until && cred.locked_until > now) return fail("locked");
+    if (isLocked(cred.locked_until, now)) return fail("locked");
 
     const secret = await getField(db, personId, "totp_secret", keys);
     const passOk = await verifyPassword(p.password, cred.password_hash);
@@ -211,23 +214,34 @@ export async function login(
   });
 }
 
-/** A fresh authenticator code, required again before sensitive actions after 10 minutes. */
+/** "locked": the account was already locked, by anyone. "signed_out": this wrong code locked it, so this session has ended. */
+export type StepUpResult = "ok" | "invalid_code" | "locked" | "signed_out";
+
+/**
+ * A fresh authenticator code, required again before sensitive actions after 10 minutes. A locked account cannot pass, even
+ * with the right code. The session that guesses until the account locks is ended; one that finds it locked is not, since
+ * wrong passwords typed by somebody else lock it too.
+ */
 export async function stepUp(
   pool: Pool, p: { sessionId: string; personId: string; code: string }, ctx: RequestCtx = {}, now = new Date(), keys: Keys = getKeys(),
-): Promise<boolean> {
-  return withTransaction(pool, async (db) => {
-    const { rows } = await db.query<{ totp_last_step: string | null }>("SELECT totp_last_step FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [p.personId]);
+): Promise<StepUpResult> {
+  return withTransaction(pool, async (db): Promise<StepUpResult> => {
+    const cred = (await db.query<{ totp_last_step: string | null; locked_until: Date | null }>("SELECT totp_last_step, locked_until FROM staff_credentials WHERE person_id = $1 FOR UPDATE", [p.personId])).rows[0];
+    const failed = (reason?: string) => appendAudit(db, { actorPersonId: p.personId, action: "staff.step_up_failed", entityType: "session", entityId: p.sessionId, reason, ...auditCtx(ctx) }, keys);
+    if (cred && isLocked(cred.locked_until, now)) { await failed("locked"); return "locked"; }
     const secret = await getField(db, p.personId, "totp_secret", keys);
-    const r = secret && rows[0] ? verifyTotp(secret, p.code, now.getTime(), rows[0].totp_last_step === null ? null : Number(rows[0].totp_last_step)) : ({ ok: false } as const);
+    const r = secret && cred ? verifyTotp(secret, p.code, now.getTime(), cred.totp_last_step === null ? null : Number(cred.totp_last_step)) : ({ ok: false } as const);
     if (!r.ok) {
-      await registerFailure(db, p.personId, now, ctx, keys);
-      await appendAudit(db, { actorPersonId: p.personId, action: "staff.step_up_failed", entityType: "session", entityId: p.sessionId, ...auditCtx(ctx) }, keys);
-      return false;
+      const locked = await registerFailure(db, p.personId, now, ctx, keys);
+      await failed();
+      if (!locked) return "invalid_code";
+      await revokeSession(db, p.sessionId, now);
+      return "signed_out";
     }
     await db.query("UPDATE staff_credentials SET totp_last_step = $2, failed_attempts = 0 WHERE person_id = $1", [p.personId, r.step]);
     await markStepUp(db, p.sessionId, now);
     await appendAudit(db, { actorPersonId: p.personId, action: "staff.step_up", entityType: "session", entityId: p.sessionId, ...auditCtx(ctx) }, keys);
-    return true;
+    return "ok";
   });
 }
 

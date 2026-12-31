@@ -140,11 +140,75 @@ describe.skipIf(!hasDb)("staff authentication (#19)", () => {
     const stale = await at(t2);
     expect(stepUpValid(stale.stepUpAt, t2)).toBe(false);
     // a wrong code does not renew it
-    expect(await stepUp(db, { sessionId: stale.sessionId, personId: s.personId, code: "000000" }, {}, t2, k)).toBe(false);
+    expect(await stepUp(db, { sessionId: stale.sessionId, personId: s.personId, code: "000000" }, {}, t2, k)).toBe("invalid_code");
     expect(stepUpValid((await at(t2)).stepUpAt, t2)).toBe(false);
     // the right (new) code does
-    expect(await stepUp(db, { sessionId: stale.sessionId, personId: s.personId, code: code(s.secret, t2) }, {}, t2, k)).toBe(true);
+    expect(await stepUp(db, { sessionId: stale.sessionId, personId: s.personId, code: code(s.secret, t2) }, {}, t2, k)).toBe("ok");
     expect(stepUpValid((await at(t2)).stepUpAt, t2)).toBe(true);
+  });
+
+  /** A code that is wrong at this moment (a fixed one could, rarely, be right). */
+  const wrongCode = (secret: string, at: Date) => ["000000", "111111", "222222", "333333"].find((c) => ![-1, 0, 1].some((off) => code(secret, at, off) === c))!;
+  /** Signed in at t1; returns the live session 11 minutes later, when the authenticator check is stale. */
+  async function staleSession(ip: string) {
+    const t0 = new Date();
+    const s = await newStaff(["owner"], t0);
+    const t1 = later(t0), t2 = mins(t1, 11);
+    const r = await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, t1) }, { ip }, t1, k);
+    if (!r.ok) throw new Error("login failed");
+    const { sessionId } = (await resolveSession(db, r.token, t2))!;
+    const confirm = (c: string, at: Date) => stepUp(db, { sessionId, personId: s.personId, code: c }, {}, at, k);
+    return { ...s, token: r.token, t2, confirm, alive: async (at: Date) => (await resolveSession(db, r.token, at)) !== null };
+  }
+
+  it("step-up: guessing codes locks the account and ends that session, and the right code no longer works", async () => {
+    const s = await staleSession("9.9.7.1");
+    for (let i = 1; i < AUTH.lockAfterFailures; i++) expect(await s.confirm(wrongCode(s.secret, s.t2), s.t2)).toBe("invalid_code");
+    expect(await s.alive(s.t2)).toBe(true);
+    expect(await s.confirm(wrongCode(s.secret, s.t2), s.t2)).toBe("signed_out");
+    expect(await s.alive(s.t2)).toBe(false);
+    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("locked");
+  });
+
+  it("step-up: a lock caused by somebody else's wrong passwords refuses the code but keeps the session, until the lock ends", async () => {
+    const s = await staleSession("9.9.7.2");
+    for (let i = 0; i < AUTH.lockAfterFailures; i++) await login(db, { email: s.email, password: "wrong password here", totp: "000000" }, { ip: "9.9.7.3" }, s.t2, k);
+    expect(await s.confirm(code(s.secret, s.t2), s.t2)).toBe("locked");
+    expect(await s.alive(s.t2)).toBe(true);
+    const open = new Date(s.t2.getTime() + AUTH.lockMs + 1000);
+    expect(await s.confirm(code(s.secret, open), open)).toBe("ok");
+    const ev = await db.query("SELECT 1 FROM audit_events WHERE action = 'staff.step_up_failed' AND actor_person_id = $1 AND reason = 'locked'", [s.personId]);
+    expect(ev.rows.length).toBe(1);
+  });
+
+  it("setup: the right code is refused while locked, and someone who mistyped can sign in as soon as they finish", async () => {
+    const t = new Date();
+    const email = `setup${Date.now()}@example.org`;
+    const inv = await createStaffInvite(db, { invitedBy: null, name: "Setup", email, roles: ["admin"] }, {}, t, k);
+    const { secret } = await acceptInvite(db, { token: inv.token, password: PASSWORD }, {}, t, k);
+    const confirm = (c: string, at: Date) => confirmTotp(db, { token: inv.token, code: c }, {}, at, k);
+    for (let i = 0; i < AUTH.lockAfterFailures; i++) await expect(confirm(wrongCode(secret, t), t)).rejects.toMatchObject({ code: "invalid_code" });
+    await expect(confirm(code(secret, t), t)).rejects.toMatchObject({ code: "rate_limited", status: 429 });
+    const open = new Date(t.getTime() + AUTH.lockMs + 1000);
+    for (let i = 1; i < AUTH.lockAfterFailures; i++) await expect(confirm(wrongCode(secret, open), open)).rejects.toMatchObject({ code: "invalid_code" });
+    expect((await confirm(code(secret, open), open)).roles).toEqual(["admin"]);
+    const soon = mins(open, 1);
+    // one more mistake is only the first of a new count, so it does not lock the new account
+    expect((await login(db, { email, password: "wrong password here", totp: "000000" }, { ip: "9.9.7.4" }, soon, k)).ok).toBe(false);
+    expect((await login(db, { email, password: PASSWORD, totp: code(secret, soon) }, { ip: "9.9.7.4" }, soon, k)).ok).toBe(true);
+  });
+
+  it("many sign-ins at once from one address: only the allowed number are checked", async () => {
+    const at = new Date(), ip = `8.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+    await Promise.all(Array.from({ length: 60 }, (_, i) => login(db, { email: `burst${i}@example.org`, password: "x", totp: "000000" }, { ip }, at, k)));
+    expect((await db.query("SELECT 1 FROM auth_attempts WHERE ip = $1", [ip])).rows.length).toBe(AUTH.ipFailureLimit);
+  });
+
+  it("successful sign-ins do not use up the address's failures", async () => {
+    const t0 = new Date(), ip = `8.10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+    const s = await newStaff(["approver"], t0);
+    expect((await login(db, { email: s.email, password: PASSWORD, totp: code(s.secret, later(t0)) }, { ip }, later(t0), k)).ok).toBe(true);
+    expect((await db.query("SELECT ok FROM auth_attempts WHERE ip = $1", [ip])).rows).toEqual([{ ok: true }]);
   });
 
   it("logout ends the session", async () => {
