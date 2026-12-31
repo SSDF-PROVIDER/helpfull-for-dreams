@@ -23,5 +23,6 @@ describe("security headers", () => {
     expect(h["Referrer-Policy"]).toBe("no-referrer");
     expect(h["Strict-Transport-Security"]).toMatch(/max-age=\d{7,}/);
     expect(h["Permissions-Policy"]).toContain("geolocation=()");
+    expect(h["Content-Security-Policy"]!.split("; ").sort()).toEqual(["base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'"]);
   });
 });
