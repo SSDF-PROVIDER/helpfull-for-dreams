@@ -63,6 +63,7 @@ The rate limits and the audit log use the visitor's address, which Caddy passes 
   	}
   }
   ```
+  Then run `docker compose up -d --no-deps --force-recreate caddy`: Caddy does not notice the change by itself.
   In the cloud's firewall, also open ports 80 and 443 only to those ranges.
 
 ## Known limits

@@ -6,5 +6,6 @@ cd "$(dirname "$0")"
 git pull --ff-only
 docker compose build --pull
 docker compose up -d --wait caddy app worker
+docker compose up -d --wait --no-deps --force-recreate caddy # it does not notice a changed Caddyfile by itself
 docker image prune -f >/dev/null
 echo "Updated to $(git log -1 --format='%h %s')"
