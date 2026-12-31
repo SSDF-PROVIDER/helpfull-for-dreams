@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   try {
     return (await forgotReset(getPool(), parsed.data, requestCtx(req))) ? json({ ok: true }) : json({ error: "invalid_code" }, 400);
   } catch (e) {
-    if (e instanceof StudentAuthError) return json({ error: e.code, details: e.details }, 400);
+    if (e instanceof StudentAuthError) return json({ error: e.code, details: e.details }, e.status);
     throw e;
   }
 }

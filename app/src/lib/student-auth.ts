@@ -193,11 +193,12 @@ export async function forgotReset(
 ): Promise<boolean> {
   const problems = passwordProblems(p.newPassword);
   if (problems.length > 0) throw new StudentAuthError("invalid_input", "Password is not strong enough", problems);
-  const hash = await hashPassword(p.newPassword);
+  if (!(await allowRate(pool, "resetPerIp", ipSubject(ctx), now))) throw new StudentAuthError("rate_limited", "Too many tries. Try again later.");
   return withTransaction(pool, async (db) => {
     const personId = await findPersonByLookup(db, "student_id", p.studentId, keys);
     if (!personId) return false;
     if (!(await checkOtp(db, keys, personId, "reset", p.code, now))) return false;
+    const hash = await hashPassword(p.newPassword); // slow on purpose, so only for a request with the right code
     await db.query("UPDATE student_credentials SET password_hash = $2, failed_attempts = 0, locked_until = NULL, must_reset = false WHERE person_id = $1", [personId, hash]);
     await revokeAllSessions(db, personId, now);
     await appendAudit(db, { actorPersonId: personId, actorRole: "student", action: "student.password_reset", entityType: "student", entityId: personId, ...auditCtx(ctx) }, keys);

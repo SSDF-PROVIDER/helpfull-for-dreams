@@ -98,6 +98,7 @@ export async function acceptInvite(
 ): Promise<{ secret: string; uri: string }> {
   const problems = passwordProblems(p.password);
   if (problems.length > 0) throw new AuthError("weak_password", "Password is not strong enough", problems);
+  await liveInvite(pool, p.token, now); // before the slow password hash, so a made-up token costs nothing; checked again under the lock
   const hash = await hashPassword(p.password);
   return withTransaction(pool, async (db) => {
     const inv = await liveInvite(db, p.token, now);

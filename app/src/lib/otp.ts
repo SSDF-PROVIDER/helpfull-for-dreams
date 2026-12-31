@@ -17,9 +17,9 @@ export const OTP = { ttlMs: 10 * MINUTE_MS, maxAttempts: 5 } as const;
 export type { OtpPurpose };
 
 export class StudentAuthError extends DomainError {
-  declare code: "invalid_input" | "delivery_failed";
+  declare code: "invalid_input" | "delivery_failed" | "rate_limited";
   constructor(code: StudentAuthError["code"], message: string, public details: string[] = []) {
-    super(code, message, code === "delivery_failed" ? 503 : 400, { details });
+    super(code, message, ({ invalid_input: 400, delivery_failed: 503, rate_limited: 429 } as const)[code], { details });
   }
 }
 export type Ctx = RequestCtx;
